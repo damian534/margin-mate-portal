@@ -728,7 +728,7 @@ export default function AdminCRM() {
 
   return (
     <div className="min-h-screen bg-background">
-      <AppHeader />
+      <AppHeader compact />
       <div className="flex w-full items-start">
         {/* Collapsible side navigation */}
         <AppSideNav
@@ -738,7 +738,7 @@ export default function AdminCRM() {
         />
 
 
-      <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 xl:px-10 py-8 space-y-6">
+      <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 xl:px-10 pt-4 pb-8 space-y-4">
         {/* Monthly Pipeline KPIs */}
         {(() => {
           const now = new Date();
@@ -760,11 +760,12 @@ export default function AdminCRM() {
           ];
           return (
             <div>
-              <h1 className="text-2xl font-semibold tracking-tight mb-4">Account Overview Dashboard</h1>
+              <h1 className="text-xl font-semibold mb-3">Account Overview Dashboard</h1>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 {items.map((s) => (
                   <PipelineKpiCard
                     key={s.key}
+                    compact
                     label={s.label}
                     Icon={s.icon}
                     accent={s.accent}
@@ -782,7 +783,7 @@ export default function AdminCRM() {
         <Tabs value={activeTab} onValueChange={setActiveTab}>
 
 
-          <TabsContent value="leads" className="space-y-4 mt-4">
+          <TabsContent value="leads" className="space-y-3 mt-0">
             {/* Toolbar */}
             <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
               <div className="relative flex-1">

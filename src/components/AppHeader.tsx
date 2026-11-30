@@ -6,7 +6,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { LogOut, LayoutDashboard, Wrench, Settings2, Landmark } from 'lucide-react';
 
-export function AppHeader() {
+export function AppHeader({ compact = false }: { compact?: boolean }) {
   const { user, role, signOut, isPreviewMode, isBrokerOrAdmin } = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -21,14 +21,14 @@ export function AppHeader() {
   return (
     <>
       <PreviewBanner />
-      <header className="border-b bg-card py-4">
+      <header className={`border-b bg-card ${compact ? 'py-2' : 'py-4'}`}>
         <div className="container flex items-center gap-4 justify-between">
-          <button onClick={() => {
+          <Button variant="ghost" aria-label="Home" onClick={() => {
             const suffix = isPreviewMode ? '?preview=true' : '';
             navigate(`/${suffix}`);
-          }} className="flex items-center shrink-0">
-            <Logo className="h-32" />
-          </button>
+          }} className="flex items-center shrink-0 h-auto p-0 hover:bg-transparent">
+            <Logo className={compact ? 'h-12' : 'h-32'} />
+          </Button>
           {user && isAdminTeam && (
             <div className="hidden md:block flex-1 max-w-md">
               <GlobalClientSearch />
