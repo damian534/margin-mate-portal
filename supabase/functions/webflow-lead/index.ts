@@ -10,7 +10,13 @@ const SubmissionSchema = z.object({
     name: z.string().trim().min(1).max(255),
     id: z.string().trim().min(1).max(255),
     submittedAt: z.string().max(100).refine(value => Number.isFinite(Date.parse(value))),
-    data: z.record(z.string().max(255), z.string().max(10000)),
+    data: z.record(z.string().max(255), z.string().max(10000)).superRefine((data, context) => {
+      for (const [field, limit] of [["First Name", 100], ["Last Name", 100], ["Email", 255], ["Phone", 30]] as const) {
+        if ((data[field]?.trim().length ?? 0) > limit) {
+          context.addIssue({ code: z.ZodIssueCode.custom, message: `${field} exceeds the supported length`, path: [field] });
+        }
+      }
+    }),
   }),
 }).refine(({ payload }) => ["First Name", "Last Name", "Email", "Phone"].some(name => payload.data[name]?.trim()), {
   message: "Provide a name, email or phone",

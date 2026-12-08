@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { authorisedKey, isSubmissionDuplicate, mapWebflowLead, type WebflowSubmission } from "../../supabase/functions/webflow-lead/mapping";
 
