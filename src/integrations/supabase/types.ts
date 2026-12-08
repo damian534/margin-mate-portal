@@ -2455,6 +2455,7 @@ export type Database = {
           status: string
           subject_to_finance: boolean
           updated_at: string
+          webflow_submission_id: string | null
           wip_sort_order: number | null
           wip_status: string | null
         }
@@ -2508,6 +2509,7 @@ export type Database = {
           status?: string
           subject_to_finance?: boolean
           updated_at?: string
+          webflow_submission_id?: string | null
           wip_sort_order?: number | null
           wip_status?: string | null
         }
@@ -2560,6 +2562,7 @@ export type Database = {
           status?: string
           subject_to_finance?: boolean
           updated_at?: string
+          webflow_submission_id?: string | null
           wip_sort_order?: number | null
           wip_status?: string | null
         }

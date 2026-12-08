@@ -1,4 +1,5 @@
 # Architecture rules
+- Webflow form intake validates a query-key secret server-side, routes to the existing brokerage and application stage, and uses a unique lead submission reference so concurrent deliveries cannot create duplicates.
 - CRM uses opt-in compact header and KPI variants to bring boards higher without changing other pages' presentation.
 - E-sign initial sends and post-sign retries invite all requested unsigned parties immediately while preserving signing order; later additions require explicit broker submission on active documents, automatic invitations dedupe per signer, and failures never undo signatures or report success.
 - Deal revenue uses a shared pure estimate helper and a persisted lead mandate fee; both sheet presentations share the summary, while split-backed loan totals stay read-only and empty split loads preserve manual estimates.
