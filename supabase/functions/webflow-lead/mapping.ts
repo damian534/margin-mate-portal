@@ -28,9 +28,9 @@ export function mapWebflowLead(submission: WebflowSubmission, brokerId: string) 
     phone: field("Phone") || null,
     loan_purpose: field("What They Need") || null,
     source: "Margin Acquire landing page",
-    status: "New application",
-    // The existing CRM stage lives in wip_status, not the lead-status menu.
-    wip_status: "new_application",
+    // New enquiries start on the Leads dashboard under New, like other intake sources.
+    status: "new",
+    wip_status: null,
     broker_id: brokerId,
     referral_partner_id: null,
     webflow_submission_id: payload.id,

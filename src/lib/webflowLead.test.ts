@@ -21,10 +21,10 @@ describe("Webflow form intake rules", () => {
   it("uses the requested source", () => {
     expect(mapWebflowLead(submission, "broker-fixture").source).toBe("Margin Acquire landing page");
   });
-  it("sets New application and maps the existing application stage", () => {
+  it("lands on the Leads dashboard under New with no processing stage", () => {
     const lead = mapWebflowLead(submission, "broker-fixture");
-    expect(lead.status).toBe("New application");
-    expect(lead.wip_status).toBe("new_application");
+    expect(lead.status).toBe("new");
+    expect(lead.wip_status).toBeNull();
   });
   it("preserves the submission ID for database deduplication", () => {
     expect(mapWebflowLead(submission, "broker-fixture").webflow_submission_id).toBe("webflow-test-submission");
