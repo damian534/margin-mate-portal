@@ -4,10 +4,10 @@ import { ArrowLeft, ArrowRight, Check, ShieldCheck, Loader2, LockKeyhole, PenLin
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { factFindCall, type FactFindAnswers, type FactFindError, type FactFindTeam } from '@/lib/factFindApi';
+import { addressLookup, factFindCall, type FactFindAnswers, type FactFindError, type FactFindTeam } from '@/lib/factFindApi';
 import { CONSENT_VERSION, consentIntro, consentProblems, consentText } from '../../supabase/functions/_shared/factFindRules';
 import { LAST_STEP, STEP_TITLES, firstIncompleteStep, jointProblems, partnerFields, stepIssues, sydneyToday } from '../../supabase/functions/_shared/factFindAnswers';
-import { AboutStep, AddressStep, CheckRow, DependantsStep, EmploymentStep, InvalidFields, PositionStep, ReviewStep } from '@/components/standalone-fact-find/FactFindSteps';
+import { AboutStep, AddressLookup, AddressStep, CheckRow, DependantsStep, EmploymentStep, InvalidFields, PositionStep, ReviewStep } from '@/components/standalone-fact-find/FactFindSteps';
 import { EMPTY_DOCS, FactFindDocuments } from '@/components/standalone-fact-find/FactFindDocuments';
 import { JointStep, PartnerFlag, SharedPosition, TeamStatus } from '@/components/standalone-fact-find/FactFindJoint';
 import type { DocState } from '../../supabase/functions/_shared/factFindDocuments';
@@ -221,11 +221,13 @@ export default function FactFindClient() {
   if (signed) return <FactFindDocuments demo={demo} token={token} answers={answers} signed={signed} business={business} initial={docs} team={team.team} onRestartDemo={restartDemo}
     onPartnerLink={team.primary && team.partner && !team.partner.signed ? partnerLink : undefined} onDemoChange={next => merge(KEY, { documents: next })} />;
 
-  const stepProps = { answers, change, today }; const more = problems.length - 1;
+  const stepProps = { answers, change, today };
+  // Real clients are checked by their personal link; the test preview by the broker's sign-in.
+  const findAddress = (body: Record<string, unknown>) => addressLookup(demo ? body : { ...body, token }); const more = problems.length - 1;
   const partnerFirst = team.partner?.name.trim().split(' ')[0] || 'your co-applicant';
   const partnerProps = { answers: partnerAnswers, change: changePartner, today, forName: partnerFirst };
   const reviewFlag = team.entered_by ? <PartnerFlag by={team.entered_by} /> : undefined;
-  return <InvalidFields.Provider value={invalid}><main className="min-h-dvh bg-background font-[Poppins,sans-serif] text-foreground pb-56">
+  return <AddressLookup.Provider value={findAddress}><InvalidFields.Provider value={invalid}><main className="min-h-dvh bg-background font-[Poppins,sans-serif] text-foreground pb-56">
     <header className="max-w-xl mx-auto px-6 pt-5 space-y-4">
       <div className="flex items-center justify-between h-11"><Button variant="ghost" size="icon" aria-label="Back" disabled={index === 0 || busy} onClick={() => void go(screens[index - 1])}><ArrowLeft className="w-5 h-5"/></Button><span className="text-sm font-medium">Fact Find</span><span className="w-11 text-right text-xs text-muted-foreground">{index + 1} / {screens.length}</span></div>
       <div className="h-1 rounded-full bg-muted overflow-hidden" role="progressbar" aria-valuenow={Math.round(index / screens.length * 100)} aria-valuemin={0} aria-valuemax={100}><div className="h-full bg-primary transition-all" style={{ width: `${index / screens.length * 100}%` }}/></div>
@@ -263,5 +265,5 @@ export default function FactFindClient() {
         ? <Button className="w-full h-14 text-base gap-2" disabled={busy} onClick={() => void sign()}>{busy ? <Loader2 className="w-5 h-5 animate-spin"/> : <><PenLine className="w-4 h-4"/>Sign and submit</>}</Button>
         : <Button className="w-full h-14 text-base gap-2" disabled={busy} onClick={() => void go(backToReview && screen !== 'privacy' ? 'review' : screens[index + 1])}>{busy ? <Loader2 className="w-5 h-5 animate-spin"/> : backToReview && screen !== 'privacy' ? <>Back to review<ArrowRight className="w-4 h-4"/></> : <>Continue<ArrowRight className="w-4 h-4"/></>}</Button>}
     </div></footer>
-  </main></InvalidFields.Provider>;
+  </main></InvalidFields.Provider></AddressLookup.Provider>;
 }

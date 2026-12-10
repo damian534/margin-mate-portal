@@ -17,6 +17,15 @@ export async function factFindCall(body: unknown) {
     return data;
   } finally { clearTimeout(timer); }
 }
+/** Address suggestions are a convenience: any failure returns null so the client can simply keep typing. */
+export async function addressLookup(body: Record<string, unknown>): Promise<{ suggestions?: { id: string; text: string }[]; address?: string } | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 8_000); });
+  try {
+    const result = await Promise.race([supabase.functions.invoke('fact-find-address', { body }), timeout]);
+    return result && !result.error ? result.data : null;
+  } catch { return null; } finally { clearTimeout(timer); }
+}
 export type { FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
 export type FactFindTeamMember = { name: string; primary: boolean; self: boolean; signed_at: string | null; awaiting_review: boolean };
 export type FactFindShared = Pick<import('../../supabase/functions/_shared/factFindAnswers').FactFindAnswers, 'properties' | 'super_balance' | 'savings' | 'vehicles' | 'liabilities'> & { name: string };

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Copy, ExternalLink, Link2, PenLine, RefreshCw, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,6 +9,17 @@ import { FactFindSummary, money } from './FactFindSummary';
 import { PartnerFlag } from './FactFindJoint';
 import { toast } from 'sonner';
 
+/** Keeps broker fact-find status current without a manual refresh: reloads on returning to the tab and every 20 seconds while it is showing. */
+export function useFactFindAutoRefresh(load: () => void | Promise<void>, enabled = true) {
+  const latest = useRef(load); latest.current = load;
+  useEffect(() => {
+    if (!enabled) return;
+    const refresh = () => { if (document.visibilityState === 'visible') void latest.current(); };
+    const every = window.setInterval(refresh, 20_000);
+    window.addEventListener('focus', refresh); document.addEventListener('visibilitychange', refresh);
+    return () => { window.clearInterval(every); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
+  }, [enabled]);
+}
 export type FactFindApplicantRow = {
   id: string; name: string; display_order: number; current_step: number; revision: number; answers: FactFindAnswers;
   signed_at: string | null; signature_name: string | null; declaration_text: string | null; signature_ip: string | null;

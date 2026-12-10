@@ -3,7 +3,7 @@ import { ClipboardCheck, Plus, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { factFindCall } from '@/lib/factFindApi';
-import { AddCoApplicant, FACT_FIND_SELECT, FactFindApplicantPanel, FactFindStatusBadge, factFindOverview, type FactFindRow } from './FactFindApplicantPanel';
+import { AddCoApplicant, FACT_FIND_SELECT, FactFindApplicantPanel, FactFindStatusBadge, factFindOverview, useFactFindAutoRefresh, type FactFindRow } from './FactFindApplicantPanel';
 import { toast } from 'sonner';
 
 /** Client fact find status and personal links, shown on the deal view. */
@@ -16,6 +16,7 @@ export function DealFactFindCard({ leadId, isPreviewMode }: { leadId: string; is
     setLoaded(true);
   }, [leadId, isPreviewMode]);
   useEffect(() => { setFind(null); setLoaded(false); void load(); }, [load]);
+  useFactFindAutoRefresh(load, !isPreviewMode);
   const create = async () => {
     setBusy(true);
     try { await factFindCall({ action: 'create', deal_id: leadId }); await load(); }
