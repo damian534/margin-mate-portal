@@ -3,8 +3,8 @@ import { Check, MapPin, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ASSET_TYPES, DECLARATION, JOB_TYPES, LIABILITY_GROUPS, LIVING, MARITAL, YES_NO, assetLoans, bankAccounts, historyCoverage, liabilityKind, liabilityType, loanAnswer, positionTotals, type FactFindAccount, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle } from '../../../supabase/functions/_shared/factFindAnswers';
-import { MAX_ADDRESS_INPUT, MIN_ADDRESS_INPUT } from '../../../supabase/functions/_shared/addressLookup';
+import { ASSET_TYPES, BUSINESS_STRUCTURES, DECLARATION, JOB_TYPES, LIABILITY_GROUPS, LIVING, MARITAL, YES_NO, assetLoans, bankAccounts, historyCoverage, liabilityKind, liabilityType, loanAnswer, positionTotals, runsBusiness, type FactFindAccount, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle } from '../../../supabase/functions/_shared/factFindAnswers';
+import { MIN_LOCALITY_INPUT, composeAddress, loadLocalities, parseAddress, searchLocalities, type Locality } from '@/lib/auLocalities';
 import { FactFindSummary, money } from './FactFindSummary';
 
 type StepProps = { answers: FactFindAnswers; change: (patch: Partial<FactFindAnswers>) => void; today: string; /** Set when these details are being entered on behalf of this person. */ forName?: string };
@@ -27,53 +27,46 @@ function Field({ id, label, children, hint }: { id: string; label: string; child
 function Text({ id, label, value, onChange, hint, ...rest }: { id: string; label: string; value?: string; onChange: (value: string) => void; hint?: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value'>) {
   return <Field id={id} label={label} hint={hint}><Input id={id} className={`h-14 text-base ${bad}`} maxLength={200} value={value ?? ''} onChange={e => onChange(e.target.value)} {...rest} /></Field>;
 }
-type AddressSuggestion = { id: string; text: string };
-/** Looks up Australian addresses for the person using this page; absent when lookup is not available. */
-export const AddressLookup = createContext<null | ((body: Record<string, unknown>) => Promise<{ suggestions?: AddressSuggestion[]; address?: string } | null>)>(null);
-const uuid = () => globalThis.crypto?.randomUUID?.() ?? '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (Number(c) ^ (Math.random() * 16) >> (Number(c) / 4)).toString(16));
-/** Address box that suggests matching Australian addresses while typing. Typing is never blocked: a suggestion only fills the box. */
-function AddressField({ id, label, value, onChange, placeholder }: { id: string; label: string; value?: string; onChange: (value: string) => void; placeholder?: string }) {
-  const lookup = useContext(AddressLookup);
-  const [items, setItems] = useState<AddressSuggestion[]>([]); const [open, setOpen] = useState(false); const [active, setActive] = useState(-1);
-  const session = useRef(''); const seq = useRef(0); const timer = useRef<ReturnType<typeof setTimeout>>(); const latest = useRef(onChange); latest.current = onChange;
-  useEffect(() => () => clearTimeout(timer.current), []);
+/** Address as two boxes saved as one line: the street is typed by hand; suburb, state and postcode can be picked from the bundled Australian list or typed. Typing is never blocked. */
+function AddressField({ id, label, value, onChange }: { id: string; label: string; value?: string; onChange: (value: string) => void }) {
+  const [parts, setParts] = useState(() => parseAddress(value ?? ''));
+  const [items, setItems] = useState<Locality[]>([]); const [open, setOpen] = useState(false); const [active, setActive] = useState(-1);
+  const seq = useRef(0); const box = useRef<HTMLInputElement>(null);
+  const joined = (next: { street: string; area: string }) => composeAddress(next.street, next.area).slice(0, 300);
+  // Follow an address that changed elsewhere (a re-sync from the server), but never fight what is being typed.
+  useEffect(() => { if (joined(parts) !== (value ?? '')) setParts(parseAddress(value ?? '')); }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  const set = (patch: Partial<{ street: string; area: string }>) => { const next = { ...parts, ...patch }; setParts(next); onChange(joined(next)); };
   // On a phone the suggestions would sit under the keyboard and footer, so bring the box to the top of the screen.
-  const box = useRef<HTMLInputElement>(null); const showing = open && items.length > 0;
+  const showing = open && items.length > 0;
   useEffect(() => { if (showing) box.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, [showing]);
-  const type = (text: string) => {
-    onChange(text); clearTimeout(timer.current); const turn = ++seq.current; setActive(-1);
-    const input = text.trim().slice(0, MAX_ADDRESS_INPUT);
-    if (!lookup || input.length < MIN_ADDRESS_INPUT) { setItems([]); setOpen(false); return; }
-    timer.current = setTimeout(async () => {
-      session.current ||= uuid();
-      const result = await lookup({ action: 'suggest', input, session: session.current });
-      if (turn !== seq.current) return;
-      // A reply that arrives after they have moved on must not reopen the list.
-      setItems(result?.suggestions ?? []); setOpen(!!result && document.activeElement === box.current);
-    }, 300);
+  const type = async (text: string) => {
+    set({ area: text }); const turn = ++seq.current; setActive(-1);
+    if (text.trim().length < MIN_LOCALITY_INPUT) { setItems([]); setOpen(false); return; }
+    const found = searchLocalities(await loadLocalities(), text);
+    // A list that arrives after they have moved on must not reopen.
+    if (turn !== seq.current) return;
+    setItems(found); setOpen(document.activeElement === box.current);
   };
-  const pick = async (item: AddressSuggestion) => {
-    clearTimeout(timer.current); const turn = ++seq.current; const used = session.current || uuid(); session.current = '';
-    setOpen(false); setItems([]); setActive(-1); latest.current(item.text);
-    const result = await lookup?.({ action: 'pick', place_id: item.id, session: used });
-    // Only complete the address if they have not started typing again.
-    if (turn === seq.current && result?.address) latest.current(result.address.slice(0, 300));
-  };
+  const pick = (item: Locality) => { seq.current++; setOpen(false); setItems([]); setActive(-1); set({ area: item.text }); };
   const keys = (e: React.KeyboardEvent) => {
     if (!open || !items.length) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); setActive(i => (i + 1) % items.length); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(i => (i <= 0 ? items.length : i) - 1); }
-    else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); void pick(items[active]); }
+    else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); pick(items[active]); }
     else if (e.key === 'Escape') setOpen(false);
   };
-  return <Field id={id} label={label} hint={lookup ? 'Start typing and choose your address, or type it in full.' : undefined}>
-    <Input ref={box} id={id} className={`h-14 text-base scroll-mt-24 ${bad}`} maxLength={300} placeholder={placeholder} autoComplete="off" autoCorrect="off" spellCheck={false} role="combobox" aria-expanded={open} aria-controls={`${id}-suggestions`} aria-autocomplete="list" value={value ?? ''} onChange={e => type(e.target.value)} onKeyDown={keys} onBlur={() => setOpen(false)} />
-    {open && <div id={`${id}-suggestions`} role="listbox" aria-label={`${label} suggestions`} data-testid="address-suggestions" className="rounded-xl border border-input bg-background overflow-hidden divide-y divide-border" onPointerDown={e => e.preventDefault()}>
-      {items.map((item, i) => <button key={item.id} type="button" role="option" aria-selected={i === active} onClick={() => void pick(item)} className={`w-full min-h-14 px-4 py-3 flex items-center gap-3 text-left text-sm touch-manipulation ${i === active ? 'bg-muted' : 'hover:bg-muted'}`}><MapPin className="w-4 h-4 shrink-0 text-muted-foreground" /><span className="min-w-0 break-words">{item.text}</span></button>)}
-      {!items.length && <p className="px-4 py-3 text-sm text-muted-foreground">No matching address found — just type it in full.</p>}
-      {items.length > 0 && <p className="px-4 py-2 text-[11px] text-muted-foreground text-right">Powered by Google</p>}
-    </div>}
-  </Field>;
+  return <div className="space-y-5">
+    <Field id={id} label={`${label} — street`}>
+      <Input id={id} className={`h-14 text-base ${bad}`} maxLength={200} placeholder="Unit / number and street name" autoComplete="off" value={parts.street} onChange={e => set({ street: e.target.value })} />
+    </Field>
+    <Field id={`${id}-area`} label="Suburb, state and postcode" hint="Start typing your suburb or postcode and choose it, or type it in yourself.">
+      <Input ref={box} id={`${id}-area`} className="h-14 text-base scroll-mt-24" maxLength={100} placeholder="Suburb or postcode" autoComplete="off" autoCorrect="off" spellCheck={false} role="combobox" aria-expanded={open} aria-controls={`${id}-suggestions`} aria-autocomplete="list" value={parts.area} onChange={e => void type(e.target.value)} onKeyDown={keys} onBlur={() => setOpen(false)} />
+      {open && <div id={`${id}-suggestions`} role="listbox" aria-label="Suburb suggestions" data-testid="address-suggestions" className="rounded-xl border border-input bg-background overflow-hidden divide-y divide-border" onPointerDown={e => e.preventDefault()}>
+        {items.map((item, i) => <button key={item.text} type="button" role="option" aria-selected={i === active} onClick={() => pick(item)} className={`w-full min-h-14 px-4 py-3 flex items-center gap-3 text-left text-sm touch-manipulation ${i === active ? 'bg-muted' : 'hover:bg-muted'}`}><MapPin className="w-4 h-4 shrink-0 text-muted-foreground" /><span className="min-w-0 break-words">{item.text}</span></button>)}
+        {!items.length && <p className="px-4 py-3 text-sm text-muted-foreground">No match found — just type your suburb, state and postcode.</p>}
+      </div>}
+    </Field>
+  </div>;
 }
 function Money({ id, label, value, onChange, hint }: { id: string; label: string; value: number | null | undefined; onChange: (value: number | null) => void; hint?: string }) {
   return <Field id={id} label={label} hint={hint}><div className="relative"><span className="absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground">$</span><Input id={id} inputMode="numeric" className={`h-14 text-base pl-8 tabular-nums ${bad}`} placeholder="0" value={value === null || value === undefined ? '' : value.toLocaleString('en-AU')} onChange={e => { const digits = e.target.value.replace(/\D/g, '').slice(0, 10); onChange(digits ? Number(digits) : null); }} /></div></Field>;
@@ -137,7 +130,7 @@ export function AddressStep({ answers: a, change, today, forName }: StepProps) {
   return <><Heading eyebrow={forName ? `${forName} · address history` : 'Address history'} title={forName ? `Where has ${forName} lived?` : 'Where have you lived?'} hint={forName ? 'The last 3 years, starting with where they live now. Add what you know.' : 'We need the last 3 years. Start with where you live now.'} />
     <div className="space-y-5">
       {list.map((item, i) => <Card key={item.id} title={i === 0 ? 'Current address' : `Previous address ${i}`} onRemove={i === 0 ? undefined : () => change({ addresses: list.filter(x => x.id !== item.id) })}>
-        <AddressField id={`address-${item.id}`} label="Address" placeholder="Street, suburb, state, postcode" value={item.address} onChange={v => set(item.id, { address: v })} />
+        <AddressField id={`address-${item.id}`} label="Address" value={item.address} onChange={v => set(item.id, { address: v })} />
         <Chips field={`living-${item.id}`} label="Do you own, rent or board?" options={LIVING} value={item.living} onChange={v => set(item.id, { living: v })} />
         <MonthField id={`address-from-${item.id}`} label="Moved in" value={item.from} today={today} onChange={v => set(item.id, { from: v })} />
         {i > 0 && <MonthField id={`address-to-${item.id}`} label="Moved out" value={item.to} today={today} onChange={v => set(item.id, { to: v })} />}
@@ -154,7 +147,7 @@ export function EmploymentStep({ answers: a, change, today, forName }: StepProps
   return <><Heading eyebrow={forName ? `${forName} · employment & income` : 'Employment & income'} title={forName ? `What does ${forName} do for work?` : 'What do you do for work?'} hint="We need the last 3 years. Start with your current job. If you had a break between jobs, add it as “Not working”." />
     <div className="space-y-5">
       {list.map((job, i) => { const self = job.type === 'self_employed'; const working = job.type !== 'not_working'; return <Card key={job.id} title={i === 0 ? 'Current employment' : `Previous employment ${i}`} onRemove={i === 0 ? undefined : () => change({ jobs: list.filter(x => x.id !== job.id) })}>
-        <Chips field={`job-type-${job.id}`} label="Employment type" options={JOB_TYPES} value={job.type} onChange={v => set(job.id, { type: v })} />
+        <Chips field={`job-type-${job.id}`} label="Employment type" options={JOB_TYPES} value={job.type} onChange={v => set(job.id, { type: v, also_other: '' })} />
         {working && <Text id={`employer-${job.id}`} label={self ? 'Business name' : 'Employer'} autoComplete="organization" value={job.employer} onChange={v => set(job.id, { employer: v })} />}
         {working && <Text id={`role-${job.id}`} label={self ? 'Your role (optional)' : 'Role'} autoComplete="organization-title" value={job.role} onChange={v => set(job.id, { role: v })} />}
         {self && <Text id={`abn-${job.id}`} label="ABN" inputMode="numeric" maxLength={14} placeholder="11 digits" value={job.abn} onChange={v => set(job.id, { abn: v.replace(/[^\d ]/g, '') })} />}
@@ -163,6 +156,11 @@ export function EmploymentStep({ answers: a, change, today, forName }: StepProps
           <Text id={`accountant-firm-${job.id}`} label="Accounting firm" hint="The firm or company that does your tax. Type “None” if you don’t use one." value={job.accountant_firm} onChange={v => set(job.id, { accountant_firm: v })} />
           <Text id={`accountant-contact-${job.id}`} label="Accountant’s name (optional)" autoComplete="off" value={job.accountant_contact} onChange={v => set(job.id, { accountant_contact: v })} />
           <Text id={`accountant-details-${job.id}`} label="Their phone or email (optional)" autoComplete="off" maxLength={254} hint="Only if you have it handy." value={job.accountant_details} onChange={v => set(job.id, { accountant_details: v })} />
+        </>}
+        {i === 0 && working && !!job.type && <Chips field={`also-${job.id}`} label={self ? 'Do you also earn a wage or salary from an employer?' : 'Do you also run your own business?'} options={YES_NO} value={job.also_other} onChange={v => set(job.id, { also_other: v })} />}
+        {i === 0 && runsBusiness(job) && <>
+          <Chips field={`structure-${job.id}`} label="How is the business set up?" options={BUSINESS_STRUCTURES} value={job.structure} onChange={v => set(job.id, { structure: v })} />
+          <Chips field={`bas-${job.id}`} label="Is the business registered for GST (lodges BAS)?" options={YES_NO} value={job.bas_registered} onChange={v => set(job.id, { bas_registered: v })} />
         </>}
         <MonthField id={`job-from-${job.id}`} label={working ? 'Started' : 'From'} value={job.from} today={today} onChange={v => set(job.id, { from: v })} />
         {i > 0 && <MonthField id={`job-to-${job.id}`} label={working ? 'Finished' : 'To'} value={job.to} today={today} onChange={v => set(job.id, { to: v })} />}
@@ -262,7 +260,7 @@ export function PositionStep({ answers: a, change }: StepProps) {
       <h2 className="text-lg font-semibold pt-2">What you own</h2>
       <div className="flex flex-wrap gap-2" role="group" aria-label="Asset types">{ASSET_TYPES.map(([key, label]) => <Bubble key={key} label={label} selected={assetOn[key]} onClick={() => toggleAsset(key, label)} />)}</div>
       {properties.map((p, i) => <Card key={p.id} title={`Property ${i + 1}`} onRemove={() => change({ properties: properties.filter(x => x.id !== p.id) })}>
-        <AddressField id={`property-address-${p.id}`} label="Address" placeholder="Street, suburb, state, postcode" value={p.address} onChange={v => setProperty(p.id, { address: v })} />
+        <AddressField id={`property-address-${p.id}`} label="Address" value={p.address} onChange={v => setProperty(p.id, { address: v })} />
         <Money id={`property-value-${p.id}`} label="Estimated value" hint="Your home or an investment property." value={p.value} onChange={v => setProperty(p.id, { value: v })} />
         <LoanFields kind="property" asset={p} set={patch => setProperty(p.id, patch)} />
       </Card>)}

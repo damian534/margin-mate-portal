@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, assetLoans, bankAccounts, labelOf, liabilityKind, liabilityType, loanAnswer, monthLabel, positionTotals, type FactFindAnswers } from '../../../supabase/functions/_shared/factFindAnswers';
+import { BUSINESS_STRUCTURES, JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, assetLoans, bankAccounts, labelOf, liabilityKind, liabilityType, loanAnswer, monthLabel, positionTotals, runsBusiness, type FactFindAnswers } from '../../../supabase/functions/_shared/factFindAnswers';
 
 export const money = (value?: number | null) => (value ?? 0).toLocaleString('en-AU', { style: 'currency', currency: 'AUD', maximumFractionDigits: 0 });
 const date = (value?: string) => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? value!.split('-').reverse().join('/') : '—';
@@ -34,6 +34,8 @@ export function FactFindSummary({ answers: a, onEdit, flag }: { answers: FactFin
         `${labelOf(JOB_TYPES, job.type)} · ${monthLabel(job.from)} – ${i === 0 ? 'now' : monthLabel(job.to)}`,
         job.type === 'self_employed' && `ABN ${job.abn} · ${job.years_trading ?? 0} years trading`,
         job.type === 'self_employed' && !!job.accountant_firm?.trim() && `Accountant: ${[job.accountant_firm, job.accountant_contact, job.accountant_details].map(x => x?.trim()).filter(Boolean).join(' · ')}`,
+        i === 0 && runsBusiness(job) && [job.type !== 'self_employed' && 'Also runs a business', labelOf(BUSINESS_STRUCTURES, job.structure), job.bas_registered === 'yes' ? 'Registered for GST' : job.bas_registered === 'no' && 'Not registered for GST'].filter(Boolean).join(' · '),
+        i === 0 && job.type === 'self_employed' && job.also_other === 'yes' && 'Also earns a wage from an employer',
         i === 0 && job.type !== 'not_working' && `Income ${money(job.base_income)} a year`,
         i === 0 && !!job.other_income && `Other income ${money(job.other_income)} a year`,
       ]} />)}

@@ -2,6 +2,8 @@
 // client Fact Find. Imported by both the browser app and the fact-find function
 // so the client, the server and the broker views agree on the checklist.
 
+import { earnsWage, runsBusiness } from './factFindAnswers.ts';
+
 export const PURPOSES = [['buying', 'Buying'], ['refinancing', 'Refinancing'], ['building', 'Building'], ['investing', 'Investing'], ['other', 'Other']] as const;
 export const ID_TYPES = [['licence', 'Driver licence'], ['passport', 'Passport']] as const;
 export const MAX_FILES_PER_ITEM = 10;
@@ -10,13 +12,17 @@ export const purposeLabel = (value?: string | null) => PURPOSES.find(p => p[0] =
 export type DocItem = { key: string; group: 'id' | 'docs'; name: string; hint: string; section: string; multiple: boolean; placeholder?: boolean; /** Asked for only if it applies; never counted as missing. */ optional?: boolean };
 export type DocUpload = { item: string | null; status?: string | null; rejection_reason?: string | null; files: { id: string; file_name?: string; uploaded_at?: string; test?: boolean }[] };
 export type DocState = { purpose: string | null; id_type: string | null; uploads: DocUpload[] };
-type Answers = { addresses?: { living?: string }[]; jobs?: { type?: string }[]; properties?: unknown[] };
+type Job = { type?: string; also_other?: string; structure?: string; bas_registered?: string };
+type Answers = { addresses?: { living?: string }[]; jobs?: Job[]; properties?: unknown[] };
+/** The financial year of the income statement the brokerage's own document templates ask employees for. */
+export const INCOME_STATEMENT_YEAR = 2025;
 
 const item = (key: string, group: DocItem['group'], name: string, hint: string, section: string, multiple = false): DocItem => ({ key, group, name, hint, section, multiple });
 
 /**
- * The tailored checklist: photo ID, then documents chosen from the purpose and
- * the signed answers. Returns null until the client has chosen a purpose.
+ * The tailored checklist, following the brokerage's document templates: ID (photo ID plus Medicare),
+ * the employee set and/or the business set from the current job, bank statements once, then the
+ * items for the purpose and the signed answers. Returns null until the client has chosen a purpose.
  */
 export function documentChecklist(purpose: string | null | undefined, idType: string | null | undefined, answers: Answers | null | undefined): DocItem[] | null {
   if (!PURPOSES.some(p => p[0] === purpose)) return null;
@@ -26,24 +32,40 @@ export function documentChecklist(purpose: string | null | undefined, idType: st
     : idType === 'passport'
       ? [item('passport', 'id', 'Passport photo page', 'A clear photo of the page with your photo and details.', 'Identity')]
       : [{ ...item('photo_id', 'id', 'Photo ID', 'Driver licence (front and back) or passport photo page.', 'Identity'), placeholder: true }];
-  const selfEmployed = a.jobs?.[0]?.type === 'self_employed';
-  // Self-employed clients have no payslips: they are asked for tax returns, Notices of Assessment and BAS instead.
-  if (!selfEmployed) list.push(
+  list.push(item('medicare', 'id', 'Medicare card', 'A clear photo of your current Medicare card.', 'Identity'));
+  // Only the current job decides the income documents. Someone with both a wage and a business gets both sets.
+  const job = a.jobs?.[0]; const business = runsBusiness(job); const wage = earnsWage(job);
+  // Business owners without a wage have no payslips: they are asked for tax returns and Notices of Assessment instead.
+  if (wage) list.push(
     item('payslip_recent', 'docs', 'Most recent payslip', 'Your latest payslip showing year-to-date income.', 'Income'),
     item('payslip_previous', 'docs', 'Previous payslip', 'The payslip from the pay period before your latest one.', 'Income'),
+    item('income_statement', 'docs', `${INCOME_STATEMENT_YEAR} income statement`, `Your income statement (PAYG summary) for the financial year ending June ${INCOME_STATEMENT_YEAR}, from myGov or your employer.`, 'Income'),
   );
+  // Asked once per person, whatever mix of income they have.
   list.push(
-    item('bank_statements', 'docs', 'Bank statements — last 3 months', 'All of your accounts, covering the last 3 months. Add a file for each account.', 'Bank Statements', true),
+    item('bank_statements', 'docs', 'Everyday account statements — last 3 months', 'The account your income is paid into, covering the last 3 months.', 'Bank Statements', true),
+    item('bank_savings', 'docs', 'Savings account statements — last 3 months', 'Your savings account(s), covering the last 3 months.', 'Bank Statements', true),
   );
+  if (business) {
+    if (job?.structure === 'company_trust') list.push(
+      item('tax_returns', 'docs', 'Individual tax returns and Notices of Assessment — last 2 years', 'Your personal tax returns and the ATO Notice of Assessment for each of the last two financial years.', 'Tax Returns', true),
+      item('company_tax_returns', 'docs', 'Company / trust tax returns and Notices of Assessment — last 2 years', 'The company or trust tax returns, with any ATO Notices of Assessment, for the last two financial years.', 'Tax Returns', true),
+    );
+    else list.push(
+      item('tax_returns', 'docs', 'Tax returns — last 2 years', 'Your tax returns for the last two financial years.', 'Tax Returns', true),
+      item('noa', 'docs', 'ATO Notices of Assessment', 'The Notice of Assessment the ATO sent for each of those two years.', 'Tax Returns', true),
+    );
+    if (job?.bas_registered === 'yes') list.push(
+      item('bas', 'docs', 'BAS statements — last 6 months', 'The business activity statements lodged over the last 6 months.', 'Tax Returns', true),
+      item('business_bank', 'docs', 'Business bank statements — last 6 months', 'The business account(s), covering the last 6 months.', 'Bank Statements', true),
+    );
+    // Answers signed before the GST question existed: BAS is asked for only if it applies and never counts as missing.
+    else if (job?.bas_registered !== 'no') list.push({ ...item('bas', 'docs', 'BAS statements (if applicable)', 'Only if you’re registered for GST: your BAS statements for the last 6 months. Skip this if it doesn’t apply.', 'Tax Returns', true), optional: true });
+  }
   if (purpose === 'refinancing') list.push(item('loan_statements', 'docs', 'Existing loan statements', 'Recent statements for each loan you want to refinance.', 'Bank Statements', true));
   if ((a.properties ?? []).length > 0) list.push(item('rates_notice', 'docs', 'Council rates notice', 'The latest rates notice for each property you own.', 'Additional', true));
   if (a.addresses?.[0]?.living === 'rent') list.push(item('rental_ledger', 'docs', 'Rental ledger', 'A ledger from your agent or landlord showing your rent payments.', 'Additional', true));
   if (purpose === 'buying') list.push(item('contract_of_sale', 'docs', 'Contract of sale', 'The signed contract for the property you are buying, if you have it.', 'Additional', true));
-  if (selfEmployed) list.push(
-    item('tax_returns', 'docs', 'Tax returns — last 2 years', 'Your personal and business tax returns for the last two financial years.', 'Tax Returns', true),
-    item('noa', 'docs', 'ATO Notices of Assessment', 'The Notice of Assessment the ATO sent for each of those two years.', 'Tax Returns', true),
-    { ...item('bas', 'docs', 'BAS statements (if applicable)', 'Only if you’re registered for GST: your BAS statements for the last 12 months. Skip this if it doesn’t apply.', 'Tax Returns', true), optional: true },
-  );
   return list;
 }
 

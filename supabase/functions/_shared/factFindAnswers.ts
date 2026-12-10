@@ -5,7 +5,9 @@
 export type FactFindAddress = { id: string; address: string; living: string; from: string; to: string };
 export type FactFindJob = { id: string; type: string; employer: string; role: string; abn: string; years_trading: number | null; from: string; to: string; base_income: number | null; other_income: number | null;
   /** Self-employed only: the firm is asked; the contact person and their details are optional. */
-  accountant_firm?: string; accountant_contact?: string; accountant_details?: string };
+  accountant_firm?: string; accountant_contact?: string; accountant_details?: string;
+  /** Current job only. `also_other`: 'yes' when they have the other kind of income too (a wage beside their business, or a business beside their wage). */
+  also_other?: string; structure?: string; bas_registered?: string };
 /** A loan held against an asset lives on the asset itself (`loan` is the balance), so it can never also be a separate debt. */
 type AssetLoan = { has_loan?: string; loan_repayment?: number | null; loan_lender?: string };
 export type FactFindProperty = { id: string; address: string; value: number | null; loan: number | null } & AssetLoan;
@@ -41,6 +43,12 @@ export const DECLARATION = 'I declare that the information I have provided in th
 export const MARITAL = [['single', 'Single'], ['married', 'Married'], ['de_facto', 'De facto'], ['separated', 'Separated'], ['divorced', 'Divorced'], ['widowed', 'Widowed']] as const;
 export const LIVING = [['own', 'Own'], ['rent', 'Rent'], ['board', 'Board']] as const;
 export const JOB_TYPES = [['full_time', 'Full-time'], ['part_time', 'Part-time'], ['casual', 'Casual'], ['contract', 'Contract'], ['self_employed', 'Self-employed'], ['not_working', 'Not working']] as const;
+export const BUSINESS_STRUCTURES = [['sole_trader', 'Sole trader'], ['company_trust', 'Company or trust']] as const;
+const PAYG_TYPES = ['full_time', 'part_time', 'casual', 'contract'];
+/** True when this job means the person runs a business: self-employed, or an employee who also has their own business. */
+export const runsBusiness = (job?: { type?: string; also_other?: string }) => job?.type === 'self_employed' || (PAYG_TYPES.includes(job?.type ?? '') && job?.also_other === 'yes');
+/** True when this job means the person is paid a wage: an employee, or a business owner who also has an employer. */
+export const earnsWage = (job?: { type?: string; also_other?: string }) => job?.type === 'self_employed' ? job.also_other === 'yes' : true;
 export const ASSET_TYPES = [['property', 'Property'], ['vehicle', 'Vehicle'], ['savings', 'Savings / bank accounts'], ['super', 'Superannuation'], ['shares', 'Shares / investments'], ['contents', 'Home contents'], ['other', 'Other asset']] as const;
 /** The liability types clients choose from, in the groups and order the brokerage uses. */
 export const LIABILITY_GROUPS = [
@@ -193,6 +201,10 @@ export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday
         if (job.years_trading === null) add(`years-${job.id}`, `Enter the years trading for ${name}.`);
         if (i === 0 && !filled(job.accountant_firm)) add(`accountant-firm-${job.id}`, 'Enter your accounting firm’s name (type “None” if you don’t use one).');
       } else if (!filled(job.role)) add(`role-${job.id}`, `Enter your role for ${name}.`);
+      if (i === 0 && runsBusiness(job)) {
+        if (!labelOf(BUSINESS_STRUCTURES, job.structure)) add(`structure-${job.id}`, 'Choose how the business is set up.');
+        if (job.bas_registered !== 'yes' && job.bas_registered !== 'no') add(`bas-${job.id}`, 'Tell us whether the business is registered for GST.');
+      }
       if (i === 0 && job.base_income === null) add('base-income', 'Enter your yearly income before tax.');
     });
     out.push(...periodIssues('employment', 'job', list, today));

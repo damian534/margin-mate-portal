@@ -77,7 +77,7 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
       </>}
 
       {view === 'id' && <>
-        <Heading eyebrow="Documents · photo ID" title="Now, your photo ID." hint="Choose one. A clear phone photo is fine." />
+        <Heading eyebrow="Documents · your ID" title="Now, your ID." hint="Choose driver licence or passport, and add your Medicare card. Clear phone photos are fine." />
         <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Photo ID type">{ID_TYPES.map(([key, label]) => <button key={key} type="button" role="radio" aria-checked={docs.id_type === key} disabled={!!busy} className={`min-h-14 px-4 rounded-xl border text-base font-medium transition-colors ${docs.id_type === key ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:bg-muted'}`} onClick={() => void setup({ id_type: key }, 'id')}>{label}</button>)}</div>
         {oldIdNote}
         {idItems.length > 0 && <div className="space-y-3">{idItems.map(card)}</div>}
@@ -87,7 +87,7 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
       {view === 'list' && <>
         <Heading eyebrow="Documents" title={progress.complete === progress.total ? 'All done. Thank you.' : 'Your document checklist.'} hint={progress.complete === progress.total ? `${business} has everything on your list. You can still add or replace files here.` : 'Add what you have now. You can close this page and come back with the same link — your progress is kept.'} />
         <div className="space-y-2" data-testid="doc-progress"><div className="flex justify-between text-sm font-medium"><span>{progress.complete} of {progress.total} complete</span><span className="text-muted-foreground">{purposeLabel(docs.purpose)} · <button type="button" className="underline underline-offset-4 min-h-11" onClick={() => setView('purpose')}>Change</button></span></div><div className="h-1.5 rounded-full bg-muted overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.complete}><div className="h-full bg-success transition-all" style={{ width: `${progress.total ? progress.complete / progress.total * 100 : 0}%` }} /></div></div>
-        <div className="space-y-3"><div className="flex items-center justify-between"><h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Photo ID</h2><button type="button" className="text-sm underline underline-offset-4 min-h-11" onClick={() => setView('id')}>Use {docs.id_type === 'passport' ? 'driver licence' : 'passport'} instead</button></div>{oldIdNote}{idItems.map(card)}</div>
+        <div className="space-y-3"><div className="flex items-center justify-between"><h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Your ID</h2><button type="button" className="text-sm underline underline-offset-4 min-h-11" onClick={() => setView('id')}>Use {docs.id_type === 'passport' ? 'driver licence' : 'passport'} instead</button></div>{oldIdNote}{idItems.map(card)}</div>
         <div className="space-y-3"><h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Your documents</h2>{otherItems.map(card)}</div>
       </>}
 

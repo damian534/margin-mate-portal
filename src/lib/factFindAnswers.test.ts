@@ -35,7 +35,7 @@ describe('fact find three-year history', () => {
 
 describe('fact find answers', () => {
   it('requires ABN and years trading for self-employed applicants', () => {
-    const selfEmployed = { ...complete, jobs: [{ ...complete.jobs![0], type: 'self_employed', employer: 'Taylor Co', abn: '123', years_trading: null }] };
+    const selfEmployed = { ...complete, jobs: [{ ...complete.jobs![0], type: 'self_employed', employer: 'Taylor Co', abn: '123', years_trading: null, structure: 'sole_trader', bas_registered: 'no' }] };
     expect(stepProblems(3, selfEmployed, today)).toEqual(['Enter the 11-digit ABN for your current employment.', 'Enter the years trading for your current employment.', 'Enter your accounting firm’s name (type “None” if you don’t use one).']);
     selfEmployed.jobs[0] = { ...selfEmployed.jobs[0], abn: '51 824 753 556', years_trading: 4, accountant_firm: 'Ledger & Co' };
     expect(stepProblems(3, selfEmployed, today)).toEqual([]);
@@ -139,7 +139,7 @@ describe('loans held against assets', () => {
 
 describe('self-employed accountant details', () => {
   const today = '2026-12-11';
-  const job = { id: 'current', type: 'self_employed', employer: 'Smith Building', role: '', abn: '12345678901', years_trading: 5, from: '2015-01', to: '', base_income: 120000, other_income: null };
+  const job = { id: 'current', type: 'self_employed', employer: 'Smith Building', role: '', abn: '12345678901', years_trading: 5, from: '2015-01', to: '', base_income: 120000, other_income: null, structure: 'sole_trader', bas_registered: 'no' };
   it('asks for the accounting firm', () => {
     expect(stepIssues(3, { jobs: [job] }, today)).toEqual([{ field: 'accountant-firm-current', text: 'Enter your accounting firm’s name (type “None” if you don’t use one).' }]);
   });
@@ -190,5 +190,19 @@ describe('assets and liabilities by type', () => {
   it('reads a savings total saved before accounts existed as one account, and never counts both', () => {
     expect(bankAccounts({ savings: 40000 })).toEqual([{ id: 'savings', institution: '', balance: 40000 }]);
     expect(positionTotals({ savings: 40000, accounts: [{ id: 'a', institution: 'CBA', balance: 10000 }] }).assets).toBe(10000);
+  });
+});
+
+describe('business set-up questions', () => {
+  const today = '2026-12-11';
+  const base = { id: 'current', employer: 'Smith Building', role: 'Builder', abn: '12345678901', years_trading: 5, from: '2015-01', to: '', base_income: 120000, other_income: null, accountant_firm: 'Ledger & Co' };
+  const asked = [{ field: 'structure-current', text: 'Choose how the business is set up.' }, { field: 'bas-current', text: 'Tell us whether the business is registered for GST.' }];
+  it('asks a self-employed applicant how the business is set up and whether it is registered for GST', () => {
+    expect(stepIssues(3, { jobs: [{ ...base, type: 'self_employed' }] }, today)).toEqual(asked);
+    expect(stepIssues(3, { jobs: [{ ...base, type: 'self_employed', structure: 'company_trust', bas_registered: 'yes' }] }, today)).toEqual([]);
+  });
+  it('asks an employee the same only when they also run a business', () => {
+    expect(stepIssues(3, { jobs: [{ ...base, type: 'full_time' }] }, today)).toEqual([]);
+    expect(stepIssues(3, { jobs: [{ ...base, type: 'full_time', also_other: 'yes' }] }, today)).toEqual(asked);
   });
 });

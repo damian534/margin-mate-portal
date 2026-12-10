@@ -1,6 +1,6 @@
 // The content of an applicant's signed answer pack, as plain sections of label/value rows.
 // Dependency-free so the PDF writer and the tests share one definition of what the pack says.
-import { JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, assetLoans, bankAccounts, labelOf, liabilityKind, liabilityType, loanAnswer, monthLabel, positionTotals, type FactFindAnswers } from './factFindAnswers.ts';
+import { BUSINESS_STRUCTURES, JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, assetLoans, bankAccounts, labelOf, liabilityKind, liabilityType, loanAnswer, monthLabel, positionTotals, runsBusiness, type FactFindAnswers } from './factFindAnswers.ts';
 
 export type PackSection = { title: string; rows: [string, string][] };
 export type PackMeta = {
@@ -26,6 +26,8 @@ export function factFindPack(a: FactFindAnswers, meta: PackMeta): PackSection[] 
           row(name, join([labelOf(JOB_TYPES, job.type), job.employer, job.role, `${monthLabel(job.from)} – ${i === 0 ? 'now' : monthLabel(job.to)}`])),
           ...(self ? [row('ABN and trading', join([`ABN ${job.abn}`, `${job.years_trading ?? 0} years trading`]))] : []),
           ...(self && i === 0 ? [row('Accountant', join([job.accountant_firm, job.accountant_contact, job.accountant_details]))] : []),
+          ...(i === 0 && runsBusiness(job) ? [row('Business', join([self ? '' : 'Also runs a business', labelOf(BUSINESS_STRUCTURES, job.structure), job.bas_registered === 'yes' ? 'Registered for GST' : job.bas_registered === 'no' ? 'Not registered for GST' : '']))] : []),
+          ...(i === 0 && self && job.also_other === 'yes' ? [row('Other work', 'Also earns a wage from an employer')] : []),
           ...(i === 0 ? [row('Yearly income before tax', money(job.base_income)), ...(job.other_income ? [row('Other yearly income', money(job.other_income))] : [])] : []),
         ];
       }),

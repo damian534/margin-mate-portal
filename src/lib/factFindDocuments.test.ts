@@ -5,54 +5,77 @@ import { documentChecklist, documentProgress, supersededId } from '../../supabas
 const keys = (purpose: string | null, idType: string | null, answers = {}) => documentChecklist(purpose, idType, answers)?.map(i => i.key);
 const payg = { jobs: [{ type: 'full_time' }], addresses: [{ living: 'board' }], properties: [] };
 
+const ID = ['passport', 'medicare']; const PAYG = ['payslip_recent', 'payslip_previous', 'income_statement']; const BANK = ['bank_statements', 'bank_savings'];
+const self = (extra = {}) => ({ ...payg, jobs: [{ type: 'self_employed', structure: 'sole_trader', bas_registered: 'no', ...extra }] });
 describe('fact find document checklist', () => {
   it('has no checklist until the client says what they are looking to do', () => {
     expect(documentChecklist(null, 'licence', payg)).toBeNull();
   });
-  it('asks employees for ID, 2 payslips and 3 months of bank statements', () => {
-    expect(keys('other', 'passport', payg)).toEqual(['passport', 'payslip_recent', 'payslip_previous', 'bank_statements']);
+  it('PAYG: ID with Medicare, two payslips, the 2025 income statement, everyday and savings statements', () => {
+    expect(keys('other', 'passport', payg)).toEqual([...ID, ...PAYG, ...BANK]);
+    expect(documentChecklist('other', 'passport', payg)!.find(i => i.key === 'income_statement')!.name).toBe('2025 income statement');
   });
-  it('asks for licence front and back when the client chooses a licence', () => {
-    expect(keys('building', 'licence', payg)?.slice(0, 2)).toEqual(['licence_front', 'licence_back']);
+  it('asks for licence front and back, then Medicare, when the client chooses a licence', () => {
+    expect(keys('building', 'licence', payg)?.slice(0, 3)).toEqual(['licence_front', 'licence_back', 'medicare']);
   });
-  it('asks self-employed clients for tax returns, Notices of Assessment and BAS instead of payslips', () => {
-    expect(keys('refinancing', 'licence', { ...payg, jobs: [{ type: 'self_employed' }] })).toEqual(['licence_front', 'licence_back', 'bank_statements', 'loan_statements', 'tax_returns', 'noa', 'bas']);
+  it('sole trader: tax returns and Notices of Assessment for 2 years, no payslips', () => {
+    expect(keys('other', 'passport', self())).toEqual([...ID, ...BANK, 'tax_returns', 'noa']);
   });
-  it('never counts BAS as missing, because it only applies to some businesses', () => {
+  it('company or trust: individual and company tax returns with Notices of Assessment as two items', () => {
+    const list = documentChecklist('other', 'passport', self({ structure: 'company_trust' }))!;
+    expect(list.map(i => i.key)).toEqual([...ID, ...BANK, 'tax_returns', 'company_tax_returns']);
+    expect(list.slice(-2).map(i => i.name)).toEqual(['Individual tax returns and Notices of Assessment — last 2 years', 'Company / trust tax returns and Notices of Assessment — last 2 years']);
+  });
+  it('BAS-registered: 6 months of BAS and business bank statements on top of tax returns, both required', () => {
+    const list = documentChecklist('refinancing', 'passport', self({ bas_registered: 'yes' }))!;
+    expect(list.map(i => i.key)).toEqual([...ID, ...BANK, 'tax_returns', 'noa', 'bas', 'business_bank', 'loan_statements']);
+    expect(list.filter(i => i.optional)).toEqual([]);
+    expect(list.find(i => i.key === 'bas')!.name).toBe('BAS statements — last 6 months');
+  });
+  it('mixed PAYG and self-employed: both sets, with ID and bank statements asked once', () => {
+    const business = [...ID, ...PAYG, ...BANK, 'tax_returns', 'noa'];
+    expect(keys('other', 'passport', self({ also_other: 'yes' }))).toEqual(business);
+    expect(keys('other', 'passport', { ...payg, jobs: [{ type: 'full_time', also_other: 'yes', structure: 'sole_trader', bas_registered: 'no' }] })).toEqual(business);
+    const all = keys('other', 'licence', self({ also_other: 'yes', structure: 'company_trust', bas_registered: 'yes' }))!;
+    expect(new Set(all).size).toBe(all.length);
+  });
+  it('answers signed before the business questions existed keep BAS as optional and never missing', () => {
     const list = documentChecklist('other', 'passport', { jobs: [{ type: 'self_employed' }] })!; const file = [{ id: 'f' }];
-    const done = documentProgress(list, ['passport', 'bank_statements', 'tax_returns', 'noa'].map(item => ({ item, files: file })));
-    expect([done.complete, done.total, done.missing]).toEqual([4, 4, []]);
+    expect(list.map(i => i.key)).toEqual([...ID, ...BANK, 'tax_returns', 'noa', 'bas']);
+    const done = documentProgress(list, [...ID, ...BANK, 'tax_returns', 'noa'].map(item => ({ item, files: file })));
+    expect([done.complete, done.total, done.missing]).toEqual([6, 6, []]);
   });
   it('adds a rental ledger and contract of sale for a renter who is buying', () => {
-    expect(keys('buying', 'passport', { ...payg, addresses: [{ living: 'rent' }, { living: 'own' }] })).toEqual(['passport', 'payslip_recent', 'payslip_previous', 'bank_statements', 'rental_ledger', 'contract_of_sale']);
+    expect(keys('buying', 'passport', { ...payg, addresses: [{ living: 'rent' }, { living: 'own' }] })).toEqual([...ID, ...PAYG, ...BANK, 'rental_ledger', 'contract_of_sale']);
   });
   it('adds a rates notice only when the statement of position lists a property', () => {
     expect(keys('investing', 'passport', { ...payg, properties: [{ id: '1' }] })).toContain('rates_notice');
     expect(keys('investing', 'passport', payg)).not.toContain('rates_notice');
   });
   it('does not ask a previous renter or a past self-employed job for extra documents', () => {
-    expect(keys('other', 'passport', { addresses: [{ living: 'own' }, { living: 'rent' }], jobs: [{ type: 'casual' }, { type: 'self_employed' }] })).toEqual(['passport', 'payslip_recent', 'payslip_previous', 'bank_statements']);
+    expect(keys('other', 'passport', { addresses: [{ living: 'own' }, { living: 'rent' }], jobs: [{ type: 'casual' }, { type: 'self_employed' }] })).toEqual([...ID, ...PAYG, ...BANK]);
   });
 });
 
 describe('fact find document completion', () => {
-  const items = documentChecklist('refinancing', 'licence', payg)!; // 2 ID + 2 payslips + bank + loan = 6
+  const items = documentChecklist('refinancing', 'licence', payg)!; // 3 ID + 3 income + 2 bank + loan = 9
   const file = [{ id: 'f' }];
   it('counts an item complete once it has a file, ID included', () => {
     const p = documentProgress(items, [{ item: 'licence_front', files: file }, { item: 'bank_statements', files: [...file, ...file] }]);
-    expect([p.complete, p.total]).toEqual([2, 6]);
-    expect(p.missing).toEqual(['Driver licence — back', 'Most recent payslip', 'Previous payslip', 'Existing loan statements']);
+    expect([p.complete, p.total]).toEqual([2, 9]);
+    expect(p.missing).toEqual(['Driver licence — back', 'Medicare card', 'Most recent payslip', 'Previous payslip', '2025 income statement', 'Savings account statements — last 3 months', 'Existing loan statements']);
   });
-  it('needs both sides of the licence before ID is received', () => {
+  it('needs both sides of the licence and the Medicare card before ID is received', () => {
     expect(documentProgress(items, [{ item: 'licence_front', files: file }]).idReceived).toBe(false);
-    expect(documentProgress(items, [{ item: 'licence_front', files: file }, { item: 'licence_back', files: file }]).idReceived).toBe(true);
+    expect(documentProgress(items, [{ item: 'licence_front', files: file }, { item: 'licence_back', files: file }]).idReceived).toBe(false);
+    expect(documentProgress(items, [{ item: 'licence_front', files: file }, { item: 'licence_back', files: file }, { item: 'medicare', files: file }]).idReceived).toBe(true);
   });
   it('treats a document the broker sent back as missing again', () => {
     expect(documentProgress(items, [{ item: 'payslip_recent', status: 'rejected', files: file }]).complete).toBe(0);
   });
   it('ignores files for items no longer on the checklist and ID before a type is chosen', () => {
     const p = documentProgress(documentChecklist('other', null, payg)!, [{ item: 'loan_statements', files: file }]);
-    expect([p.complete, p.total, p.idReceived]).toEqual([0, 4, false]);
+    expect([p.complete, p.total, p.idReceived]).toEqual([0, 7, false]);
   });
 });
 
@@ -62,8 +85,8 @@ describe('switching photo ID type', () => {
   it('keeps the old ID files as superseded and counts only the current ID', () => {
     const uploads = [{ item: 'licence_front', files: file }, { item: 'licence_back', files: file }];
     expect(supersededId('passport', uploads)).toEqual({ label: 'Driver licence', files: 2 });
-    expect(documentProgress(passportList, uploads).idReceived).toBe(false);
-    expect(documentProgress(passportList, [...uploads, { item: 'passport', files: file }]).idReceived).toBe(true);
+    expect(documentProgress(passportList, [...uploads, { item: 'medicare', files: file }]).idReceived).toBe(false);
+    expect(documentProgress(passportList, [...uploads, { item: 'medicare', files: file }, { item: 'passport', files: file }]).idReceived).toBe(true);
   });
   it('has nothing superseded when the client never switched', () => {
     expect(supersededId('licence', [{ item: 'licence_front', files: file }])).toBeNull();
