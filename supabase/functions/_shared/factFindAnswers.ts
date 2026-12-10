@@ -82,21 +82,23 @@ export function positionTotals(a: FactFindAnswers) {
 }
 
 const filled = (value?: string, min = 1) => (value?.trim().length ?? 0) >= min;
-function periodProblems(label: string, periods: { from: string; to: string }[], today: string) {
-  const out: string[] = []; const now = monthIndex(today.slice(0, 7)) ?? 0;
+/** One missing or wrong answer: `field` is the on-screen control to highlight and scroll to. */
+export type FactFindIssue = { field: string; text: string };
+function periodIssues(label: string, prefix: string, periods: { id: string; from: string; to: string }[], today: string) {
+  const out: FactFindIssue[] = []; const now = monthIndex(today.slice(0, 7)) ?? 0;
   periods.forEach((p, i) => {
     const name = i === 0 ? `your current ${label}` : `previous ${label} ${i}`;
     const from = monthIndex(p.from); const to = monthIndex(p.to);
-    if (from === null) out.push(`Add the start month for ${name}.`);
-    else if (from > now) out.push(`The start month for ${name} can't be in the future.`);
+    if (from === null) out.push({ field: `${prefix}-from-${p.id}`, text: `Add the start month for ${name}.` });
+    else if (from > now) out.push({ field: `${prefix}-from-${p.id}`, text: `The start month for ${name} can't be in the future.` });
     if (i > 0) {
-      if (to === null) out.push(`Add the end month for ${name}.`);
-      else if (from !== null && to < from) out.push(`The end month for ${name} is before its start.`);
+      if (to === null) out.push({ field: `${prefix}-to-${p.id}`, text: `Add the end month for ${name}.` });
+      else if (from !== null && to < from) out.push({ field: `${prefix}-to-${p.id}`, text: `The end month for ${name} is before its start.` });
     }
   });
   if (!out.length) {
     const coverage = historyCoverage(periods, today);
-    coverage.gaps.forEach(gap => out.push(`We need 3 years of history. Add your ${label} from ${gap.from} to ${gap.to}.`));
+    coverage.gaps.forEach(gap => out.push({ field: 'coverage', text: `We need 3 years of history. Add your ${label} from ${gap.from} to ${gap.to}.` }));
   }
   return out;
 }
@@ -104,63 +106,67 @@ function periodProblems(label: string, periods: { from: string; to: string }[], 
 /** Plain-English list of what is still missing on a screen (empty = complete). */
 export const jointProblems = (a: FactFindAnswers) => JOINT.some(option => option[0] === a.joint) ? [] : ['Tell us whether anyone is applying with you.'];
 
-export function stepProblems(step: number, a: FactFindAnswers, today = sydneyToday(), who: { primary?: boolean } = {}): string[] {
-  const out: string[] = [];
+/** What is still missing on a saved step, each with the control it belongs to (empty = complete). */
+export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday(), who: { primary?: boolean } = {}): FactFindIssue[] {
+  const out: FactFindIssue[] = []; const add = (field: string, text: string) => { out.push({ field, text }); };
   if (step === 1) {
-    if (!filled(a.first_name) || !filled(a.last_name)) out.push('Enter your first and last name.');
+    if (!filled(a.first_name) || !filled(a.last_name)) add(filled(a.first_name) ? 'last_name' : 'first_name', 'Enter your first and last name.');
     const dob = /^\d{4}-\d{2}-\d{2}$/.test(a.dob ?? '') ? a.dob! : '';
     const age = dob ? Number(today.slice(0, 4)) - Number(dob.slice(0, 4)) - (today.slice(5) < dob.slice(5) ? 1 : 0) : -1;
-    if (!dob || Number.isNaN(Date.parse(dob))) out.push('Enter your date of birth.');
-    else if (age < 18 || age > 110) out.push('Check your date of birth — you must be 18 or over.');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a.email ?? '')) out.push('Enter a valid email address.');
-    if ((a.phone ?? '').replace(/\D/g, '').length < 8) out.push('Enter your mobile number.');
-    if (!labelOf(MARITAL, a.marital_status)) out.push('Choose your marital status.');
-    if (who.primary) out.push(...jointProblems(a));
+    if (!dob || Number.isNaN(Date.parse(dob))) add('dob', 'Enter your date of birth.');
+    else if (age < 18 || age > 110) add('dob', 'Check your date of birth — you must be 18 or over.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a.email ?? '')) add('email', 'Enter a valid email address.');
+    if ((a.phone ?? '').replace(/\D/g, '').length < 8) add('phone', 'Enter your mobile number.');
+    if (!labelOf(MARITAL, a.marital_status)) add('marital_status', 'Choose your marital status.');
+    if (who.primary) jointProblems(a).forEach(text => add('joint', text));
   }
   if (step === 2) {
     const list = a.addresses ?? [];
-    if (!list.length) return ['Add your current address.'];
+    if (!list.length) return [{ field: 'address-current', text: 'Add your current address.' }];
     list.forEach((item, i) => {
       const name = i === 0 ? 'your current address' : `previous address ${i}`;
-      if (!filled(item.address, 5)) out.push(`Enter the full address for ${name}.`);
-      if (!labelOf(LIVING, item.living)) out.push(`Choose own, rent or board for ${name}.`);
+      if (!filled(item.address, 5)) add(`address-${item.id}`, `Enter the full address for ${name}.`);
+      if (!labelOf(LIVING, item.living)) add(`living-${item.id}`, `Choose own, rent or board for ${name}.`);
     });
-    out.push(...periodProblems('address', list, today));
+    out.push(...periodIssues('address', 'address', list, today));
   }
   if (step === 3) {
     const list = a.jobs ?? [];
-    if (!list.length) return ['Add your current employment.'];
+    if (!list.length) return [{ field: 'job-type-current', text: 'Add your current employment.' }];
     list.forEach((job, i) => {
       const name = i === 0 ? 'your current employment' : `previous employment ${i}`;
-      if (!labelOf(JOB_TYPES, job.type)) { out.push(`Choose the employment type for ${name}.`); return; }
+      if (!labelOf(JOB_TYPES, job.type)) { add(`job-type-${job.id}`, `Choose the employment type for ${name}.`); return; }
       if (job.type === 'not_working') return;
-      if (!filled(job.employer)) out.push(`Enter the ${job.type === 'self_employed' ? 'business name' : 'employer'} for ${name}.`);
+      if (!filled(job.employer)) add(`employer-${job.id}`, `Enter the ${job.type === 'self_employed' ? 'business name' : 'employer'} for ${name}.`);
       if (job.type === 'self_employed') {
-        if ((job.abn ?? '').replace(/\D/g, '').length !== 11) out.push(`Enter the 11-digit ABN for ${name}.`);
-        if (job.years_trading === null) out.push(`Enter the years trading for ${name}.`);
-      } else if (!filled(job.role)) out.push(`Enter your role for ${name}.`);
-      if (i === 0 && job.base_income === null) out.push('Enter your yearly income before tax.');
+        if ((job.abn ?? '').replace(/\D/g, '').length !== 11) add(`abn-${job.id}`, `Enter the 11-digit ABN for ${name}.`);
+        if (job.years_trading === null) add(`years-${job.id}`, `Enter the years trading for ${name}.`);
+      } else if (!filled(job.role)) add(`role-${job.id}`, `Enter your role for ${name}.`);
+      if (i === 0 && job.base_income === null) add('base-income', 'Enter your yearly income before tax.');
     });
-    out.push(...periodProblems('employment', list, today));
+    out.push(...periodIssues('employment', 'job', list, today));
   }
   if (step === 4) {
-    if (a.dependants === null || a.dependants === undefined) out.push('Tell us how many dependants you have (0 if none).');
-    else if ((a.dependant_ages ?? []).length !== a.dependants || (a.dependant_ages ?? []).some(age => age === null)) out.push('Enter the age of each dependant.');
+    const ages = a.dependant_ages ?? [];
+    if (a.dependants === null || a.dependants === undefined) add('dependants', 'Tell us how many dependants you have (0 if none).');
+    else if (ages.length !== a.dependants) add('dependants', 'Enter the age of each dependant.');
+    else if (ages.some(age => age === null)) add(`dependant-age-${ages.findIndex(age => age === null)}`, 'Enter the age of each dependant.');
   }
   if (step === 5) {
-    (a.properties ?? []).forEach((p, i) => { if (!filled(p.address, 5) || p.value === null) out.push(`Enter the address and value for property ${i + 1}, or remove it.`); });
-    (a.vehicles ?? []).forEach((v, i) => { if (!filled(v.description) || v.value === null) out.push(`Enter the description and value for vehicle ${i + 1}, or remove it.`); });
+    (a.properties ?? []).forEach((p, i) => { if (!filled(p.address, 5) || p.value === null) add(filled(p.address, 5) ? `property-value-${p.id}` : `property-address-${p.id}`, `Enter the address and value for property ${i + 1}, or remove it.`); });
+    (a.vehicles ?? []).forEach((v, i) => { if (!filled(v.description) || v.value === null) add(filled(v.description) ? `vehicle-value-${v.id}` : `vehicle-description-${v.id}`, `Enter the description and value for vehicle ${i + 1}, or remove it.`); });
     (a.liabilities ?? []).forEach((l, i) => {
-      if (!labelOf(LIABILITY_TYPES, l.type)) out.push(`Choose the type for debt ${i + 1}, or remove it.`);
-      else if (l.type === 'credit_card' ? l.limit === null : l.balance === null) out.push(`Enter the ${l.type === 'credit_card' ? 'card limit' : 'balance owing'} for debt ${i + 1}.`);
+      if (!labelOf(LIABILITY_TYPES, l.type)) add(`debt-type-${l.id}`, `Choose the type for debt ${i + 1}, or remove it.`);
+      else if (l.type === 'credit_card' ? l.limit === null : l.balance === null) add(l.type === 'credit_card' ? `debt-limit-${l.id}` : `debt-balance-${l.id}`, `Enter the ${l.type === 'credit_card' ? 'card limit' : 'balance owing'} for debt ${i + 1}.`);
     });
   }
   if (step === 6) {
-    if (a.declaration !== true) out.push('Tick the declaration to confirm your answers.');
-    if (!filled(a.signature_name, 2)) out.push('Type your full name to sign.');
+    if (a.declaration !== true) add('declaration', 'Please tick the declaration box.');
+    if (!filled(a.signature_name, 2)) add('signature_name', 'Please type your full name to sign.');
   }
   return out;
 }
+export const stepProblems = (step: number, a: FactFindAnswers, today = sydneyToday(), who: { primary?: boolean } = {}): string[] => stepIssues(step, a, today, who).map(issue => issue.text);
 
 /** First screen that still has something missing, or null when ready to sign. */
 export function firstIncompleteStep(a: FactFindAnswers, today = sydneyToday(), who: { primary?: boolean } = {}) {

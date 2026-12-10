@@ -89,3 +89,19 @@ describe('fact find co-applicants', () => {
     expect(combinedTotals([{ savings: 10000, properties: [{ id: 'p', address: 'x', value: 900000, loan: 400000 }] }, { super_balance: 50000, liabilities: [{ id: 'l', type: 'car_loan', lender: '', balance: 20000, limit: null, repayment: 500 }] }])).toEqual({ assets: 960000, liabilities: 420000, net: 540000, repayments: 500 });
   });
 });
+
+describe('telling the client what is missing', () => {
+  it('names the consent tick and the full name separately, tick first', async () => {
+    const { consentProblems } = await import('../../supabase/functions/_shared/factFindRules');
+    expect(consentProblems({})).toEqual([{ field: 'privacy', text: 'Please tick the consent box.' }, { field: 'typed_name', text: 'Please type your full name.' }]);
+    expect(consentProblems({ privacy: true, typed_name: ' ' })).toEqual([{ field: 'typed_name', text: 'Please type your full name.' }]);
+    expect(consentProblems({ privacy: true, typed_name: 'Sam Taylor' })).toEqual([]);
+  });
+  it('points each missing answer at the control to highlight', async () => {
+    const { stepIssues } = await import('../../supabase/functions/_shared/factFindAnswers');
+    expect(stepIssues(1, { ...complete, marital_status: '' }, today)).toEqual([{ field: 'marital_status', text: 'Choose your marital status.' }]);
+    expect(stepIssues(2, {}, today)).toEqual([{ field: 'address-current', text: 'Add your current address.' }]);
+    expect(stepIssues(6, { ...complete, declaration: false, signature_name: '' }, today)).toEqual([{ field: 'declaration', text: 'Please tick the declaration box.' }, { field: 'signature_name', text: 'Please type your full name to sign.' }]);
+    expect(stepIssues(6, complete, today)).toEqual([]);
+  });
+});

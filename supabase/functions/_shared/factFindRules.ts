@@ -6,3 +6,10 @@ export const consentText = (business: string) => `I consent to ${business} colle
 export function validConsent(answers: { privacy?: boolean; typed_name?: string }) {
   return answers.privacy === true && (answers.typed_name?.trim().length ?? 0) >= 2;
 }
+/** What is still missing on the consent screen, in the order shown, each with the control it belongs to. */
+export function consentProblems(answers: { privacy?: boolean; typed_name?: string }) {
+  const out: { field: string; text: string }[] = [];
+  if (answers.privacy !== true) out.push({ field: 'privacy', text: 'Please tick the consent box.' });
+  if ((answers.typed_name?.trim().length ?? 0) < 2) out.push({ field: 'typed_name', text: 'Please type your full name.' });
+  return out;
+}
