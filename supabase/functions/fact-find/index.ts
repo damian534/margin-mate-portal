@@ -10,16 +10,17 @@ const short = (max: number) => z.string().max(max);
 const money = z.number().min(0).max(1_000_000_000).nullable();
 const month = z.union([z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), z.literal('')]);
 const rowId = z.string().min(1).max(40);
+const assetLoan = { has_loan: z.enum(['yes', 'no', '']).optional(), loan_repayment: money.optional(), loan_lender: short(200).optional() };
 const answerSchema = z.object({
   privacy: z.boolean().optional(), credit: z.boolean().optional(), typed_name: short(200).optional(),
   first_name: short(100).optional(), last_name: short(100).optional(), email: z.union([z.string().email().max(254), z.literal('')]).optional(), phone: short(30).optional(),
   dob: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal('')]).optional(), marital_status: short(20).optional(),
   addresses: z.array(z.object({ id: rowId, address: short(300), living: short(10), from: month, to: month }).strict()).max(15).optional(),
-  jobs: z.array(z.object({ id: rowId, type: short(20), employer: short(200), role: short(200), abn: short(20), years_trading: z.number().min(0).max(100).nullable(), from: month, to: month, base_income: money, other_income: money }).strict()).max(15).optional(),
+  jobs: z.array(z.object({ id: rowId, type: short(20), employer: short(200), role: short(200), abn: short(20), years_trading: z.number().min(0).max(100).nullable(), from: month, to: month, base_income: money, other_income: money, accountant_firm: short(200).optional(), accountant_contact: short(200).optional(), accountant_details: short(254).optional() }).strict()).max(15).optional(),
   dependants: z.number().int().min(0).max(15).nullable().optional(), dependant_ages: z.array(z.number().int().min(0).max(99).nullable()).max(15).optional(),
-  properties: z.array(z.object({ id: rowId, address: short(300), value: money, loan: money }).strict()).max(15).optional(),
+  properties: z.array(z.object({ id: rowId, address: short(300), value: money, loan: money, ...assetLoan }).strict()).max(15).optional(),
   super_balance: money.optional(), savings: money.optional(),
-  vehicles: z.array(z.object({ id: rowId, description: short(200), value: money }).strict()).max(15).optional(),
+  vehicles: z.array(z.object({ id: rowId, description: short(200), value: money, loan: money.optional(), ...assetLoan }).strict()).max(15).optional(),
   liabilities: z.array(z.object({ id: rowId, type: short(20), lender: short(200), balance: money, limit: money, repayment: money }).strict()).max(20).optional(),
   declaration: z.boolean().optional(), signature_name: short(200).optional(),
   joint: z.enum(['none', 'link', 'enter']).optional(), screen: short(20).optional(),

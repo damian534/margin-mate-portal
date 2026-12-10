@@ -63,7 +63,7 @@ export function SharedPosition({ shared, own }: { shared: FactFindShared[]; own:
   const listed = shared.map(person => ({ person, lines: [
     ...(person.properties ?? []).map(p => `${p.address || 'Property'} — value ${money(p.value)}, loan ${money(p.loan)}`),
     person.super_balance ? `Super ${money(person.super_balance)}` : '', person.savings ? `Savings ${money(person.savings)}` : '',
-    ...(person.vehicles ?? []).map(v => `${v.description || 'Vehicle'} — ${money(v.value)}`),
+    ...(person.vehicles ?? []).map(v => `${v.description || 'Vehicle'} — ${money(v.value)}${(v.loan ?? 0) > 0 ? `, loan ${money(v.loan)}` : ''}`),
     ...(person.liabilities ?? []).map(l => `${[labelOf(LIABILITY_TYPES, l.type), l.lender].filter(Boolean).join(' · ') || 'Debt'} — ${money(l.balance)} owing`),
   ].filter(Boolean) })).filter(entry => entry.lines.length);
   if (!shared.length) return null;

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { applicantStatus, combinedTotals, dealProgress, partnerFields, firstIncompleteStep, historyCoverage, positionTotals, stepProblems, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
+import { applicantStatus, assetLoans, stepIssues, combinedTotals, dealProgress, partnerFields, firstIncompleteStep, historyCoverage, positionTotals, stepProblems, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
 
 const today = '2026-12-10';
 const complete: FactFindAnswers = {
@@ -36,8 +36,8 @@ describe('fact find three-year history', () => {
 describe('fact find answers', () => {
   it('requires ABN and years trading for self-employed applicants', () => {
     const selfEmployed = { ...complete, jobs: [{ ...complete.jobs![0], type: 'self_employed', employer: 'Taylor Co', abn: '123', years_trading: null }] };
-    expect(stepProblems(3, selfEmployed, today)).toEqual(['Enter the 11-digit ABN for your current employment.', 'Enter the years trading for your current employment.']);
-    selfEmployed.jobs[0] = { ...selfEmployed.jobs[0], abn: '51 824 753 556', years_trading: 4 };
+    expect(stepProblems(3, selfEmployed, today)).toEqual(['Enter the 11-digit ABN for your current employment.', 'Enter the years trading for your current employment.', 'Enter your accounting firm’s name (type “None” if you don’t use one).']);
+    selfEmployed.jobs[0] = { ...selfEmployed.jobs[0], abn: '51 824 753 556', years_trading: 4, accountant_firm: 'Ledger & Co' };
     expect(stepProblems(3, selfEmployed, today)).toEqual([]);
   });
   it('requires an age for every dependant', () => {
@@ -103,5 +103,51 @@ describe('telling the client what is missing', () => {
     expect(stepIssues(2, {}, today)).toEqual([{ field: 'address-current', text: 'Add your current address.' }]);
     expect(stepIssues(6, { ...complete, declaration: false, signature_name: '' }, today)).toEqual([{ field: 'declaration', text: 'Please tick the declaration box.' }, { field: 'signature_name', text: 'Please type your full name to sign.' }]);
     expect(stepIssues(6, complete, today)).toEqual([]);
+  });
+});
+
+describe('loans held against assets', () => {
+  const today = '2026-12-11';
+  const answers: FactFindAnswers = {
+    properties: [{ id: 'p', address: '12 Smith Street, Richmond VIC 3121', value: 900000, has_loan: 'yes', loan: 500000, loan_repayment: 3200, loan_lender: 'CBA' }],
+    vehicles: [{ id: 'v', description: '2021 Toyota Hilux', value: 40000, has_loan: 'yes', loan: 15000, loan_repayment: 600, loan_lender: 'Toyota Finance' }],
+    savings: 10000,
+    liabilities: [{ id: 'l', type: 'credit_card', lender: 'ANZ', balance: 2000, limit: 10000, repayment: 100 }],
+  };
+  it('shows each asset loan as a liability linked to its asset', () => {
+    expect(assetLoans(answers)).toEqual([
+      { id: 'property-p', asset: 'property', kind: 'Property loan', linkedTo: '12 Smith Street, Richmond VIC 3121', lender: 'CBA', balance: 500000, repayment: 3200 },
+      { id: 'vehicle-v', asset: 'vehicle', kind: 'Vehicle loan', linkedTo: '2021 Toyota Hilux', lender: 'Toyota Finance', balance: 15000, repayment: 600 },
+    ]);
+  });
+  it('counts each asset loan exactly once in the net position', () => {
+    expect(positionTotals(answers)).toEqual({ assets: 950000, liabilities: 517000, net: 433000, repayments: 3900 });
+  });
+  it('ignores loan details once the client says there is no loan', () => {
+    expect(positionTotals({ vehicles: [{ id: 'v', description: 'Car', value: 30000, has_loan: 'no', loan: 15000, loan_repayment: 600 }] })).toEqual({ assets: 30000, liabilities: 0, net: 30000, repayments: 0 });
+  });
+  it('asks whether each property and vehicle has a loan, and for the balance when it does', () => {
+    expect(stepIssues(5, { properties: [{ id: 'p', address: '12 Smith Street', value: 900000, loan: null }], vehicles: [{ id: 'v', description: 'Car', value: 30000, has_loan: 'yes' }] }, today))
+      .toEqual([{ field: 'property-has-loan-p', text: 'Tell us whether there’s a loan on property 1.' }, { field: 'vehicle-loan-v', text: 'Enter the estimated loan balance for vehicle 1.' }]);
+    expect(stepIssues(5, { ...answers, vehicles: [{ id: 'v', description: 'Car', value: 30000, has_loan: 'no' }] }, today)).toEqual([]);
+  });
+  it('keeps counting a property loan saved before the question existed', () => {
+    expect(positionTotals({ properties: [{ id: 'p', address: 'x', value: 900000, loan: 500000 }] }).liabilities).toBe(500000);
+    expect(stepIssues(5, { properties: [{ id: 'p', address: '12 Smith Street', value: 900000, loan: 500000 }] }, today)).toEqual([]);
+  });
+});
+
+describe('self-employed accountant details', () => {
+  const today = '2026-12-11';
+  const job = { id: 'current', type: 'self_employed', employer: 'Smith Building', role: '', abn: '12345678901', years_trading: 5, from: '2015-01', to: '', base_income: 120000, other_income: null };
+  it('asks for the accounting firm', () => {
+    expect(stepIssues(3, { jobs: [job] }, today)).toEqual([{ field: 'accountant-firm-current', text: 'Enter your accounting firm’s name (type “None” if you don’t use one).' }]);
+  });
+  it('accepts the firm alone — the contact person and their details are optional', () => {
+    expect(stepIssues(3, { jobs: [{ ...job, accountant_firm: 'Ledger & Co' }] }, today)).toEqual([]);
+    expect(stepIssues(3, { jobs: [{ ...job, accountant_firm: 'Ledger & Co', accountant_contact: 'Priya Shah', accountant_details: '0400 111 222' }] }, today)).toEqual([]);
+  });
+  it('does not ask employees for an accountant', () => {
+    expect(stepIssues(3, { jobs: [{ ...job, type: 'full_time', role: 'Builder' }] }, today)).toEqual([]);
   });
 });

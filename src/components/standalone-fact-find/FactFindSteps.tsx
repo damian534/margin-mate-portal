@@ -3,7 +3,7 @@ import { Check, MapPin, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { DECLARATION, JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, historyCoverage, positionTotals, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle } from '../../../supabase/functions/_shared/factFindAnswers';
+import { DECLARATION, JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, YES_NO, assetLoans, historyCoverage, loanAnswer, positionTotals, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle } from '../../../supabase/functions/_shared/factFindAnswers';
 import { MAX_ADDRESS_INPUT, MIN_ADDRESS_INPUT } from '../../../supabase/functions/_shared/addressLookup';
 import { FactFindSummary, money } from './FactFindSummary';
 
@@ -48,7 +48,8 @@ function AddressField({ id, label, value, onChange, placeholder }: { id: string;
       session.current ||= uuid();
       const result = await lookup({ action: 'suggest', input, session: session.current });
       if (turn !== seq.current) return;
-      setItems(result?.suggestions ?? []); setOpen(!!result);
+      // A reply that arrives after they have moved on must not reopen the list.
+      setItems(result?.suggestions ?? []); setOpen(!!result && document.activeElement === box.current);
     }, 300);
   };
   const pick = async (item: AddressSuggestion) => {
@@ -158,6 +159,11 @@ export function EmploymentStep({ answers: a, change, today, forName }: StepProps
         {working && <Text id={`role-${job.id}`} label={self ? 'Your role (optional)' : 'Role'} autoComplete="organization-title" value={job.role} onChange={v => set(job.id, { role: v })} />}
         {self && <Text id={`abn-${job.id}`} label="ABN" inputMode="numeric" maxLength={14} placeholder="11 digits" value={job.abn} onChange={v => set(job.id, { abn: v.replace(/[^\d ]/g, '') })} />}
         {self && <Whole id={`years-${job.id}`} label="Years trading" max={99} value={job.years_trading} onChange={v => set(job.id, { years_trading: v })} />}
+        {self && i === 0 && <>
+          <Text id={`accountant-firm-${job.id}`} label="Accounting firm" hint="The firm or company that does your tax. Type “None” if you don’t use one." value={job.accountant_firm} onChange={v => set(job.id, { accountant_firm: v })} />
+          <Text id={`accountant-contact-${job.id}`} label="Accountant’s name (optional)" autoComplete="off" value={job.accountant_contact} onChange={v => set(job.id, { accountant_contact: v })} />
+          <Text id={`accountant-details-${job.id}`} label="Their phone or email (optional)" autoComplete="off" maxLength={254} hint="Only if you have it handy." value={job.accountant_details} onChange={v => set(job.id, { accountant_details: v })} />
+        </>}
         <MonthField id={`job-from-${job.id}`} label={working ? 'Started' : 'From'} value={job.from} today={today} onChange={v => set(job.id, { from: v })} />
         {i > 0 && <MonthField id={`job-to-${job.id}`} label={working ? 'Finished' : 'To'} value={job.to} today={today} onChange={v => set(job.id, { to: v })} />}
         {i === 0 && working && <Money id="base-income" label={self ? 'Yearly income before tax' : 'Yearly base income before tax'} value={job.base_income} onChange={v => set(job.id, { base_income: v })} />}
@@ -179,6 +185,19 @@ export function DependantsStep({ answers: a, change, forName }: StepProps) {
     </div></>;
 }
 
+/** "Do you have a loan on this?" with the balance, repayment and lender shown inline when the answer is yes. */
+function LoanFields<T extends { id: string; has_loan?: string; loan?: number | null; loan_repayment?: number | null; loan_lender?: string }>({ kind, asset, set }: { kind: 'property' | 'vehicle'; asset: T; set: (patch: Partial<T>) => void }) {
+  const answer = loanAnswer(asset);
+  const choose = (value: string) => set((value === 'yes' ? { has_loan: 'yes' } : { has_loan: 'no', loan: null, loan_repayment: null, loan_lender: '' }) as Partial<T>);
+  return <>
+    <Chips field={`${kind}-has-loan-${asset.id}`} label={`Do you have a loan on this ${kind}?`} options={YES_NO} value={answer} onChange={choose} />
+    {answer === 'yes' && <div className="space-y-5 border-l-2 border-border pl-4">
+      <Money id={`${kind}-loan-${asset.id}`} label="Estimated loan balance" value={asset.loan} onChange={v => set({ loan: v } as Partial<T>)} />
+      <Money id={`${kind}-repayment-${asset.id}`} label="Monthly repayment" value={asset.loan_repayment} onChange={v => set({ loan_repayment: v } as Partial<T>)} />
+      <Text id={`${kind}-lender-${asset.id}`} label="Lender" autoComplete="off" value={asset.loan_lender} onChange={v => set({ loan_lender: v } as Partial<T>)} />
+    </div>}
+  </>;
+}
 export function PositionStep({ answers: a, change }: StepProps) {
   const properties = a.properties ?? []; const vehicles = a.vehicles ?? []; const debts = a.liabilities ?? []; const totals = positionTotals(a);
   const setProperty = (id: string, patch: Partial<FactFindProperty>) => change({ properties: update(properties, id, patch) });
@@ -190,7 +209,7 @@ export function PositionStep({ answers: a, change }: StepProps) {
       {properties.map((p, i) => <Card key={p.id} title={`Property ${i + 1}`} onRemove={() => change({ properties: properties.filter(x => x.id !== p.id) })}>
         <AddressField id={`property-address-${p.id}`} label="Address" placeholder="Street, suburb, state, postcode" value={p.address} onChange={v => setProperty(p.id, { address: v })} />
         <Money id={`property-value-${p.id}`} label="Estimated value" value={p.value} onChange={v => setProperty(p.id, { value: v })} />
-        <Money id={`property-loan-${p.id}`} label="Loan balance" hint="Leave blank if there’s no loan." value={p.loan} onChange={v => setProperty(p.id, { loan: v })} />
+        <LoanFields kind="property" asset={p} set={patch => setProperty(p.id, patch)} />
       </Card>)}
       <AddButton onClick={() => change({ properties: [...properties, { id: newId(), address: '', value: null, loan: null }] })}>Add a property</AddButton>
       <Money id="super-balance" label="Super balance" value={a.super_balance} onChange={v => change({ super_balance: v })} />
@@ -198,10 +217,16 @@ export function PositionStep({ answers: a, change }: StepProps) {
       {vehicles.map((v, i) => <Card key={v.id} title={`Vehicle ${i + 1}`} onRemove={() => change({ vehicles: vehicles.filter(x => x.id !== v.id) })}>
         <Text id={`vehicle-description-${v.id}`} label="Make, model and year" value={v.description} onChange={value => setVehicle(v.id, { description: value })} />
         <Money id={`vehicle-value-${v.id}`} label="Estimated value" value={v.value} onChange={value => setVehicle(v.id, { value })} />
+        <LoanFields kind="vehicle" asset={v} set={patch => setVehicle(v.id, patch)} />
       </Card>)}
       <AddButton onClick={() => change({ vehicles: [...vehicles, { id: newId(), description: '', value: null }] })}>Add a vehicle</AddButton>
       <h2 className="text-lg font-semibold pt-4">What you owe</h2>
-      <p className="text-sm text-muted-foreground">Credit cards, car and personal loans, HECS. Don’t repeat home loans you entered against a property above.</p>
+      {assetLoans(a).map(loan => <div key={loan.id} data-testid="linked-loan" className="rounded-xl border border-border bg-muted/40 p-5 space-y-1 text-sm">
+        <div className="flex justify-between gap-4"><p className="font-medium">{[loan.kind, loan.lender].filter(Boolean).join(' · ')}</p><p className="font-medium tabular-nums shrink-0">{money(loan.balance)}</p></div>
+        <p className="text-muted-foreground break-words">Linked to {loan.linkedTo}{loan.repayment !== null ? ` · ${money(loan.repayment)} a month` : ''}</p>
+        <p className="text-xs text-muted-foreground">Already counted — change it on the {loan.asset} above.</p>
+      </div>)}
+      <p className="text-sm text-muted-foreground">Add anything else: credit cards, personal loans, HECS. Loans you entered against a property or vehicle above are already included, so don’t add them again.</p>
       {debts.map((l, i) => <Card key={l.id} title={`Debt ${i + 1}`} onRemove={() => change({ liabilities: debts.filter(x => x.id !== l.id) })}>
         <Chips field={`debt-type-${l.id}`} label="Type" options={LIABILITY_TYPES} value={l.type} onChange={v => setDebt(l.id, { type: v })} />
         <Text id={`debt-lender-${l.id}`} label="Lender" value={l.lender} onChange={v => setDebt(l.id, { lender: v })} />

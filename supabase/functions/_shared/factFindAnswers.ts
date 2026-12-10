@@ -3,9 +3,13 @@
 // and server always agree on what a complete answer is.
 
 export type FactFindAddress = { id: string; address: string; living: string; from: string; to: string };
-export type FactFindJob = { id: string; type: string; employer: string; role: string; abn: string; years_trading: number | null; from: string; to: string; base_income: number | null; other_income: number | null };
-export type FactFindProperty = { id: string; address: string; value: number | null; loan: number | null };
-export type FactFindVehicle = { id: string; description: string; value: number | null };
+export type FactFindJob = { id: string; type: string; employer: string; role: string; abn: string; years_trading: number | null; from: string; to: string; base_income: number | null; other_income: number | null;
+  /** Self-employed only: the firm is asked; the contact person and their details are optional. */
+  accountant_firm?: string; accountant_contact?: string; accountant_details?: string };
+/** A loan held against an asset lives on the asset itself (`loan` is the balance), so it can never also be a separate debt. */
+type AssetLoan = { has_loan?: string; loan_repayment?: number | null; loan_lender?: string };
+export type FactFindProperty = { id: string; address: string; value: number | null; loan: number | null } & AssetLoan;
+export type FactFindVehicle = { id: string; description: string; value: number | null; loan?: number | null } & AssetLoan;
 export type FactFindLiability = { id: string; type: string; lender: string; balance: number | null; limit: number | null; repayment: number | null };
 export type FactFindAnswers = {
   privacy?: boolean; credit?: boolean; typed_name?: string;
@@ -75,10 +79,27 @@ export function historyCoverage(periods: { from: string; to: string }[], today: 
 }
 
 const sum = (values: (number | null | undefined)[]) => values.reduce<number>((total, v) => total + (v ?? 0), 0);
+export const YES_NO = [['yes', 'Yes'], ['no', 'No']] as const;
+/** 'yes' | 'no' | '' (not answered). Answers saved before the question existed count as yes when a balance was entered. */
+export function loanAnswer(asset: { has_loan?: string; loan?: number | null }): string {
+  if (asset.has_loan === 'yes' || asset.has_loan === 'no') return asset.has_loan;
+  return (asset.loan ?? 0) > 0 ? 'yes' : '';
+}
+export type LinkedLoan = { id: string; asset: 'property' | 'vehicle'; kind: string; linkedTo: string; lender: string; balance: number | null; repayment: number | null };
+/** The loans entered against properties and vehicles, as liabilities linked to their asset. Each exists once, on its asset. */
+export function assetLoans(a: FactFindAnswers): LinkedLoan[] {
+  const row = (asset: 'property' | 'vehicle', kind: string, fallback: string, x: { id: string; has_loan?: string; loan?: number | null; loan_repayment?: number | null; loan_lender?: string }, name: string): LinkedLoan[] =>
+    loanAnswer(x) === 'yes' ? [{ id: `${asset}-${x.id}`, asset, kind, linkedTo: name.trim() || fallback, lender: (x.loan_lender ?? '').trim(), balance: x.loan ?? null, repayment: x.loan_repayment ?? null }] : [];
+  return [
+    ...(a.properties ?? []).flatMap((p, i) => row('property', 'Property loan', `Property ${i + 1}`, p, p.address ?? '')),
+    ...(a.vehicles ?? []).flatMap((v, i) => row('vehicle', 'Vehicle loan', `Vehicle ${i + 1}`, v, v.description ?? '')),
+  ];
+}
 export function positionTotals(a: FactFindAnswers) {
+  const linked = assetLoans(a);
   const assets = sum((a.properties ?? []).map(p => p.value)) + (a.super_balance ?? 0) + (a.savings ?? 0) + sum((a.vehicles ?? []).map(v => v.value));
-  const liabilities = sum((a.properties ?? []).map(p => p.loan)) + sum((a.liabilities ?? []).map(l => l.balance));
-  return { assets, liabilities, net: assets - liabilities, repayments: sum((a.liabilities ?? []).map(l => l.repayment)) };
+  const liabilities = sum(linked.map(l => l.balance)) + sum((a.liabilities ?? []).map(l => l.balance));
+  return { assets, liabilities, net: assets - liabilities, repayments: sum(linked.map(l => l.repayment)) + sum((a.liabilities ?? []).map(l => l.repayment)) };
 }
 
 const filled = (value?: string, min = 1) => (value?.trim().length ?? 0) >= min;
@@ -141,6 +162,7 @@ export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday
       if (job.type === 'self_employed') {
         if ((job.abn ?? '').replace(/\D/g, '').length !== 11) add(`abn-${job.id}`, `Enter the 11-digit ABN for ${name}.`);
         if (job.years_trading === null) add(`years-${job.id}`, `Enter the years trading for ${name}.`);
+        if (i === 0 && !filled(job.accountant_firm)) add(`accountant-firm-${job.id}`, 'Enter your accounting firm’s name (type “None” if you don’t use one).');
       } else if (!filled(job.role)) add(`role-${job.id}`, `Enter your role for ${name}.`);
       if (i === 0 && job.base_income === null) add('base-income', 'Enter your yearly income before tax.');
     });
@@ -155,6 +177,13 @@ export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday
   if (step === 5) {
     (a.properties ?? []).forEach((p, i) => { if (!filled(p.address, 5) || p.value === null) add(filled(p.address, 5) ? `property-value-${p.id}` : `property-address-${p.id}`, `Enter the address and value for property ${i + 1}, or remove it.`); });
     (a.vehicles ?? []).forEach((v, i) => { if (!filled(v.description) || v.value === null) add(filled(v.description) ? `vehicle-value-${v.id}` : `vehicle-description-${v.id}`, `Enter the description and value for vehicle ${i + 1}, or remove it.`); });
+    const loanIssues = (kind: 'property' | 'vehicle', x: { id: string; has_loan?: string; loan?: number | null }, n: number) => {
+      const answer = loanAnswer(x);
+      if (!answer) add(`${kind}-has-loan-${x.id}`, `Tell us whether there’s a loan on ${kind} ${n}.`);
+      else if (answer === 'yes' && (x.loan ?? null) === null) add(`${kind}-loan-${x.id}`, `Enter the estimated loan balance for ${kind} ${n}.`);
+    };
+    (a.properties ?? []).forEach((p, i) => loanIssues('property', p, i + 1));
+    (a.vehicles ?? []).forEach((v, i) => loanIssues('vehicle', v, i + 1));
     (a.liabilities ?? []).forEach((l, i) => {
       if (!labelOf(LIABILITY_TYPES, l.type)) add(`debt-type-${l.id}`, `Choose the type for debt ${i + 1}, or remove it.`);
       else if (l.type === 'credit_card' ? l.limit === null : l.balance === null) add(l.type === 'credit_card' ? `debt-limit-${l.id}` : `debt-balance-${l.id}`, `Enter the ${l.type === 'credit_card' ? 'card limit' : 'balance owing'} for debt ${i + 1}.`);
