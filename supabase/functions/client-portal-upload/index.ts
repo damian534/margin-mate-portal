@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { MAX_FILE_BYTES, storeClientDocument } from "../_shared/clientDocumentUpload.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -36,7 +37,7 @@ serve(async (req) => {
     }
 
     // Validate file size (max 20MB)
-    if (file.size > 20 * 1024 * 1024) {
+    if (file.size > MAX_FILE_BYTES) {
       return new Response(JSON.stringify({ error: "File too large (max 20MB)" }), {
         status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -75,44 +76,12 @@ serve(async (req) => {
       });
     }
 
-    // Upload file — prefix with timestamp so multiple files per request don't collide
-    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const uniquePrefix = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
-    const filePath = `${tokenData.lead_id}/${documentId}/${uniquePrefix}-${safeName}`;
-    const fileBuffer = await file.arrayBuffer();
-
-    const { error: uploadError } = await supabase.storage
-      .from("client-documents")
-      .upload(filePath, fileBuffer, {
-        contentType: file.type,
-        upsert: false,
-      });
-
-    if (uploadError) {
-      return new Response(JSON.stringify({ error: "Upload failed: " + uploadError.message }), {
+    const stored = await storeClientDocument(supabase, { leadId: tokenData.lead_id, documentId, file });
+    if (stored.error) {
+      return new Response(JSON.stringify({ error: stored.error }), {
         status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
-
-    // Record this file (append — supports multiple files per request)
-    await supabase.from("document_request_files").insert({
-      document_request_id: documentId,
-      lead_id: tokenData.lead_id,
-      file_path: filePath,
-      file_name: file.name,
-      file_size: file.size,
-      content_type: file.type || null,
-      uploaded_by_client: true,
-    });
-
-    // Keep legacy single-file columns pointing at the latest upload and flip status
-    await supabase.from("document_requests").update({
-      file_path: filePath,
-      file_name: file.name,
-      file_size: file.size,
-      status: "uploaded",
-      uploaded_at: new Date().toISOString(),
-    }).eq("id", documentId);
 
     return new Response(JSON.stringify({ success: true }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },

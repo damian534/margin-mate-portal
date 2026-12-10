@@ -24,3 +24,4 @@
 
 - Authentication emails use the managed email SDK and scaffolded auth-email-hook, not database queues, so sending matches the project’s managed email service.
 - Direct Facebook lead intake validates app-signed events, routes only configured Pages to their brokerage and atomically imports each Page/lead ID once; credentials remain server-only and Page management verifies owner roles.
+- The Fact Find document stage derives its checklist and completion from one dependency-free shared module (purpose + signed answers), creates a document request only when a client uploads to an item (tagged with the fact-find applicant and item, unique per pair) and stores files through the same shared helper as the client portal upload, so uploads match portal uploads and no pending request can trigger reminders.

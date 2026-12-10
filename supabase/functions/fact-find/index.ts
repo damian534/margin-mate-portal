@@ -3,6 +3,8 @@ import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { validLegal, validConsent, creditText } from '../_shared/factFindRules.ts';
 import { DECLARATION, LAST_STEP, firstIncompleteStep, sydneyToday } from '../_shared/factFindAnswers.ts';
+import { MAX_FILES_PER_ITEM, documentChecklist } from '../_shared/factFindDocuments.ts';
+import { MAX_FILE_BYTES, storeClientDocument } from '../_shared/clientDocumentUpload.ts';
 
 const short = (max: number) => z.string().max(max);
 const money = z.number().min(0).max(1_000_000_000).nullable();
@@ -26,38 +28,113 @@ const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('save'), token: z.string().regex(/^[a-f0-9]{64}$/), revision: z.number().int().nonnegative(), step: z.number().int().min(0).max(LAST_STEP), answers: answerSchema }),
   z.object({ action: z.literal('sign'), token: z.string().regex(/^[a-f0-9]{64}$/), revision: z.number().int().nonnegative(), answers: answerSchema }),
   z.object({ action: z.literal('consent'), token: z.string().regex(/^[a-f0-9]{64}$/), answers: answerSchema, version: z.string().min(1).max(100) }),
+  z.object({ action: z.literal('doc_setup'), token: z.string().regex(/^[a-f0-9]{64}$/), purpose: z.enum(['buying', 'refinancing', 'building', 'investing', 'other']).optional(), id_type: z.enum(['licence', 'passport']).optional() }),
+  z.object({ action: z.literal('doc_remove'), token: z.string().regex(/^[a-f0-9]{64}$/), file_id: z.string().uuid() }),
   z.object({ action: z.literal('create'), deal_id: z.string().uuid() }),
   z.object({ action: z.literal('link'), applicant_id: z.string().uuid(), replace: z.boolean().optional() }),
   z.object({ action: z.literal('settings'), business_name: z.string().trim().min(1).max(200), privacy_url: z.string().url().max(2000).startsWith('https://'), credit_guide_url: z.string().url().max(2000).startsWith('https://'), privacy_version: z.string().trim().min(1).max(100), privacy_summary: z.string().trim().min(20).max(5000), approved: z.boolean() }),
 ]);
 const hash = async (token: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))).map(b => b.toString(16).padStart(2, '0')).join('');
 const randomToken = () => Array.from(crypto.getRandomValues(new Uint8Array(32))).map(b => b.toString(16).padStart(2, '0')).join('');
+// deno-lint-ignore no-explicit-any
+type Db = any;
+// deno-lint-ignore no-explicit-any
+const one = (value: any) => Array.isArray(value) ? value[0] ?? null : value ?? null;
+/** One round trip: the link with its applicant, fact find and consent. Null when the link cannot be used. */
+async function openLink(db: Db, token: string) {
+  const { data: link } = await db.from('fact_find_links').select('applicant_id,expires_at,revoked_at,fact_find_applicants(*,fact_finds(*),fact_find_consents(typed_name,accepted_at,privacy_version))').eq('token_hash', await hash(token)).maybeSingle();
+  if (!link || link.revoked_at || new Date(link.expires_at).getTime() <= Date.now()) return null;
+  const applicant = one(link.fact_find_applicants); const find = applicant ? one(applicant.fact_finds) : null;
+  return applicant && find ? { applicant, find, consent: one(applicant.fact_find_consents) } : null;
+}
+const BAD_LINK = 'This link is invalid or has expired. Please ask your broker for a new link.';
+/** The applicant's document stage: purpose, ID choice and what they have uploaded per checklist item. */
+async function documentsState(db: Db, applicantId: string, purpose: string | null, idType: string | null) {
+  const { data } = await db.from('document_requests').select('fact_find_item,status,rejection_reason,document_request_files(id,file_name,uploaded_at)').eq('fact_find_applicant_id', applicantId);
+  // deno-lint-ignore no-explicit-any
+  const uploads = (data ?? []).map((row: any) => ({ item: row.fact_find_item, status: row.status, rejection_reason: row.rejection_reason, files: [...(row.document_request_files ?? [])].sort((x, y) => String(x.uploaded_at).localeCompare(String(y.uploaded_at))) }));
+  return { purpose, id_type: idType, uploads };
+}
+/** Deletes stored files and their records; removes the request itself once it holds no files. */
+async function removeFiles(db: Db, requestId: string, files: { id: string; file_path: string }[]) {
+  if (!files.length) return;
+  await db.storage.from('client-documents').remove(files.map(f => f.file_path));
+  await db.from('document_request_files').delete().in('id', files.map(f => f.id));
+  const { data: left } = await db.from('document_request_files').select('file_path,file_name,file_size,uploaded_at').eq('document_request_id', requestId).order('uploaded_at', { ascending: false }).limit(1);
+  if (!left?.length) await db.from('document_requests').delete().eq('id', requestId);
+  else await db.from('document_requests').update({ file_path: left[0].file_path, file_name: left[0].file_name, file_size: left[0].file_size, uploaded_at: left[0].uploaded_at }).eq('id', requestId);
+}
 Deno.serve(async req => {
   const headers = { ...corsHeaders, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers });
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return reply({ error: 'Use POST' }, 405);
   try {
-    const parsed = requestSchema.safeParse(await req.json());
-    if (!parsed.success) return reply({ error: 'Please check your answers.' }, 400);
-    const body = parsed.data;
     const url = Deno.env.get('SUPABASE_URL'); const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'); const anon = Deno.env.get('SUPABASE_ANON_KEY');
     if (!url || !key || !anon) return reply({ error: 'Service unavailable' }, 503);
     const db = createClient(url, key);
     const check = (result: { error: unknown }) => { if (result.error) throw new Error('Could not save your information. Please try again.'); };
+    // Document upload for a signed applicant: same bucket, records and file rules as the client portal.
+    if ((req.headers.get('content-type') ?? '').toLowerCase().startsWith('multipart/form-data')) {
+      const form = await req.formData(); const token = form.get('token'); const itemKey = form.get('item'); const file = form.get('file');
+      if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) || typeof itemKey !== 'string' || itemKey.length > 40 || !(file instanceof File) || file.size === 0) return reply({ error: 'Missing required fields' }, 400);
+      if (file.size > MAX_FILE_BYTES) return reply({ error: 'File too large (max 20MB)' }, 400);
+      const opened = await openLink(db, token);
+      if (!opened) return reply({ error: BAD_LINK }, 403);
+      const { applicant, find } = opened;
+      if (!applicant.signed_at) return reply({ error: 'Please sign your fact find before uploading documents.' }, 409);
+      const item = documentChecklist(find.doc_purpose, applicant.doc_id_type, applicant.answers)?.find(entry => entry.key === itemKey && !entry.placeholder);
+      if (!item) return reply({ error: 'This document is not on your checklist.' }, 400);
+      const findRequest = () => db.from('document_requests').select('id,status').eq('fact_find_applicant_id', applicant.id).eq('fact_find_item', item.key).maybeSingle();
+      let { data: request } = await findRequest();
+      if (!request) {
+        let leadApplicantId = applicant.source_applicant_id;
+        if (!leadApplicantId && applicant.display_order === 0) {
+          // Same as the Documents panel: the main applicant is saved from the contact card the first time a document needs them.
+          const primary = () => db.from('lead_applicants').select('id').eq('lead_id', find.deal_id).eq('display_order', 0).limit(1).maybeSingle();
+          leadApplicantId = (await primary()).data?.id ?? null;
+          if (!leadApplicantId) {
+            const { data: lead } = await db.from('leads').select('first_name,last_name,email,phone').eq('id', find.deal_id).maybeSingle();
+            const name = `${lead?.first_name ?? ''} ${lead?.last_name ?? ''}`.trim() || applicant.name;
+            leadApplicantId = (await db.from('lead_applicants').insert({ lead_id: find.deal_id, name, employment_type: 'PAYG', display_order: 0, email: lead?.email ?? null, phone: lead?.phone ?? null }).select('id').single()).data?.id ?? (await primary()).data?.id ?? null;
+          }
+        }
+        const created = await db.from('document_requests').insert({ lead_id: find.deal_id, name: item.name, description: item.hint, section: item.section, applicant_id: leadApplicantId, requested_at: new Date().toISOString(), fact_find_applicant_id: applicant.id, fact_find_item: item.key }).select('id,status').single();
+        if (created.error?.code === '23505') request = (await findRequest()).data; else { check(created); request = created.data; }
+      }
+      if (!request) throw new Error('Could not save your document. Please try again.');
+      if (request.status === 'approved') return reply({ error: 'Your broker has already accepted this document.' }, 409);
+      const { data: existing } = await db.from('document_request_files').select('id,file_path').eq('document_request_id', request.id);
+      if (item.multiple && (existing?.length ?? 0) >= MAX_FILES_PER_ITEM) return reply({ error: `You can add up to ${MAX_FILES_PER_ITEM} files here. Remove one first.` }, 400);
+      const stored = await storeClientDocument(db, { leadId: find.deal_id, documentId: request.id, file });
+      if (stored.error) { if (!existing?.length) await db.from('document_requests').delete().eq('id', request.id); return reply({ error: 'Upload failed. Please try again.' }, 500); }
+      // A single-file item is replaced only after the new file is safely stored.
+      if (!item.multiple && existing?.length) await removeFiles(db, request.id, existing);
+      return reply({ ok: true, documents: await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) });
+    }
+    const parsed = requestSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) return reply({ error: 'Please check your answers.' }, 400);
+    const body = parsed.data;
     if ('token' in body) {
-      // One round trip: the link with its applicant, fact find and consent.
-      const { data: link } = await db.from('fact_find_links').select('applicant_id,expires_at,revoked_at,fact_find_applicants(*,fact_finds(*),fact_find_consents(typed_name,accepted_at,privacy_version))').eq('token_hash', await hash(body.token)).maybeSingle();
-      if (!link || link.revoked_at || new Date(link.expires_at).getTime() <= Date.now()) return reply({ error: 'This link is invalid or has expired. Please ask your broker for a new link.' }, 403);
-      // deno-lint-ignore no-explicit-any
-      const one = (value: any) => Array.isArray(value) ? value[0] ?? null : value ?? null;
-      const applicant = one(link.fact_find_applicants);
-      if (!applicant) return reply({ error: 'Applicant not found' }, 404);
-      const find = one(applicant.fact_finds);
-      if (!find) return reply({ error: 'Fact find not found' }, 404);
-      const consent = one(applicant.fact_find_consents);
+      const opened = await openLink(db, body.token);
+      if (!opened) return reply({ error: BAD_LINK }, 403);
+      const { applicant, find, consent } = opened;
       const legal = body.action === 'load' || body.action === 'consent' ? (await db.from('fact_find_settings').select('*').eq('broker_id', find.broker_id).maybeSingle()).data : null;
-      if (body.action === 'load') return reply({ applicant: { id: applicant.id, name: applicant.name, answers: applicant.answers, current_step: applicant.current_step, revision: applicant.revision }, legal, consent, ready: validLegal(legal), status: find.status, signed: applicant.signed_at ? { name: applicant.signature_name, at: applicant.signed_at } : null });
+      if (body.action === 'load') return reply({ applicant: { id: applicant.id, name: applicant.name, answers: applicant.answers, current_step: applicant.current_step, revision: applicant.revision }, legal, consent, ready: validLegal(legal), status: find.status, signed: applicant.signed_at ? { name: applicant.signature_name, at: applicant.signed_at } : null, documents: applicant.signed_at ? await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) : null });
+      if (body.action === 'doc_setup' || body.action === 'doc_remove') {
+        if (!applicant.signed_at) return reply({ error: 'Please sign your fact find before adding documents.' }, 409);
+        let purpose = find.doc_purpose; let idType = applicant.doc_id_type;
+        if (body.action === 'doc_setup') {
+          if (body.purpose) { check(await db.from('fact_finds').update({ doc_purpose: body.purpose }).eq('id', find.id)); purpose = body.purpose; }
+          if (body.id_type) { check(await db.from('fact_find_applicants').update({ doc_id_type: body.id_type }).eq('id', applicant.id)); idType = body.id_type; }
+        } else {
+          const { data: target } = await db.from('document_request_files').select('id,file_path,document_request_id,document_requests!inner(status,fact_find_applicant_id)').eq('id', body.file_id).eq('document_requests.fact_find_applicant_id', applicant.id).maybeSingle();
+          if (!target) return reply({ error: 'File not found.' }, 404);
+          if (one(target.document_requests)?.status === 'approved') return reply({ error: 'Your broker has already accepted this document.' }, 409);
+          await removeFiles(db, target.document_request_id, [{ id: target.id, file_path: target.file_path }]);
+        }
+        return reply({ ok: true, documents: await documentsState(db, applicant.id, purpose, idType) });
+      }
       if (applicant.signed_at || find.status === 'submitted') return reply({ error: 'This fact find has been signed and can no longer be changed.' }, 409);
       if (body.action === 'consent') {
         if (!validLegal(legal)) return reply({ error: 'Your broker needs to confirm the privacy documents first.' }, 409);
@@ -78,7 +155,7 @@ Deno.serve(async req => {
         check({ error });
         if (!signed) return reply({ error: 'This link was edited on another device. Reload to get the latest answers.' }, 409);
         const { data: done } = await db.from('fact_find_applicants').select('signature_name,signed_at').eq('id', applicant.id).single();
-        return reply({ ok: true, signed: { name: done?.signature_name, at: done?.signed_at } });
+        return reply({ ok: true, signed: { name: done?.signature_name, at: done?.signed_at }, documents: await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) });
       }
       if (body.step > 0 && !consent) return reply({ error: 'Consent is required before continuing.' }, 400);
       // Accepted evidence is immutable; draft checkbox changes cannot change it.

@@ -827,6 +827,8 @@ export type Database = {
           applicant_id: string | null
           created_at: string
           description: string | null
+          fact_find_applicant_id: string | null
+          fact_find_item: string | null
           file_name: string | null
           file_path: string | null
           file_size: number | null
@@ -850,6 +852,8 @@ export type Database = {
           applicant_id?: string | null
           created_at?: string
           description?: string | null
+          fact_find_applicant_id?: string | null
+          fact_find_item?: string | null
           file_name?: string | null
           file_path?: string | null
           file_size?: number | null
@@ -872,6 +876,8 @@ export type Database = {
           applicant_id?: string | null
           created_at?: string
           description?: string | null
+          fact_find_applicant_id?: string | null
+          fact_find_item?: string | null
           file_name?: string | null
           file_path?: string | null
           file_size?: number | null
@@ -891,6 +897,13 @@ export type Database = {
           uploaded_at?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "document_requests_fact_find_applicant_id_fkey"
+            columns: ["fact_find_applicant_id"]
+            isOneToOne: false
+            referencedRelation: "fact_find_applicants"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "document_requests_lead_id_fkey"
             columns: ["lead_id"]
@@ -1419,6 +1432,7 @@ export type Database = {
           current_step: number
           declaration_text: string | null
           display_order: number
+          doc_id_type: string | null
           email: string
           fact_find_id: string
           id: string
@@ -1438,6 +1452,7 @@ export type Database = {
           current_step?: number
           declaration_text?: string | null
           display_order?: number
+          doc_id_type?: string | null
           email?: string
           fact_find_id: string
           id?: string
@@ -1456,6 +1471,7 @@ export type Database = {
           current_step?: number
           declaration_text?: string | null
           display_order?: number
+          doc_id_type?: string | null
           email?: string
           fact_find_id?: string
           id?: string
@@ -1650,6 +1666,7 @@ export type Database = {
           broker_id: string
           created_at: string
           deal_id: string
+          doc_purpose: string | null
           id: string
           progress_pct: number
           status: string
@@ -1660,6 +1677,7 @@ export type Database = {
           broker_id: string
           created_at?: string
           deal_id: string
+          doc_purpose?: string | null
           id?: string
           progress_pct?: number
           status?: string
@@ -1669,6 +1687,7 @@ export type Database = {
           broker_id?: string
           created_at?: string
           deal_id?: string
+          doc_purpose?: string | null
           id?: string
           progress_pct?: number
           status?: string

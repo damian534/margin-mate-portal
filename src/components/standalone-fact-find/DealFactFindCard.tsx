@@ -28,7 +28,7 @@ export function DealFactFindCard({ leadId, isPreviewMode }: { leadId: string; is
       {find ? <Button variant="ghost" size="sm" title="Refresh fact find status" onClick={() => void load()}><RefreshCw className="h-3.5 w-3.5" /></Button>
         : <Button variant="outline" size="sm" disabled={busy || isPreviewMode} onClick={() => void create()} className="gap-2"><Plus className="h-3.5 w-3.5" />Set up fact find</Button>}
     </div>
-    {find ? [...find.fact_find_applicants].sort((a, b) => a.display_order - b.display_order).map(applicant => <FactFindApplicantPanel key={applicant.id} applicant={applicant} compact />)
+    {find ? [...find.fact_find_applicants].sort((a, b) => a.display_order - b.display_order).map(applicant => <FactFindApplicantPanel key={applicant.id} applicant={applicant} purpose={find.doc_purpose} compact />)
       : <p className="text-xs text-muted-foreground">Set up a fact find to get a personal link you can send to this client.</p>}
   </section>;
 }

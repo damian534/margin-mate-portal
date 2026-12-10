@@ -9,7 +9,8 @@ import { factFindCall, type FactFindAnswers, type FactFindLegal } from '@/lib/fa
 import { privacyDraft, validConsent, creditText } from '../../supabase/functions/_shared/factFindRules';
 import { LAST_STEP, STEP_TITLES, firstIncompleteStep, stepProblems, sydneyToday } from '../../supabase/functions/_shared/factFindAnswers';
 import { AboutStep, AddressStep, DependantsStep, EmploymentStep, PositionStep, ReviewStep } from '@/components/standalone-fact-find/FactFindSteps';
-import { FactFindSummary } from '@/components/standalone-fact-find/FactFindSummary';
+import { EMPTY_DOCS, FactFindDocuments } from '@/components/standalone-fact-find/FactFindDocuments';
+import type { DocState } from '../../supabase/functions/_shared/factFindDocuments';
 
 type Signed = { name: string; at: string };
 const DEMO_KEY = 'fact-find-preview';
@@ -19,7 +20,7 @@ export default function FactFindClient() {
   const [answers, setAnswers] = useState<FactFindAnswers>({}); const [step, setStep] = useState(0);
   const [legal, setLegal] = useState<FactFindLegal | null>(null); const [ready, setReady] = useState(false);
   const [consented, setConsented] = useState(false); const [loading, setLoading] = useState(true);
-  const [signed, setSigned] = useState<Signed | null>(null); const [problems, setProblems] = useState<string[]>([]); const [backToReview, setBackToReview] = useState(false);
+  const [signed, setSigned] = useState<Signed | null>(null); const [docs, setDocs] = useState<DocState>(EMPTY_DOCS); const [problems, setProblems] = useState<string[]>([]); const [backToReview, setBackToReview] = useState(false);
   const [error, setError] = useState(''); const [saveError, setSaveError] = useState(''); const [saved, setSaved] = useState(false); const [busy, setBusy] = useState(false);
   const revision = useRef(0); const latest = useRef({ answers, step }); const queue = useRef<Promise<void>>(Promise.resolve()); const timer = useRef<ReturnType<typeof setTimeout>>(); const saveRef = useRef<() => Promise<void>>();
   const business = legal?.business_name || 'your broker'; const today = sydneyToday();
@@ -37,14 +38,14 @@ export default function FactFindClient() {
           const cached = sessionStorage.getItem(DEMO_KEY); const draft = cached ? JSON.parse(cached) : null;
           if (!active) return;
           const start = Math.min(LAST_STEP, Math.max(0, Number(draft?.step) || 0));
-          setAnswers(draft?.answers ?? {}); setStep(start); setConsented(start > 0); setSigned(draft?.signed ?? null);
+          setAnswers(draft?.answers ?? {}); setStep(start); setConsented(start > 0); setSigned(draft?.signed ?? null); setDocs(draft?.documents ?? EMPTY_DOCS);
           latest.current = { answers: draft?.answers ?? {}, step: start };
           setLegal({ business_name: 'Margin Finance', privacy_url: '', credit_guide_url: '', privacy_summary: privacyDraft, privacy_version: 'Preview only', approved: false }); setReady(true);
         } else {
           const data = await factFindCall({ action: 'load', token }); if (!active) return;
           setAnswers(data.applicant.answers); setStep(data.applicant.current_step); revision.current = data.applicant.revision;
           latest.current = { answers: data.applicant.answers, step: data.applicant.current_step };
-          setLegal(data.legal); setReady(data.ready); setConsented(!!data.consent); setSigned(data.signed ?? null);
+          setLegal(data.legal); setReady(data.ready); setConsented(!!data.consent); setSigned(data.signed ?? null); setDocs(data.documents ?? EMPTY_DOCS);
         }
         setSaved(true);
       } catch (e) { if (active) setError((e as Error).message); }
@@ -55,7 +56,7 @@ export default function FactFindClient() {
   const save = (snapshot = latest.current) => {
     setSaved(false); setSaveError('');
     const work = queue.current.catch(() => {}).then(async () => {
-      if (demo) sessionStorage.setItem(DEMO_KEY, JSON.stringify(snapshot));
+      if (demo) { const cached = sessionStorage.getItem(DEMO_KEY); sessionStorage.setItem(DEMO_KEY, JSON.stringify({ ...(cached ? JSON.parse(cached) : {}), ...snapshot })); }
       else { const data = await factFindCall({ action: 'save', token, revision: revision.current, answers: snapshot.answers, step: snapshot.step }); revision.current = data.revision; }
       if (latest.current === snapshot) setSaved(true);
     });
@@ -90,14 +91,14 @@ export default function FactFindClient() {
   const sign = async () => {
     const current = latest.current.answers; const incomplete = firstIncompleteStep(current, today);
     if (incomplete !== null) { setProblems(incomplete === LAST_STEP ? stepProblems(LAST_STEP, current, today) : [`“${STEP_TITLES[incomplete]}” still needs some details. Tap Edit on that section.`]); return; }
-    setBusy(true); setProblems([]); if (timer.current) clearTimeout(timer.current);
+    setBusy(true); setProblems([]); if (timer.current) { clearTimeout(timer.current); timer.current = undefined; }
     try {
       await save();
       if (demo) {
         const result = { name: current.signature_name!.trim(), at: new Date().toISOString() };
         sessionStorage.setItem(DEMO_KEY, JSON.stringify({ ...latest.current, signed: result })); setSigned(result);
       } else {
-        const data = await factFindCall({ action: 'sign', token, revision: revision.current, answers: latest.current.answers }); setSigned(data.signed);
+        const data = await factFindCall({ action: 'sign', token, revision: revision.current, answers: latest.current.answers }); setDocs(data.documents ?? EMPTY_DOCS); setSigned(data.signed);
       }
       setSaved(true); window.scrollTo({ top: 0 });
     } catch (e) { setSaveError((e as Error).message); } finally { setBusy(false); }
@@ -107,19 +108,9 @@ export default function FactFindClient() {
 
   if (loading) return <main className="min-h-dvh grid place-items-center bg-background"><Loader2 className="w-6 h-6 animate-spin text-primary" aria-label="Loading fact find" /></main>;
   if (error) return <main className="min-h-dvh grid place-items-center bg-background p-6"><div className="max-w-sm text-center space-y-4"><LockKeyhole className="w-9 h-9 mx-auto text-muted-foreground"/><h1 className="text-2xl font-semibold">Unable to open your fact find</h1><p className="text-muted-foreground">{error}</p></div></main>;
-  if (signed) return <main className="min-h-dvh bg-background font-[Poppins,sans-serif] text-foreground pb-16">
-    <section className="max-w-xl mx-auto px-6 pt-14 space-y-8">
-      <div className="inline-flex bg-success/10 text-success p-3 rounded-full"><Check className="w-8 h-8"/></div>
-      <div className="space-y-3"><h1 className="text-3xl font-semibold leading-tight">Signed and sent.</h1><p className="text-muted-foreground leading-7">Thank you. Your fact find has been sent to {business}. Your answers are now locked — contact your broker if anything needs to change.</p></div>
-      <dl className="rounded-xl bg-success/5 border border-success/20 p-5 space-y-3 text-sm" data-testid="signed-confirmation">
-        <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Signed by</dt><dd className="font-medium text-right break-words">{signed.name}</dd></div>
-        <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Date and time</dt><dd className="font-medium text-right">{new Date(signed.at).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })}</dd></div>
-        <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Declaration</dt><dd className="font-medium">Accepted</dd></div>
-      </dl>
-      {demo && <div className="space-y-2"><p className="text-xs text-muted-foreground">Test preview · nothing was saved or sent.</p><Button variant="outline" onClick={restartDemo}>Start the test again</Button></div>}
-      <details className="pt-2"><summary className="cursor-pointer min-h-11 flex items-center text-sm text-primary underline underline-offset-4">View your answers</summary><div className="pt-4"><FactFindSummary answers={answers} /></div></details>
-    </section>
-  </main>;
+  // Once signed, the same link continues into (and resumes at) the document stage.
+  if (signed) return <FactFindDocuments demo={demo} token={token} answers={answers} signed={signed} business={business} initial={docs} onRestartDemo={restartDemo}
+    onDemoChange={next => { const cached = sessionStorage.getItem(DEMO_KEY); sessionStorage.setItem(DEMO_KEY, JSON.stringify({ ...(cached ? JSON.parse(cached) : {}), documents: next })); }} />;
 
   const stepProps = { answers, change, today };
   return <main className="min-h-dvh bg-background font-[Poppins,sans-serif] text-foreground pb-36">
