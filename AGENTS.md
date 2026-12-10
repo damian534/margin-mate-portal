@@ -30,3 +30,6 @@
 - Fact Find address suggestions go through a dedicated function that calls Google Places only for a working, unsigned fact-find link or a signed-in broker; the address stays one free-text answer that a chosen suggestion merely fills, so lookup failures never block manual entry and no open address proxy exists.
 - Broker fact-find views reload on tab focus and on a short interval while visible, because client progress is written by the client's own link and would otherwise look stale.
 - Fact Find loans against a property or vehicle are stored on the asset itself and surfaced as linked liabilities by one shared derivation that totals also use, so a loan cannot be counted twice; answers saved before the loan question existed are read as "yes" when a balance is present.
+- Fact Find signing side effects (stored PDF answer pack from one pure shared builder, broker alert email) run after the signing write and are individually caught, so they can never fail a signature.
+- Fact Find invitations resolve the recipient server-side (deal email, or a co-applicant's saved email), never from the browser; each send mints its own link, whose id is the idempotency key.
+- Switching photo ID type marks the other type's document requests superseded (kept, restorable); ID received counts only the current type.

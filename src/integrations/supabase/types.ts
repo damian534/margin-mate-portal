@@ -844,6 +844,7 @@ export type Database = {
           reviewed_by: string | null
           section: string | null
           status: string
+          superseded_at: string | null
           updated_at: string
           uploaded_at: string | null
         }
@@ -869,6 +870,7 @@ export type Database = {
           reviewed_by?: string | null
           section?: string | null
           status?: string
+          superseded_at?: string | null
           updated_at?: string
           uploaded_at?: string | null
         }
@@ -893,6 +895,7 @@ export type Database = {
           reviewed_by?: string | null
           section?: string | null
           status?: string
+          superseded_at?: string | null
           updated_at?: string
           uploaded_at?: string | null
         }
@@ -1438,7 +1441,11 @@ export type Database = {
           entered_by_applicant_id: string | null
           fact_find_id: string
           id: string
+          invited_at: string | null
+          invited_to: string | null
           name: string
+          pack_generated_at: string | null
+          pack_path: string | null
           partner_entered_at: string | null
           phone: string
           revision: number
@@ -1461,7 +1468,11 @@ export type Database = {
           entered_by_applicant_id?: string | null
           fact_find_id: string
           id?: string
+          invited_at?: string | null
+          invited_to?: string | null
           name?: string
+          pack_generated_at?: string | null
+          pack_path?: string | null
           partner_entered_at?: string | null
           phone?: string
           revision?: number
@@ -1483,7 +1494,11 @@ export type Database = {
           entered_by_applicant_id?: string | null
           fact_find_id?: string
           id?: string
+          invited_at?: string | null
+          invited_to?: string | null
           name?: string
+          pack_generated_at?: string | null
+          pack_path?: string | null
           partner_entered_at?: string | null
           phone?: string
           revision?: number

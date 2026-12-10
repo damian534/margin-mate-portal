@@ -1,0 +1,52 @@
+// The content of an applicant's signed answer pack, as plain sections of label/value rows.
+// Dependency-free so the PDF writer and the tests share one definition of what the pack says.
+import { JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, assetLoans, labelOf, loanAnswer, monthLabel, positionTotals, type FactFindAnswers } from './factFindAnswers.ts';
+
+export type PackSection = { title: string; rows: [string, string][] };
+export type PackMeta = {
+  consent?: { typed_name?: string | null; accepted_at?: string | null; privacy_version?: string | null; privacy_text?: string | null } | null;
+  signature: { name?: string | null; at?: string | null; declaration?: string | null };
+};
+const money = (value?: number | null) => `$${Math.round(value ?? 0).toLocaleString('en-AU')}`;
+const date = (value?: string) => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? value!.split('-').reverse().join('/') : '';
+export const sydneyDateTime = (iso?: string | null) => iso ? new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Sydney', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso)) + ' (Sydney time)' : '';
+const join = (parts: (string | false | null | undefined)[]) => parts.map(p => (p || '').toString().trim()).filter(Boolean).join(' · ');
+
+export function factFindPack(a: FactFindAnswers, meta: PackMeta): PackSection[] {
+  const totals = positionTotals(a); const loans = assetLoans(a);
+  const row = (label: string, value?: string | null): [string, string] => [label, value?.toString().trim() || '—'];
+  return [
+    { title: 'About', rows: [row('Full name', `${a.first_name ?? ''} ${a.last_name ?? ''}`), row('Date of birth', date(a.dob)), row('Email', a.email), row('Mobile', a.phone), row('Marital status', labelOf(MARITAL, a.marital_status))] },
+    { title: 'Address history', rows: (a.addresses ?? []).map((x, i) => row(i === 0 ? 'Current address' : `Previous address ${i}`, join([x.address, labelOf(LIVING, x.living), `${monthLabel(x.from)} – ${i === 0 ? 'now' : monthLabel(x.to)}`]))) },
+    {
+      title: 'Employment and income', rows: (a.jobs ?? []).flatMap((job, i): [string, string][] => {
+        const self = job.type === 'self_employed'; const name = i === 0 ? 'Current employment' : `Previous employment ${i}`;
+        if (job.type === 'not_working') return [row(name, join(['Not working', `${monthLabel(job.from)} – ${i === 0 ? 'now' : monthLabel(job.to)}`]))];
+        return [
+          row(name, join([labelOf(JOB_TYPES, job.type), job.employer, job.role, `${monthLabel(job.from)} – ${i === 0 ? 'now' : monthLabel(job.to)}`])),
+          ...(self ? [row('ABN and trading', join([`ABN ${job.abn}`, `${job.years_trading ?? 0} years trading`]))] : []),
+          ...(self && i === 0 ? [row('Accountant', join([job.accountant_firm, job.accountant_contact, job.accountant_details]))] : []),
+          ...(i === 0 ? [row('Yearly income before tax', money(job.base_income)), ...(job.other_income ? [row('Other yearly income', money(job.other_income))] : [])] : []),
+        ];
+      }),
+    },
+    { title: 'Dependants', rows: [row('Number of dependants', a.dependants === null || a.dependants === undefined ? '' : String(a.dependants)), ...(a.dependants ? [row('Ages', (a.dependant_ages ?? []).map(age => age ?? '?').join(', '))] : [])] },
+    {
+      title: 'Assets', rows: [
+        ...(a.properties ?? []).map((p, i) => row(`Property ${i + 1}`, join([p.address, `Value ${money(p.value)}`, loanAnswer(p) === 'yes' ? 'Has a loan' : 'No loan']))),
+        row('Super', money(a.super_balance)), row('Savings', money(a.savings)),
+        ...(a.vehicles ?? []).map((v, i) => row(`Vehicle ${i + 1}`, join([v.description, `Value ${money(v.value)}`, loanAnswer(v) === 'yes' ? 'Has a loan' : 'No loan']))),
+      ],
+    },
+    {
+      title: 'Liabilities', rows: [
+        ...loans.map(l => row(l.kind, join([l.lender, `Linked to ${l.linkedTo}`, `Balance ${money(l.balance)}`, l.repayment !== null && `${money(l.repayment)} a month`]))),
+        ...(a.liabilities ?? []).map(l => row(labelOf(LIABILITY_TYPES, l.type) || 'Debt', join([l.lender, `Balance ${money(l.balance)}`, l.limit !== null && `Limit ${money(l.limit)}`, l.repayment !== null && `${money(l.repayment)} a month`]))),
+        ...(!loans.length && !(a.liabilities ?? []).length ? [row('Debts', 'None listed')] : []),
+      ],
+    },
+    { title: 'Position', rows: [row('Total assets', money(totals.assets)), row('Total liabilities', money(totals.liabilities)), row('Net position', money(totals.net)), row('Monthly repayments', money(totals.repayments))] },
+    { title: 'Consent', rows: meta.consent ? [row('Consent given by', meta.consent.typed_name), row('Accepted', sydneyDateTime(meta.consent.accepted_at)), row('Wording', meta.consent.privacy_text), row('Version', meta.consent.privacy_version)] : [row('Consent', 'Not recorded')] },
+    { title: 'Declaration and signature', rows: [row('Signed name', meta.signature.name), row('Signed', sydneyDateTime(meta.signature.at)), row('Declaration', meta.signature.declaration)] },
+  ].filter(section => section.rows.length > 0);
+}

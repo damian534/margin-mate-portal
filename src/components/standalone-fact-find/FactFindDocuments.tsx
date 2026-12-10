@@ -3,7 +3,7 @@ import { Check, CircleDashed, FileText, Loader2, Trash2, Upload } from 'lucide-r
 import { Button } from '@/components/ui/button';
 import { factFindCall, type FactFindAnswers, type FactFindTeamMember } from '@/lib/factFindApi';
 import { TeamStatus } from './FactFindJoint';
-import { ID_TYPES, MAX_FILES_PER_ITEM, PURPOSES, documentChecklist, documentProgress, itemComplete, purposeLabel, type DocItem, type DocState, type DocUpload } from '../../../supabase/functions/_shared/factFindDocuments';
+import { ID_TYPES, MAX_FILES_PER_ITEM, PURPOSES, documentChecklist, documentProgress, itemComplete, purposeLabel, supersededId, type DocItem, type DocState, type DocUpload } from '../../../supabase/functions/_shared/factFindDocuments';
 import { Heading } from './FactFindSteps';
 import { FactFindSummary } from './FactFindSummary';
 
@@ -56,7 +56,8 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
 
   const items = documentChecklist(docs.purpose, docs.id_type, answers) ?? [];
   const idItems = items.filter(i => i.group === 'id' && !i.placeholder); const otherItems = items.filter(i => i.group === 'docs');
-  const progress = documentProgress(items, docs.uploads);
+  const progress = documentProgress(items, docs.uploads); const oldId = supersededId(docs.id_type, docs.uploads);
+  const oldIdNote = oldId && <p className="text-sm text-muted-foreground" data-testid="superseded-id-note">Your earlier {oldId.label.toLowerCase()} photo{oldId.files === 1 ? ' is' : 's are'} kept on file but no longer count{oldId.files === 1 ? 's' : ''} as your ID.</p>;
   const card = (item: DocItem) => <ItemCard key={item.key} item={item} upload={docs.uploads.find(u => u.item === item.key)} done={itemComplete(item.key, docs.uploads)} busy={busy === item.key} disabled={!!busy} error={errorAt === item.key ? error : ''} onUpload={files => void upload(item, files)} onRemove={id => void remove(item, id)} />;
   const option = 'w-full min-h-16 px-5 rounded-xl border border-border text-left text-base font-medium transition-colors hover:bg-muted disabled:opacity-60 flex items-center justify-between gap-3';
 
@@ -78,6 +79,7 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
       {view === 'id' && <>
         <Heading eyebrow="Documents · photo ID" title="Now, your photo ID." hint="Choose one. A clear phone photo is fine." />
         <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Photo ID type">{ID_TYPES.map(([key, label]) => <button key={key} type="button" role="radio" aria-checked={docs.id_type === key} disabled={!!busy} className={`min-h-14 px-4 rounded-xl border text-base font-medium transition-colors ${docs.id_type === key ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:bg-muted'}`} onClick={() => void setup({ id_type: key }, 'id')}>{label}</button>)}</div>
+        {oldIdNote}
         {idItems.length > 0 && <div className="space-y-3">{idItems.map(card)}</div>}
         {docs.id_type && <Button className="w-full h-14 text-base" disabled={!!busy} onClick={() => { setView('list'); window.scrollTo({ top: 0 }); }}>{progress.idReceived ? 'Continue' : 'Continue — I’ll add this later'}</Button>}
       </>}
@@ -85,7 +87,7 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
       {view === 'list' && <>
         <Heading eyebrow="Documents" title={progress.complete === progress.total ? 'All done. Thank you.' : 'Your document checklist.'} hint={progress.complete === progress.total ? `${business} has everything on your list. You can still add or replace files here.` : 'Add what you have now. You can close this page and come back with the same link — your progress is kept.'} />
         <div className="space-y-2" data-testid="doc-progress"><div className="flex justify-between text-sm font-medium"><span>{progress.complete} of {progress.total} complete</span><span className="text-muted-foreground">{purposeLabel(docs.purpose)} · <button type="button" className="underline underline-offset-4 min-h-11" onClick={() => setView('purpose')}>Change</button></span></div><div className="h-1.5 rounded-full bg-muted overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.complete}><div className="h-full bg-success transition-all" style={{ width: `${progress.total ? progress.complete / progress.total * 100 : 0}%` }} /></div></div>
-        <div className="space-y-3"><div className="flex items-center justify-between"><h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Photo ID</h2><button type="button" className="text-sm underline underline-offset-4 min-h-11" onClick={() => setView('id')}>Use {docs.id_type === 'passport' ? 'driver licence' : 'passport'} instead</button></div>{idItems.map(card)}</div>
+        <div className="space-y-3"><div className="flex items-center justify-between"><h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Photo ID</h2><button type="button" className="text-sm underline underline-offset-4 min-h-11" onClick={() => setView('id')}>Use {docs.id_type === 'passport' ? 'driver licence' : 'passport'} instead</button></div>{oldIdNote}{idItems.map(card)}</div>
         <div className="space-y-3"><h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Your documents</h2>{otherItems.map(card)}</div>
       </>}
 
@@ -99,7 +101,7 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
 function ItemCard({ item, upload, done, busy, disabled, error, onUpload, onRemove }: { item: DocItem; upload?: DocUpload; done: boolean; busy: boolean; disabled: boolean; error: string; onUpload: (files: File[]) => void; onRemove: (fileId: string) => void }) {
   const input = useRef<HTMLInputElement>(null); const files = upload?.files ?? []; const locked = upload?.status === 'approved';
   return <div className={`rounded-xl border p-5 space-y-4 ${done ? 'border-success/30 bg-success/5' : 'border-border'}`} data-testid={`doc-item-${item.key}`} data-complete={done}>
-    <div className="flex items-start gap-3">{done ? <Check className="w-5 h-5 text-success shrink-0 mt-0.5" aria-label="Complete" /> : <CircleDashed className="w-5 h-5 text-muted-foreground shrink-0 mt-0.5" aria-label="Still needed" />}<div className="min-w-0"><h3 className="text-base font-semibold">{item.name}</h3><p className="text-sm text-muted-foreground leading-6">{item.hint}</p></div></div>
+    <div className="flex items-start gap-3">{done ? <Check className="w-5 h-5 text-success shrink-0 mt-0.5" aria-label="Complete" /> : <CircleDashed className="w-5 h-5 text-muted-foreground shrink-0 mt-0.5" aria-label={item.optional ? 'Only if it applies' : 'Still needed'} />}<div className="min-w-0"><h3 className="text-base font-semibold">{item.name}</h3><p className="text-sm text-muted-foreground leading-6">{item.hint}</p></div></div>
     {upload?.status === 'rejected' && <p className="text-sm text-destructive bg-destructive/10 rounded-lg p-3">Please send this again{upload.rejection_reason ? `: ${upload.rejection_reason}` : '.'}</p>}
     {files.length > 0 && <ul className="space-y-2">{files.map(file => <li key={file.id} className="flex items-center gap-2 rounded-lg bg-background border border-border pl-3 pr-1 min-h-11 text-sm"><FileText className="w-4 h-4 text-muted-foreground shrink-0" /><span className="truncate flex-1">{file.file_name}</span>{file.test && <span className="text-[11px] rounded-full bg-warning/10 text-warning px-2 py-0.5 shrink-0">Test upload</span>}{!locked && <Button type="button" variant="ghost" size="icon" className="h-11 w-11 shrink-0 text-muted-foreground" disabled={disabled} aria-label={`Remove ${file.file_name}`} onClick={() => onRemove(file.id)}><Trash2 className="w-4 h-4" /></Button>}</li>)}</ul>}
     <input ref={input} type="file" multiple={item.multiple} className="hidden" aria-label={`Upload ${item.name}`} onChange={e => { const list = Array.from(e.target.files ?? []); e.target.value = ''; if (list.length) onUpload(list); }} />

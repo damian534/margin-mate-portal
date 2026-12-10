@@ -3,7 +3,10 @@ import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { CONSENT_VERSION, consentIntro, consentText, validConsent } from '../_shared/factFindRules.ts';
 import { DECLARATION, LAST_STEP, PARTNER_FIELDS, firstIncompleteStep, sydneyToday } from '../_shared/factFindAnswers.ts';
-import { MAX_FILES_PER_ITEM, documentChecklist } from '../_shared/factFindDocuments.ts';
+import { ID_ITEMS, MAX_FILES_PER_ITEM, SUPERSEDED_SUFFIX, documentChecklist } from '../_shared/factFindDocuments.ts';
+import { factFindPack, sydneyDateTime } from '../_shared/factFindPack.ts';
+import { sendTemplateEmail } from '../_shared/transactional-email-templates/send-email.ts';
+import { renderPack } from './pack.ts';
 import { MAX_FILE_BYTES, storeClientDocument } from '../_shared/clientDocumentUpload.ts';
 
 const short = (max: number) => z.string().max(max);
@@ -41,6 +44,8 @@ const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('remove_applicant'), applicant_id: z.string().uuid() }),
   z.object({ action: z.literal('create'), deal_id: z.string().uuid() }),
   z.object({ action: z.literal('link'), applicant_id: z.string().uuid(), replace: z.boolean().optional() }),
+  z.object({ action: z.literal('invite'), applicant_id: z.string().uuid() }),
+  z.object({ action: z.literal('pack'), applicant_id: z.string().uuid() }),
 ]);
 const hash = async (token: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))).map(b => b.toString(16).padStart(2, '0')).join('');
 const randomToken = () => Array.from(crypto.getRandomValues(new Uint8Array(32))).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -78,6 +83,50 @@ async function businessName(db: any, brokerId: string) {
   const { data: tenantId } = await db.rpc('get_my_tenant_id', { _user_id: brokerId });
   const { data } = tenantId ? await db.from('tenants').select('legal_name,name').eq('id', tenantId).maybeSingle() : { data: null };
   return data?.name?.trim() || data?.legal_name?.trim() || 'Margin Finance';
+}
+const PUBLIC_URL = 'https://connect.margin.com.au';
+/** Who clients should contact, and who is told when a client signs: always the broker who owns the deal. */
+async function brokerContact(db: Db, brokerId: string) {
+  const { data } = await db.from('profiles').select('full_name,email,phone').eq('user_id', brokerId).maybeSingle();
+  return { name: data?.full_name?.trim() || '', email: data?.email?.trim() || '', phone: data?.phone?.trim() || '' };
+}
+/** Builds the signed applicant's answer pack, stores it with the deal's documents and records where it is. */
+async function generatePack(db: Db, applicantId: string): Promise<string> {
+  const { data: row } = await db.from('fact_find_applicants').select('id,name,display_order,answers,signed_at,signature_name,declaration_text,fact_finds(id,deal_id,broker_id),fact_find_consents(typed_name,accepted_at,privacy_version,privacy_text)').eq('id', applicantId).single();
+  const find = one(row?.fact_finds);
+  if (!row?.signed_at || !find) throw new Error('The answer pack is available once this applicant has signed.');
+  const { data: lead } = await db.from('leads').select('first_name,last_name,opportunity_name').eq('id', find.deal_id).maybeSingle();
+  const dealName = lead?.opportunity_name?.trim() || `${lead?.first_name ?? ''} ${lead?.last_name ?? ''}`.trim();
+  const sections = factFindPack(row.answers ?? {}, { consent: one(row.fact_find_consents), signature: { name: row.signature_name, at: row.signed_at, declaration: row.declaration_text } });
+  const bytes = await renderPack({ business: await businessName(db, find.broker_id), applicantName: row.name, dealName, role: row.display_order === 0 ? 'Primary applicant' : 'Co-applicant', sections });
+  const path = `${find.deal_id}/fact-find-pack/${row.id}.pdf`;
+  const { error } = await db.storage.from('client-documents').upload(path, bytes, { contentType: 'application/pdf', upsert: true });
+  if (error) throw new Error('Could not store the answer pack.');
+  await db.from('fact_find_applicants').update({ pack_path: path, pack_generated_at: new Date().toISOString() }).eq('id', row.id);
+  return path;
+}
+/** After a signature: make the answer pack and tell the broker. Neither may ever undo or fail the signature itself. */
+async function afterSigning(db: Db, applicant: { id: string; name: string }, find: { id: string; deal_id: string; broker_id: string }, signedAt: string | null) {
+  try { await generatePack(db, applicant.id); } catch (error) { console.error('Fact find pack failed', error); }
+  try {
+    const broker = await brokerContact(db, find.broker_id);
+    if (!broker.email) return;
+    const { data: all } = await db.from('fact_find_applicants').select('signed_at').eq('fact_find_id', find.id);
+    const signed = (all ?? []).filter((a: { signed_at: string | null }) => a.signed_at).length; const total = all?.length ?? 1;
+    const { data: lead } = await db.from('leads').select('first_name,last_name,opportunity_name').eq('id', find.deal_id).maybeSingle();
+    await sendTemplateEmail('fact-find-signed', broker.email, {
+      idempotencyKey: `fact-find-signed-${applicant.id}`,
+      templateData: { brokerName: broker.name.split(' ')[0], clientName: applicant.name, dealName: lead?.opportunity_name?.trim() || `${lead?.first_name ?? ''} ${lead?.last_name ?? ''}`.trim(), signedAt: sydneyDateTime(signedAt), progress: total > 1 ? (signed === total ? `All ${total} applicants have now signed.` : `${signed} of ${total} applicants signed.`) : '', url: `${PUBLIC_URL}/fact-find` },
+    });
+  } catch (error) { console.error('Fact find signed alert failed', error); }
+}
+/** When the client changes photo ID type, the other type's files are kept but marked superseded; switching back restores them. */
+async function markSupersededId(db: Db, applicantId: string, idType: string) {
+  for (const [type, items] of Object.entries(ID_ITEMS)) for (const entry of items) {
+    const rows = db.from('document_requests');
+    if (type === idType) await rows.update({ superseded_at: null, name: entry.name }).eq('fact_find_applicant_id', applicantId).eq('fact_find_item', entry.key).not('superseded_at', 'is', null);
+    else await rows.update({ superseded_at: new Date().toISOString(), name: `${entry.name}${SUPERSEDED_SUFFIX}` }).eq('fact_find_applicant_id', applicantId).eq('fact_find_item', entry.key).is('superseded_at', null);
+  }
 }
 const hasConsent = (row: any) => Array.isArray(row?.fact_find_consents) ? row.fact_find_consents.length > 0 : !!row?.fact_find_consents;
 async function mintLink(db: Db, applicantId: string) {
@@ -205,7 +254,7 @@ Deno.serve(async req => {
         let purpose = find.doc_purpose; let idType = applicant.doc_id_type;
         if (body.action === 'doc_setup') {
           if (body.purpose) { check(await db.from('fact_finds').update({ doc_purpose: body.purpose }).eq('id', find.id)); purpose = body.purpose; }
-          if (body.id_type) { check(await db.from('fact_find_applicants').update({ doc_id_type: body.id_type }).eq('id', applicant.id)); idType = body.id_type; }
+          if (body.id_type) { check(await db.from('fact_find_applicants').update({ doc_id_type: body.id_type }).eq('id', applicant.id)); idType = body.id_type; await markSupersededId(db, applicant.id, body.id_type); }
         } else {
           const { data: target } = await db.from('document_request_files').select('id,file_path,document_request_id,document_requests!inner(status,fact_find_applicant_id)').eq('id', body.file_id).eq('document_requests.fact_find_applicant_id', applicant.id).maybeSingle();
           if (!target) return reply({ error: 'File not found.' }, 404);
@@ -271,6 +320,11 @@ Deno.serve(async req => {
         check({ error });
         if (!signed) return reply({ error: 'This link was edited on another device. Reload to get the latest answers.' }, 409);
         const { data: done } = await db.from('fact_find_applicants').select('signature_name,signed_at').eq('id', applicant.id).single();
+        // The pack and the alert run after the reply, so a slow email or PDF can never hold up or fail the client's signature.
+        const followUp = afterSigning(db, applicant, find, done?.signed_at ?? null);
+        // deno-lint-ignore no-explicit-any
+        const runtime = (globalThis as any).EdgeRuntime;
+        if (runtime?.waitUntil) runtime.waitUntil(followUp); else await followUp;
         return reply({ ok: true, team: (await teamState(db, find.id, applicant)).view.team, signed: { name: done?.signature_name, at: done?.signed_at }, documents: await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) });
       }
       if (body.step > 0 && !consent) return reply({ error: 'Consent is required before continuing.' }, 400);
@@ -301,6 +355,42 @@ Deno.serve(async req => {
       if (!(await removeCoApplicant(db, target.fact_find_id, target))) return reply({ error: 'This applicant has already started, signed or uploaded documents, so they can’t be removed here.' }, 409);
       return reply({ ok: true });
     }
+    if (body.action === 'invite' || body.action === 'pack') {
+      // Read through the caller's own access, so a broker can only reach applicants on their own deals.
+      const { data: row } = await caller.from('fact_find_applicants').select('id,name,email,display_order,signed_at,pack_path,fact_finds(id,deal_id,broker_id)').eq('id', body.applicant_id).maybeSingle();
+      const find = one(row?.fact_finds);
+      if (!row || !find) return reply({ error: 'You cannot access this applicant.' }, 403);
+      if (body.action === 'pack') {
+        if (!row.signed_at) return reply({ error: 'The answer pack is available once this applicant has signed.' }, 409);
+        const path = row.pack_path || await generatePack(db, row.id);
+        const { data: signedUrl, error } = await db.storage.from('client-documents').createSignedUrl(path, 120, { download: `Fact find - ${row.name.replace(/[^A-Za-z0-9 '._-]/g, '').trim() || 'client'}.pdf` });
+        if (error || !signedUrl?.signedUrl) return reply({ error: 'Could not open the answer pack. Please try again.' }, 500);
+        return reply({ ok: true, url: signedUrl.signedUrl });
+      }
+      // The address is never taken from the browser: the main applicant uses the deal's email, a co-applicant the one saved for them.
+      const { data: lead } = await caller.from('leads').select('email,first_name').eq('id', find.deal_id).maybeSingle();
+      const to = ((row.display_order === 0 ? lead?.email : row.email) ?? '').trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return reply({ error: `There’s no email saved ${row.display_order === 0 ? 'on this deal' : 'for this co-applicant'}. Add one${row.display_order === 0 ? ' to the deal' : ''}, or copy the link instead.` }, 400);
+      const token = randomToken();
+      const link = await db.from('fact_find_links').insert({ applicant_id: row.id, token_hash: await hash(token) }).select('id').single();
+      check(link);
+      const broker = await brokerContact(db, find.broker_id);
+      let result;
+      try {
+        result = await sendTemplateEmail('fact-find-invitation', to, {
+          idempotencyKey: `fact-find-invitation-${link.data.id}`, replyTo: broker.email || undefined,
+          templateData: { firstName: (row.display_order === 0 ? lead?.first_name : '') || row.name.split(' ')[0], business: await businessName(db, find.broker_id), link: `${PUBLIC_URL}/fact-find/${token}`, brokerName: broker.name, brokerEmail: broker.email, brokerPhone: broker.phone },
+        });
+      } catch (error) {
+        console.error('Fact find invitation failed', error);
+        await db.from('fact_find_links').delete().eq('id', link.data.id);
+        return reply({ error: 'The invitation could not be sent. Please try again, or copy the link instead.' }, 502);
+      }
+      if (!result.sent) { await db.from('fact_find_links').delete().eq('id', link.data.id); return reply({ error: `${to} has unsubscribed from or bounced our emails, so the invitation was not sent. Copy the link or the SMS text instead.` }, 409); }
+      const invitedAt = new Date().toISOString();
+      check(await db.from('fact_find_applicants').update({ invited_at: invitedAt, invited_to: to }).eq('id', row.id));
+      return reply({ ok: true, sent_to: to, invited_at: invitedAt });
+    }
     let applicantId: string;
     if (body.action === 'create') {
       const { data: allowed } = await caller.rpc('can_manage_lead', { _lead_id: body.deal_id });
@@ -326,6 +416,6 @@ Deno.serve(async req => {
     }
     const token = randomToken();
     check(await db.from('fact_find_links').insert({ applicant_id: applicantId, token_hash: await hash(token) }));
-    return reply({ ok: true, token });
+    return reply({ ok: true, token, business: await businessName(db, brokerId) });
   } catch (error) { return reply({ error: error instanceof Error ? error.message : 'Please try again.' }, 500); }
 });
