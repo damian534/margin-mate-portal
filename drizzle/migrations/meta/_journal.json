@@ -120,6 +120,13 @@
       "when": 1796889601810,
       "tag": "0016_fact_find_document_stage",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796891028110,
+      "tag": "0017_fact_find_co_applicants",
+      "breakpoints": true
     }
   ]
 }

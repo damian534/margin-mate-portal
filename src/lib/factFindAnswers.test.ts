@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { applicantStatus, firstIncompleteStep, historyCoverage, positionTotals, stepProblems, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
+import { applicantStatus, combinedTotals, dealProgress, partnerFields, firstIncompleteStep, historyCoverage, positionTotals, stepProblems, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
 
 const today = '2026-12-10';
 const complete: FactFindAnswers = {
@@ -59,5 +59,33 @@ describe('fact find answers', () => {
     expect(applicantStatus({ current_step: 0, revision: 0 })).toBe('not_started');
     expect(applicantStatus({ current_step: 2, revision: 5, consented: true })).toBe('in_progress');
     expect(applicantStatus({ current_step: 6, signed_at: '2026-12-10T00:00:00Z' })).toBe('signed');
+  });
+});
+
+describe('fact find co-applicants', () => {
+  it('asks only the main applicant whether anyone is applying with them', () => {
+    expect(firstIncompleteStep(complete, today, { primary: true })).toBe(1);
+    expect(firstIncompleteStep({ ...complete, joint: 'none' }, today, { primary: true })).toBeNull();
+    expect(firstIncompleteStep(complete, today, { primary: false })).toBeNull();
+  });
+  it('keeps details entered by a partner awaiting review until that person signs', () => {
+    const entered = { current_step: 0, revision: 4, entered_by_applicant_id: 'primary', partner_entered_at: '2026-12-10T00:00:00Z' };
+    expect(applicantStatus(entered)).toBe('awaiting_review');
+    expect(applicantStatus({ ...entered, consented: true, current_step: 5 })).toBe('awaiting_review');
+    expect(applicantStatus({ ...entered, signed_at: '2026-12-11T00:00:00Z' })).toBe('signed');
+  });
+  it('counts the deal as signed only when every applicant has personally signed', () => {
+    const signed = { signed_at: '2026-12-10T00:00:00Z' };
+    expect(dealProgress([signed])).toMatchObject({ status: 'signed', label: '' });
+    expect(dealProgress([signed, { current_step: 0, revision: 0 }])).toMatchObject({ status: 'in_progress', signed: 1, total: 2, label: '1 of 2 applicants signed' });
+    expect(dealProgress([signed, { entered_by_applicant_id: 'p', partner_entered_at: 'x', revision: 3 }]).status).toBe('in_progress');
+    expect(dealProgress([signed, signed])).toMatchObject({ status: 'signed', label: '2 of 2 applicants signed' });
+    expect(dealProgress([{ revision: 0 }, { revision: 0 }]).status).toBe('not_started');
+  });
+  it('never lets a partner enter assets, the declaration or a signature for someone else', () => {
+    expect(partnerFields({ ...complete, savings: 5000, properties: [], joint: 'enter' })).toEqual({ first_name: 'Sam', last_name: 'Taylor', dob: '1988-04-02', email: 'sam@example.com', phone: '0400 000 000', marital_status: 'married', addresses: complete.addresses, jobs: complete.jobs, dependants: 0, dependant_ages: [] });
+  });
+  it('adds each applicant’s own items once for the combined position', () => {
+    expect(combinedTotals([{ savings: 10000, properties: [{ id: 'p', address: 'x', value: 900000, loan: 400000 }] }, { super_balance: 50000, liabilities: [{ id: 'l', type: 'car_loan', lender: '', balance: 20000, limit: null, repayment: 500 }] }])).toEqual({ assets: 960000, liabilities: 420000, net: 540000, repayments: 500 });
   });
 });

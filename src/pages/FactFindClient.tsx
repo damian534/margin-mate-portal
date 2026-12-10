@@ -5,28 +5,58 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
-import { factFindCall, type FactFindAnswers, type FactFindLegal } from '@/lib/factFindApi';
+import { factFindCall, type FactFindAnswers, type FactFindLegal, type FactFindTeam } from '@/lib/factFindApi';
 import { privacyDraft, validConsent, creditText } from '../../supabase/functions/_shared/factFindRules';
-import { LAST_STEP, STEP_TITLES, firstIncompleteStep, stepProblems, sydneyToday } from '../../supabase/functions/_shared/factFindAnswers';
+import { LAST_STEP, STEP_TITLES, firstIncompleteStep, jointProblems, partnerFields, stepProblems, sydneyToday } from '../../supabase/functions/_shared/factFindAnswers';
 import { AboutStep, AddressStep, DependantsStep, EmploymentStep, PositionStep, ReviewStep } from '@/components/standalone-fact-find/FactFindSteps';
 import { EMPTY_DOCS, FactFindDocuments } from '@/components/standalone-fact-find/FactFindDocuments';
+import { JointStep, PartnerFlag, SharedPosition, TeamStatus } from '@/components/standalone-fact-find/FactFindJoint';
 import type { DocState } from '../../supabase/functions/_shared/factFindDocuments';
 
 type Signed = { name: string; at: string };
-const DEMO_KEY = 'fact-find-preview';
+// The test preview keeps the main applicant and their co-applicant in this browser tab only.
+const PRIMARY_KEY = 'fact-find-preview'; const PARTNER_KEY = 'fact-find-preview-partner';
+const read = (key: string) => { try { return JSON.parse(sessionStorage.getItem(key) ?? 'null'); } catch { return null; } };
+const merge = (key: string, patch: Record<string, unknown>) => sessionStorage.setItem(key, JSON.stringify({ ...(read(key) ?? {}), ...patch }));
+const fullName = (a?: FactFindAnswers) => `${a?.first_name ?? ''} ${a?.last_name ?? ''}`.trim();
+const position = (name: string, a: FactFindAnswers = {}) => ({ name, properties: a.properties ?? [], super_balance: a.super_balance ?? null, savings: a.savings ?? null, vehicles: a.vehicles ?? [], liabilities: a.liabilities ?? [] });
+const NO_TEAM: FactFindTeam = { primary: true, team: [], shared: [], partner: null, entered_by: null };
+function demoTeam(asPartner: boolean): FactFindTeam {
+  const main = read(PRIMARY_KEY); const co = read(PARTNER_KEY); const mainName = fullName(main?.answers) || 'Main applicant';
+  const team = [{ name: mainName, primary: true, self: !asPartner, signed_at: main?.signed?.at ?? null, awaiting_review: false }];
+  if (co) team.push({ name: co.name, primary: false, self: asPartner, signed_at: co.signed?.at ?? null, awaiting_review: !co.signed && !!co.entered });
+  const started = !!co && (!!co.consented || !!co.signed); const editable = !!co && co.mode === 'enter' && !started;
+  return {
+    primary: !asPartner, team, shared: asPartner ? [position(mainName, main?.answers)] : co ? [position(co.name, co.answers)] : [],
+    partner: !asPartner && co ? { id: 'demo', name: co.name, email: co.email, phone: co.phone, mode: co.mode, editable, started, signed: !!co.signed, revision: 0, answers: editable ? partnerFields(co.answers ?? {}) : null } : null,
+    entered_by: asPartner && co?.entered ? mainName : null,
+  };
+}
+
+// Screens in order. Each belongs to one saved step; the co-applicant screens appear only when they apply.
+const SCREEN_STEP: Record<string, number> = { privacy: 0, about: 1, joint: 1, address: 2, employment: 3, dependants: 4, p_about: 4, p_address: 4, p_employment: 4, p_dependants: 4, position: 5, review: 6 };
+const EDIT_SCREEN: Record<number, string> = { 1: 'about', 2: 'address', 3: 'employment', 4: 'dependants', 5: 'position' };
+const screensFor = (team: FactFindTeam, answers: FactFindAnswers) => ['privacy', 'about', ...(team.primary ? ['joint'] : []), 'address', 'employment', 'dependants', ...(team.primary && answers.joint === 'enter' && team.partner?.editable ? ['p_about', 'p_address', 'p_employment', 'p_dependants'] : []), 'position', 'review'];
 
 export default function FactFindClient() {
-  const { token } = useParams(); const demo = token === 'preview';
-  const [answers, setAnswers] = useState<FactFindAnswers>({}); const [step, setStep] = useState(0);
+  const { token } = useParams(); const asPartner = token === 'preview-partner'; const demo = token === 'preview' || asPartner; const KEY = asPartner ? PARTNER_KEY : PRIMARY_KEY;
+  const [answers, setAnswers] = useState<FactFindAnswers>({}); const [screen, setScreen] = useState('privacy'); const step = SCREEN_STEP[screen];
   const [legal, setLegal] = useState<FactFindLegal | null>(null); const [ready, setReady] = useState(false);
   const [consented, setConsented] = useState(false); const [loading, setLoading] = useState(true);
   const [signed, setSigned] = useState<Signed | null>(null); const [docs, setDocs] = useState<DocState>(EMPTY_DOCS); const [problems, setProblems] = useState<string[]>([]); const [backToReview, setBackToReview] = useState(false);
+  const [team, setTeam] = useState<FactFindTeam>(NO_TEAM); const [partnerAnswers, setPartnerAnswers] = useState<FactFindAnswers>({});
   const [error, setError] = useState(''); const [saveError, setSaveError] = useState(''); const [saved, setSaved] = useState(false); const [busy, setBusy] = useState(false);
   const revision = useRef(0); const latest = useRef({ answers, step }); const queue = useRef<Promise<void>>(Promise.resolve()); const timer = useRef<ReturnType<typeof setTimeout>>(); const saveRef = useRef<() => Promise<void>>();
+  const partnerRevision = useRef(0); const partnerLatest = useRef<FactFindAnswers>({}); const partnerTimer = useRef<ReturnType<typeof setTimeout>>(); const partnerSaveRef = useRef<() => Promise<void>>();
   const business = legal?.business_name || 'your broker'; const today = sydneyToday();
+  const applyTeam = (next: FactFindTeam) => { setTeam({ primary: next.primary, team: next.team ?? [], shared: next.shared ?? [], partner: next.partner ?? null, entered_by: next.entered_by ?? null }); partnerLatest.current = next.partner?.answers ?? {}; setPartnerAnswers(partnerLatest.current); partnerRevision.current = next.partner?.revision ?? 0; };
   // Flush a pending auto-save when the client switches apps or closes the tab.
   useEffect(() => {
-    const flush = () => { if (document.visibilityState === 'hidden' && timer.current) { clearTimeout(timer.current); timer.current = undefined; void saveRef.current?.(); } };
+    const flush = () => {
+      if (document.visibilityState !== 'hidden') return;
+      if (timer.current) { clearTimeout(timer.current); timer.current = undefined; void saveRef.current?.(); }
+      if (partnerTimer.current) { clearTimeout(partnerTimer.current); partnerTimer.current = undefined; void partnerSaveRef.current?.(); }
+    };
     document.addEventListener('visibilitychange', flush);
     return () => document.removeEventListener('visibilitychange', flush);
   }, []);
@@ -34,29 +64,34 @@ export default function FactFindClient() {
     let active = true;
     const load = async () => {
       try {
+        let loaded: FactFindAnswers; let savedStep: number; let agreed: boolean; let people: FactFindTeam;
         if (demo) {
-          const cached = sessionStorage.getItem(DEMO_KEY); const draft = cached ? JSON.parse(cached) : null;
+          const draft = read(KEY);
+          if (asPartner && !draft) throw new Error('Open the main test link first and add a co-applicant there.');
           if (!active) return;
-          const start = Math.min(LAST_STEP, Math.max(0, Number(draft?.step) || 0));
-          setAnswers(draft?.answers ?? {}); setStep(start); setConsented(start > 0); setSigned(draft?.signed ?? null); setDocs(draft?.documents ?? EMPTY_DOCS);
-          latest.current = { answers: draft?.answers ?? {}, step: start };
+          loaded = draft?.answers ?? {}; savedStep = Math.min(LAST_STEP, Math.max(0, Number(draft?.step) || 0)); agreed = asPartner ? !!draft?.consented : savedStep > 0; people = demoTeam(asPartner);
+          setSigned(draft?.signed ?? null); setDocs(draft?.documents ?? EMPTY_DOCS);
           setLegal({ business_name: 'Margin Finance', privacy_url: '', credit_guide_url: '', privacy_summary: privacyDraft, privacy_version: 'Preview only', approved: false }); setReady(true);
         } else {
           const data = await factFindCall({ action: 'load', token }); if (!active) return;
-          setAnswers(data.applicant.answers); setStep(data.applicant.current_step); revision.current = data.applicant.revision;
-          latest.current = { answers: data.applicant.answers, step: data.applicant.current_step };
-          setLegal(data.legal); setReady(data.ready); setConsented(!!data.consent); setSigned(data.signed ?? null); setDocs(data.documents ?? EMPTY_DOCS);
+          loaded = data.applicant.answers; savedStep = data.applicant.current_step; agreed = !!data.consent; people = data; revision.current = data.applicant.revision;
+          setLegal(data.legal); setReady(data.ready); setSigned(data.signed ?? null); setDocs(data.documents ?? EMPTY_DOCS);
         }
+        applyTeam(people); setAnswers(loaded); setConsented(agreed);
+        // Resume on the exact screen they left, or the first screen of their saved step.
+        const list = screensFor(people, loaded);
+        const start = !agreed ? 'privacy' : savedStep === 0 ? 'about' : loaded.screen && list.includes(loaded.screen) && SCREEN_STEP[loaded.screen] === savedStep ? loaded.screen : list.find(name => SCREEN_STEP[name] === savedStep) ?? 'privacy';
+        setScreen(start); latest.current = { answers: loaded, step: SCREEN_STEP[start] };
         setSaved(true);
       } catch (e) { if (active) setError((e as Error).message); }
       finally { if (active) setLoading(false); }
     }; void load();
-    return () => { active = false; if (timer.current) clearTimeout(timer.current); };
-  }, [token, demo]);
+    return () => { active = false; if (timer.current) clearTimeout(timer.current); if (partnerTimer.current) clearTimeout(partnerTimer.current); };
+  }, [token, demo, asPartner, KEY]);
   const save = (snapshot = latest.current) => {
     setSaved(false); setSaveError('');
     const work = queue.current.catch(() => {}).then(async () => {
-      if (demo) { const cached = sessionStorage.getItem(DEMO_KEY); sessionStorage.setItem(DEMO_KEY, JSON.stringify({ ...(cached ? JSON.parse(cached) : {}), ...snapshot })); }
+      if (demo) merge(KEY, snapshot);
       else { const data = await factFindCall({ action: 'save', token, revision: revision.current, answers: snapshot.answers, step: snapshot.step }); revision.current = data.revision; }
       if (latest.current === snapshot) setSaved(true);
     });
@@ -70,76 +105,133 @@ export default function FactFindClient() {
     setSaved(false); setProblems([]); if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => { timer.current = undefined; void save(); }, 400);
   };
-  const move = async (next: number) => {
-    if (next > step && step > 0) {
-      const missing = stepProblems(step, latest.current.answers, today);
-      if (missing.length) { setProblems(missing); return; }
-    }
-    setBusy(true); setProblems([]); if (timer.current) clearTimeout(timer.current);
+  // Details the main applicant enters for their co-applicant are saved to that person's own fact find, never signed here.
+  const savePartner = () => {
+    setSaved(false); setSaveError('');
+    const work = queue.current.catch(() => {}).then(async () => {
+      const snapshot = partnerLatest.current;
+      if (demo) merge(PARTNER_KEY, { answers: { ...(read(PARTNER_KEY)?.answers ?? {}), ...snapshot }, entered: true });
+      else { const data = await factFindCall({ action: 'partner_save', token, revision: partnerRevision.current, answers: partnerFields(snapshot) }); partnerRevision.current = data.revision; }
+      if (partnerLatest.current === snapshot) setSaved(true);
+    });
+    queue.current = work;
+    work.catch(e => setSaveError((e as Error).message));
+    return work;
+  };
+  partnerSaveRef.current = savePartner;
+  const changePartner = (patch: Partial<FactFindAnswers>) => {
+    partnerLatest.current = { ...partnerLatest.current, ...patch }; setPartnerAnswers(partnerLatest.current);
+    setSaved(false); if (partnerTimer.current) clearTimeout(partnerTimer.current);
+    partnerTimer.current = setTimeout(() => { partnerTimer.current = undefined; void savePartner(); }, 500);
+  };
+  const screens = screensFor(team, answers); const index = Math.max(0, screens.indexOf(screen));
+  const problemsFor = (name: string) => {
+    const current = latest.current.answers;
+    if (name === 'joint') return [...jointProblems(current), ...(current.joint && current.joint !== 'none' && !team.partner ? ['Add their details and create their link.'] : [])];
+    if (name === 'privacy' || name.startsWith('p_')) return []; // a partner's details are checked when that person reviews them
+    return stepProblems(SCREEN_STEP[name], current, today);
+  };
+  const go = async (target: string) => {
+    const forward = screens.indexOf(target) > index;
+    if (forward) { const missing = problemsFor(screen); if (missing.length) { setProblems(missing); return; } }
+    setBusy(true); setProblems([]); if (timer.current) { clearTimeout(timer.current); timer.current = undefined; }
     const previous = latest.current;
     try {
-      if (step === 0 && next > 0 && !consented) {
+      if (screen === 'privacy' && forward && !consented) {
         await save();
         if (!validConsent(answers)) throw new Error('Tick both boxes and enter your full name.');
-        if (!demo) await factFindCall({ action: 'consent', token, answers, version: legal?.privacy_version });
+        if (demo) merge(KEY, { consented: true }); else await factFindCall({ action: 'consent', token, answers, version: legal?.privacy_version });
         setConsented(true);
       }
-      const snapshot = { answers: latest.current.answers, step: next }; latest.current = snapshot;
-      await save(snapshot); setStep(next); if (next === LAST_STEP) setBackToReview(false); window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (partnerTimer.current) { clearTimeout(partnerTimer.current); partnerTimer.current = undefined; await savePartner(); }
+      const snapshot = { answers: { ...latest.current.answers, screen: target }, step: SCREEN_STEP[target] }; latest.current = snapshot;
+      await save(snapshot); setAnswers(snapshot.answers); setScreen(target); if (target === 'review') setBackToReview(false); window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (e) { latest.current = previous; setSaveError((e as Error).message); } finally { setBusy(false); }
   };
+  const chooseJoint = async (choice: string, who?: { name: string; email: string; phone: string }) => {
+    let link: string | null = null;
+    if (demo) {
+      if (choice === 'none') sessionStorage.removeItem(PARTNER_KEY);
+      else if (who) {
+        const existing = read(PARTNER_KEY);
+        merge(PARTNER_KEY, { ...who, mode: choice, step: existing?.step ?? 0, answers: { ...(existing?.answers ?? {}), first_name: who.name.split(' ')[0] ?? '', last_name: who.name.split(' ').slice(1).join(' '), email: who.email, phone: who.phone } });
+        link = `${window.location.origin}/fact-find/preview-partner`;
+      }
+      applyTeam(demoTeam(false));
+    } else {
+      const data = await factFindCall({ action: 'joint', token, choice, ...(who ?? {}) }); applyTeam(data);
+      link = data.link ? `${window.location.origin}/fact-find/${data.link}` : null;
+    }
+    change({ joint: choice });
+    return link;
+  };
+  const partnerLink = async () => demo ? `${window.location.origin}/fact-find/preview-partner` : `${window.location.origin}/fact-find/${(await factFindCall({ action: 'partner_link', token })).link}`;
   const sign = async () => {
-    const current = latest.current.answers; const incomplete = firstIncompleteStep(current, today);
+    // Each person signs only their own answers; a co-applicant's fact find is signed from their own link.
+    const current = latest.current.answers; const incomplete = firstIncompleteStep(current, today, { primary: team.primary });
     if (incomplete !== null) { setProblems(incomplete === LAST_STEP ? stepProblems(LAST_STEP, current, today) : [`“${STEP_TITLES[incomplete]}” still needs some details. Tap Edit on that section.`]); return; }
     setBusy(true); setProblems([]); if (timer.current) { clearTimeout(timer.current); timer.current = undefined; }
     try {
       await save();
       if (demo) {
         const result = { name: current.signature_name!.trim(), at: new Date().toISOString() };
-        sessionStorage.setItem(DEMO_KEY, JSON.stringify({ ...latest.current, signed: result })); setSigned(result);
+        merge(KEY, { signed: result }); applyTeam(demoTeam(asPartner)); setSigned(result);
       } else {
-        const data = await factFindCall({ action: 'sign', token, revision: revision.current, answers: latest.current.answers }); setDocs(data.documents ?? EMPTY_DOCS); setSigned(data.signed);
+        const data = await factFindCall({ action: 'sign', token, revision: revision.current, answers: latest.current.answers });
+        if (data.team) setTeam(current => ({ ...current, team: data.team })); setDocs(data.documents ?? EMPTY_DOCS); setSigned(data.signed);
       }
       setSaved(true); window.scrollTo({ top: 0 });
     } catch (e) { setSaveError((e as Error).message); } finally { setBusy(false); }
   };
-  const edit = (target: number) => { setBackToReview(true); void move(target); };
-  const restartDemo = () => { sessionStorage.removeItem(DEMO_KEY); window.location.reload(); };
+  const edit = (target: number) => { setBackToReview(true); void go(EDIT_SCREEN[target] ?? 'about'); };
+  const restartDemo = () => { sessionStorage.removeItem(PRIMARY_KEY); sessionStorage.removeItem(PARTNER_KEY); window.location.assign('/fact-find/preview'); };
 
   if (loading) return <main className="min-h-dvh grid place-items-center bg-background"><Loader2 className="w-6 h-6 animate-spin text-primary" aria-label="Loading fact find" /></main>;
   if (error) return <main className="min-h-dvh grid place-items-center bg-background p-6"><div className="max-w-sm text-center space-y-4"><LockKeyhole className="w-9 h-9 mx-auto text-muted-foreground"/><h1 className="text-2xl font-semibold">Unable to open your fact find</h1><p className="text-muted-foreground">{error}</p></div></main>;
   // Once signed, the same link continues into (and resumes at) the document stage.
-  if (signed) return <FactFindDocuments demo={demo} token={token} answers={answers} signed={signed} business={business} initial={docs} onRestartDemo={restartDemo}
-    onDemoChange={next => { const cached = sessionStorage.getItem(DEMO_KEY); sessionStorage.setItem(DEMO_KEY, JSON.stringify({ ...(cached ? JSON.parse(cached) : {}), documents: next })); }} />;
+  if (signed) return <FactFindDocuments demo={demo} token={token} answers={answers} signed={signed} business={business} initial={docs} team={team.team} onRestartDemo={restartDemo}
+    onPartnerLink={team.primary && team.partner && !team.partner.signed ? partnerLink : undefined} onDemoChange={next => merge(KEY, { documents: next })} />;
 
   const stepProps = { answers, change, today };
+  const partnerFirst = team.partner?.name.trim().split(' ')[0] || 'your co-applicant';
+  const partnerProps = { answers: partnerAnswers, change: changePartner, today, forName: partnerFirst };
+  const reviewFlag = team.entered_by ? <PartnerFlag by={team.entered_by} /> : undefined;
   return <main className="min-h-dvh bg-background font-[Poppins,sans-serif] text-foreground pb-36">
     <header className="max-w-xl mx-auto px-6 pt-5 space-y-4">
-      <div className="flex items-center justify-between h-11"><Button variant="ghost" size="icon" aria-label="Back" disabled={step === 0 || busy} onClick={() => void move(step - 1)}><ArrowLeft className="w-5 h-5"/></Button><span className="text-sm font-medium">Fact Find</span><span className="w-11 text-right text-xs text-muted-foreground">{step + 1} / {LAST_STEP + 1}</span></div>
-      <div className="h-1 rounded-full bg-muted overflow-hidden" role="progressbar" aria-valuenow={Math.round(step / (LAST_STEP + 1) * 100)} aria-valuemin={0} aria-valuemax={100}><div className="h-full bg-primary transition-all" style={{ width: `${step / (LAST_STEP + 1) * 100}%` }}/></div>
-      <div className="flex justify-between gap-3 text-xs text-muted-foreground"><span>{demo ? 'Test preview · nothing is saved to a client' : business}</span><span role="status" className="flex gap-1 items-center shrink-0">{saveError ? 'Not saved' : saved ? <><Check className="w-3 h-3"/>Saved</> : 'Saving…'}</span></div>
+      <div className="flex items-center justify-between h-11"><Button variant="ghost" size="icon" aria-label="Back" disabled={index === 0 || busy} onClick={() => void go(screens[index - 1])}><ArrowLeft className="w-5 h-5"/></Button><span className="text-sm font-medium">Fact Find</span><span className="w-11 text-right text-xs text-muted-foreground">{index + 1} / {screens.length}</span></div>
+      <div className="h-1 rounded-full bg-muted overflow-hidden" role="progressbar" aria-valuenow={Math.round(index / screens.length * 100)} aria-valuemin={0} aria-valuemax={100}><div className="h-full bg-primary transition-all" style={{ width: `${index / screens.length * 100}%` }}/></div>
+      <div className="flex justify-between gap-3 text-xs text-muted-foreground"><span>{demo ? `Test preview${asPartner ? ' · co-applicant' : ''} · nothing is saved to a client` : business}</span><span role="status" className="flex gap-1 items-center shrink-0">{saveError ? 'Not saved' : saved ? <><Check className="w-3 h-3"/>Saved</> : 'Saving…'}</span></div>
     </header>
     <section className="max-w-xl mx-auto px-6 pt-10 sm:pt-16 space-y-8">
-      {step === 0 ? <>
+      {screen.startsWith('p_') && <div className="rounded-xl bg-warning/5 border border-warning/30 p-4 space-y-2 text-sm" data-testid="partner-entry-banner"><p className="font-medium">You’re entering {team.partner?.name}’s details.</p><PartnerFlag /><p className="text-muted-foreground">{partnerFirst} will see all of this on their own link, can correct it, and must sign it personally. You can’t sign for them.</p></div>}
+      {team.entered_by && ['about', 'address', 'employment', 'dependants'].includes(screen) && <div className="space-y-2 text-sm"><PartnerFlag by={team.entered_by} /><p className="text-muted-foreground">Please check every answer on this screen and correct anything that isn’t right.</p></div>}
+      {screen === 'privacy' ? <>
         <div className="inline-flex bg-primary/10 text-primary p-3 rounded-lg"><ShieldCheck className="w-7 h-7"/></div>
         <div className="space-y-3"><p className="text-sm text-muted-foreground">Before we begin</p><h1 className="text-3xl font-semibold leading-tight">Your information.<br/>Your permission.</h1><p className="text-sm text-muted-foreground leading-7">{legal?.privacy_summary || privacyDraft}</p></div>
         {!ready && <p className="text-sm text-warning border-l-2 border-warning pl-3">Your broker is preparing the privacy documents. You can return to this link when they’re ready.</p>}
         <div className="flex flex-wrap gap-4 text-sm">{legal?.privacy_url && <a href={legal.privacy_url} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-4">Privacy Policy ↗</a>}{legal?.credit_guide_url && <a href={legal.credit_guide_url} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-4">Credit Guide ↗</a>}</div>
         <div className="space-y-5"><label className="flex items-start gap-3 min-h-12 cursor-pointer"><Checkbox className="h-6 w-6 mt-0.5 shrink-0" checked={answers.privacy ?? false} disabled={!ready || consented} onCheckedChange={v => change({ privacy: v === true })}/><span className="text-sm leading-6">I’ve read and accept the Privacy Policy and Credit Guide.</span></label><label className="flex items-start gap-3 min-h-12 cursor-pointer"><Checkbox className="h-6 w-6 mt-0.5 shrink-0" checked={answers.credit ?? false} disabled={!ready || consented} onCheckedChange={v => change({ credit: v === true })}/><span className="text-sm leading-6">{creditText(business)}</span></label></div>
         <div className="space-y-2"><Label htmlFor="signature">Your full name</Label><Input id="signature" autoComplete="name" placeholder="Type your full name" className="h-14 text-base" maxLength={200} value={answers.typed_name ?? ''} disabled={consented} onChange={e => change({ typed_name: e.target.value })}/><p className="text-xs text-muted-foreground">Typing your name acts as your signature.</p></div>
-      </> : step === 1 ? <AboutStep {...stepProps} />
-        : step === 2 ? <AddressStep {...stepProps} />
-        : step === 3 ? <EmploymentStep {...stepProps} />
-        : step === 4 ? <DependantsStep {...stepProps} />
-        : step === 5 ? <PositionStep {...stepProps} />
-        : <ReviewStep {...stepProps} onEdit={edit} />}
+      </> : screen === 'about' ? <AboutStep {...stepProps} />
+        : screen === 'joint' ? <JointStep choice={answers.joint} partner={team.partner} demo={demo} busy={busy} onChoose={chooseJoint} onLink={partnerLink} />
+        : screen === 'address' ? <AddressStep {...stepProps} />
+        : screen === 'employment' ? <EmploymentStep {...stepProps} />
+        : screen === 'dependants' ? <DependantsStep {...stepProps} />
+        : screen === 'p_about' ? <AboutStep {...partnerProps} />
+        : screen === 'p_address' ? <AddressStep {...partnerProps} />
+        : screen === 'p_employment' ? <EmploymentStep {...partnerProps} />
+        : screen === 'p_dependants' ? <DependantsStep {...partnerProps} />
+        : screen === 'position' ? <><SharedPosition shared={team.shared} own={answers} /><PositionStep {...stepProps} /></>
+        : <><ReviewStep {...stepProps} onEdit={edit} flag={reviewFlag} />
+          {team.primary && team.partner && !team.partner.signed && <div className="rounded-xl border border-border bg-muted/40 p-4 space-y-2 text-sm" data-testid="partner-pending"><p className="font-medium">{team.partner.name} — {team.partner.mode === 'enter' ? 'awaiting partner review' : 'signs separately'}</p><p className="text-muted-foreground">You’re signing your own answers only. {partnerFirst} must open their own link, {team.partner.mode === 'enter' ? 'review what you entered, ' : ''}and sign personally before your application counts as complete.</p></div>}
+          <TeamStatus team={team.team} /></>}
       {problems.length > 0 && <div role="alert" className="rounded-lg bg-destructive/5 border border-destructive/20 p-4 text-sm text-destructive space-y-1"><p className="font-medium">Just a few things to finish:</p><ul className="list-disc pl-5 space-y-1">{problems.map(problem => <li key={problem}>{problem}</li>)}</ul></div>}
-      {saveError && <div role="alert" className="space-y-2 text-sm text-destructive"><p>{saveError}</p><Button variant="outline" disabled={busy} onClick={() => void save()}>Retry saving</Button></div>}
+      {saveError && <div role="alert" className="space-y-2 text-sm text-destructive"><p>{saveError}</p><Button variant="outline" disabled={busy} onClick={() => void (screen.startsWith('p_') ? savePartner() : save())}>Retry saving</Button></div>}
     </section>
     <footer className="fixed bottom-0 inset-x-0 bg-background border-t border-border"><div className="max-w-xl mx-auto px-6 pt-4 pb-[max(20px,env(safe-area-inset-bottom))]">
-      {step === LAST_STEP
+      {screen === 'review'
         ? <Button className="w-full h-14 text-base gap-2" disabled={busy} onClick={() => void sign()}>{busy ? <Loader2 className="w-5 h-5 animate-spin"/> : <><PenLine className="w-4 h-4"/>Sign and submit</>}</Button>
-        : <Button className="w-full h-14 text-base gap-2" disabled={busy || (step === 0 && (!ready || !validConsent(answers)))} onClick={() => void move(backToReview && step > 0 ? LAST_STEP : step + 1)}>{busy ? <Loader2 className="w-5 h-5 animate-spin"/> : backToReview && step > 0 ? <>Back to review<ArrowRight className="w-4 h-4"/></> : <>Continue<ArrowRight className="w-4 h-4"/></>}</Button>}
+        : <Button className="w-full h-14 text-base gap-2" disabled={busy || (screen === 'privacy' && !consented && (!ready || !validConsent(answers)))} onClick={() => void go(backToReview && screen !== 'privacy' ? 'review' : screens[index + 1])}>{busy ? <Loader2 className="w-5 h-5 animate-spin"/> : backToReview && screen !== 'privacy' ? <>Back to review<ArrowRight className="w-4 h-4"/></> : <>Continue<ArrowRight className="w-4 h-4"/></>}</Button>}
     </div></footer>
   </main>;
 }

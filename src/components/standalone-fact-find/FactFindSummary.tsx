@@ -4,9 +4,10 @@ import { JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, labelOf, monthLabel, posit
 export const money = (value?: number | null) => (value ?? 0).toLocaleString('en-AU', { style: 'currency', currency: 'AUD', maximumFractionDigits: 0 });
 const date = (value?: string) => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? value!.split('-').reverse().join('/') : '—';
 
-function Section({ title, step, onEdit, children }: { title: string; step: number; onEdit?: (step: number) => void; children: ReactNode }) {
+function Section({ title, step, onEdit, flag, children }: { title: string; step: number; onEdit?: (step: number) => void; flag?: ReactNode; children: ReactNode }) {
   return <section className="border-t border-border pt-5 space-y-3">
     <div className="flex items-center justify-between gap-3"><h2 className="text-base font-semibold">{title}</h2>{onEdit && <button type="button" className="text-sm text-primary underline underline-offset-4 min-h-11 px-2" onClick={() => onEdit(step)}>Edit</button>}</div>
+    {flag}
     <div className="space-y-3 text-sm">{children}</div>
   </section>;
 }
@@ -14,21 +15,21 @@ const Row = ({ label, value }: { label: string; value: ReactNode }) => <div clas
 const Item = ({ title, lines }: { title: string; lines: (string | false | null | undefined)[] }) => <div><p className="font-medium break-words">{title || '—'}</p>{lines.filter(Boolean).map(line => <p key={line as string} className="text-muted-foreground">{line}</p>)}</div>;
 
 /** Read-only summary of a client's fact find answers; `onEdit` adds Edit links for the client review screen. */
-export function FactFindSummary({ answers: a, onEdit }: { answers: FactFindAnswers; onEdit?: (step: number) => void }) {
+export function FactFindSummary({ answers: a, onEdit, flag }: { answers: FactFindAnswers; onEdit?: (step: number) => void; /** Marker shown on the sections another applicant may enter (everything except assets). */ flag?: ReactNode }) {
   const totals = positionTotals(a);
   return <div className="space-y-5" data-testid="fact-find-summary">
-    <Section title="About you" step={1} onEdit={onEdit}>
+    <Section title="About you" step={1} onEdit={onEdit} flag={flag}>
       <Row label="Full name" value={`${a.first_name ?? ''} ${a.last_name ?? ''}`.trim()} />
       <Row label="Date of birth" value={date(a.dob)} />
       <Row label="Email" value={a.email} />
       <Row label="Mobile" value={a.phone} />
       <Row label="Marital status" value={labelOf(MARITAL, a.marital_status)} />
     </Section>
-    <Section title="Address history" step={2} onEdit={onEdit}>
+    <Section title="Address history" step={2} onEdit={onEdit} flag={flag}>
       {(a.addresses ?? []).map((item, i) => <Item key={item.id} title={item.address} lines={[`${labelOf(LIVING, item.living)} · ${monthLabel(item.from)} – ${i === 0 ? 'now' : monthLabel(item.to)}`]} />)}
       {!a.addresses?.length && <p className="text-muted-foreground">No addresses added.</p>}
     </Section>
-    <Section title="Employment & income" step={3} onEdit={onEdit}>
+    <Section title="Employment & income" step={3} onEdit={onEdit} flag={flag}>
       {(a.jobs ?? []).map((job, i) => <Item key={job.id} title={job.type === 'not_working' ? 'Not working' : [job.role, job.employer].filter(Boolean).join(' · ')} lines={[
         `${labelOf(JOB_TYPES, job.type)} · ${monthLabel(job.from)} – ${i === 0 ? 'now' : monthLabel(job.to)}`,
         job.type === 'self_employed' && `ABN ${job.abn} · ${job.years_trading ?? 0} years trading`,
@@ -37,7 +38,7 @@ export function FactFindSummary({ answers: a, onEdit }: { answers: FactFindAnswe
       ]} />)}
       {!a.jobs?.length && <p className="text-muted-foreground">No employment added.</p>}
     </Section>
-    <Section title="Dependants" step={4} onEdit={onEdit}>
+    <Section title="Dependants" step={4} onEdit={onEdit} flag={flag}>
       <Row label="Dependants" value={a.dependants === null || a.dependants === undefined ? '' : String(a.dependants)} />
       {!!a.dependants && <Row label="Ages" value={(a.dependant_ages ?? []).map(age => age ?? '?').join(', ')} />}
     </Section>

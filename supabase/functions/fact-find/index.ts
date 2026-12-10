@@ -2,7 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { validLegal, validConsent, creditText } from '../_shared/factFindRules.ts';
-import { DECLARATION, LAST_STEP, firstIncompleteStep, sydneyToday } from '../_shared/factFindAnswers.ts';
+import { DECLARATION, LAST_STEP, PARTNER_FIELDS, firstIncompleteStep, sydneyToday } from '../_shared/factFindAnswers.ts';
 import { MAX_FILES_PER_ITEM, documentChecklist } from '../_shared/factFindDocuments.ts';
 import { MAX_FILE_BYTES, storeClientDocument } from '../_shared/clientDocumentUpload.ts';
 
@@ -22,7 +22,10 @@ const answerSchema = z.object({
   vehicles: z.array(z.object({ id: rowId, description: short(200), value: money }).strict()).max(15).optional(),
   liabilities: z.array(z.object({ id: rowId, type: short(20), lender: short(200), balance: money, limit: money, repayment: money }).strict()).max(20).optional(),
   declaration: z.boolean().optional(), signature_name: short(200).optional(),
+  joint: z.enum(['none', 'link', 'enter']).optional(), screen: short(20).optional(),
 }).strict();
+const partnerSchema = answerSchema.pick(Object.fromEntries(PARTNER_FIELDS.map(key => [key, true])) as { [K in typeof PARTNER_FIELDS[number]]: true }).strict();
+const person = { name: z.string().trim().min(2).max(200), email: z.string().trim().email().max(254), phone: z.string().trim().min(8).max(30) };
 const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('load'), token: z.string().regex(/^[a-f0-9]{64}$/) }),
   z.object({ action: z.literal('save'), token: z.string().regex(/^[a-f0-9]{64}$/), revision: z.number().int().nonnegative(), step: z.number().int().min(0).max(LAST_STEP), answers: answerSchema }),
@@ -30,6 +33,11 @@ const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('consent'), token: z.string().regex(/^[a-f0-9]{64}$/), answers: answerSchema, version: z.string().min(1).max(100) }),
   z.object({ action: z.literal('doc_setup'), token: z.string().regex(/^[a-f0-9]{64}$/), purpose: z.enum(['buying', 'refinancing', 'building', 'investing', 'other']).optional(), id_type: z.enum(['licence', 'passport']).optional() }),
   z.object({ action: z.literal('doc_remove'), token: z.string().regex(/^[a-f0-9]{64}$/), file_id: z.string().uuid() }),
+  z.object({ action: z.literal('joint'), token: z.string().regex(/^[a-f0-9]{64}$/), choice: z.enum(['none', 'link', 'enter']), name: person.name.optional(), email: person.email.optional(), phone: person.phone.optional() }),
+  z.object({ action: z.literal('partner_save'), token: z.string().regex(/^[a-f0-9]{64}$/), revision: z.number().int().nonnegative(), answers: partnerSchema }),
+  z.object({ action: z.literal('partner_link'), token: z.string().regex(/^[a-f0-9]{64}$/) }),
+  z.object({ action: z.literal('add_applicant'), fact_find_id: z.string().uuid(), ...person }),
+  z.object({ action: z.literal('remove_applicant'), applicant_id: z.string().uuid() }),
   z.object({ action: z.literal('create'), deal_id: z.string().uuid() }),
   z.object({ action: z.literal('link'), applicant_id: z.string().uuid(), replace: z.boolean().optional() }),
   z.object({ action: z.literal('settings'), business_name: z.string().trim().min(1).max(200), privacy_url: z.string().url().max(2000).startsWith('https://'), credit_guide_url: z.string().url().max(2000).startsWith('https://'), privacy_version: z.string().trim().min(1).max(100), privacy_summary: z.string().trim().min(20).max(5000), approved: z.boolean() }),
@@ -63,6 +71,70 @@ async function removeFiles(db: Db, requestId: string, files: { id: string; file_
   const { data: left } = await db.from('document_request_files').select('file_path,file_name,file_size,uploaded_at').eq('document_request_id', requestId).order('uploaded_at', { ascending: false }).limit(1);
   if (!left?.length) await db.from('document_requests').delete().eq('id', requestId);
   else await db.from('document_requests').update({ file_path: left[0].file_path, file_name: left[0].file_name, file_size: left[0].file_size, uploaded_at: left[0].uploaded_at }).eq('id', requestId);
+}
+// deno-lint-ignore no-explicit-any
+const hasConsent = (row: any) => Array.isArray(row?.fact_find_consents) ? row.fact_find_consents.length > 0 : !!row?.fact_find_consents;
+async function mintLink(db: Db, applicantId: string) {
+  const token = randomToken();
+  const { error } = await db.from('fact_find_links').insert({ applicant_id: applicantId, token_hash: await hash(token) });
+  if (error) throw new Error('Could not create the link. Please try again.');
+  return token;
+}
+/** Everyone on the fact find, as one applicant is allowed to see them. */
+// deno-lint-ignore no-explicit-any
+async function teamState(db: Db, findId: string, self: any) {
+  const { data } = await db.from('fact_find_applicants').select('id,name,email,phone,display_order,answers,revision,signed_at,source_applicant_id,added_by_applicant_id,entered_by_applicant_id,partner_entered_at,fact_find_consents(accepted_at)').eq('fact_find_id', findId).order('display_order');
+  // deno-lint-ignore no-explicit-any
+  const all: any[] = data ?? []; const others = all.filter(row => row.id !== self.id);
+  const co = self.display_order === 0 ? others[0] ?? null : null;
+  const editable = !!co && co.entered_by_applicant_id === self.id && !co.signed_at && !hasConsent(co);
+  const mine = all.find(row => row.id === self.id);
+  return {
+    co,
+    view: {
+      primary: self.display_order === 0,
+      team: all.map(row => ({ name: row.name, primary: row.display_order === 0, self: row.id === self.id, signed_at: row.signed_at, awaiting_review: !row.signed_at && !!row.entered_by_applicant_id && !!row.partner_entered_at })),
+      // Joint applicants see each other's assets and debts so nothing is entered (or counted) twice.
+      shared: others.map(row => ({ name: row.name, properties: row.answers?.properties ?? [], super_balance: row.answers?.super_balance ?? null, savings: row.answers?.savings ?? null, vehicles: row.answers?.vehicles ?? [], liabilities: row.answers?.liabilities ?? [] })),
+      partner: co ? { id: co.id, name: co.name, email: co.email, phone: co.phone, mode: co.entered_by_applicant_id === self.id ? 'enter' : 'link', editable, started: hasConsent(co) || !!co.signed_at, signed: !!co.signed_at, revision: co.revision, answers: editable ? Object.fromEntries(PARTNER_FIELDS.filter(key => co.answers?.[key] !== undefined).map(key => [key, co.answers[key]])) : null } : null,
+      entered_by: mine?.entered_by_applicant_id && mine?.partner_entered_at ? all.find(row => row.id === mine.entered_by_applicant_id)?.name ?? 'your partner' : null,
+    },
+  };
+}
+/** The deal's fact find is Signed only while every applicant has personally signed. */
+async function syncStatus(db: Db, findId: string) {
+  const { data } = await db.from('fact_find_applicants').select('signed_at').eq('fact_find_id', findId);
+  // deno-lint-ignore no-explicit-any
+  const all = !!data?.length && data.every((row: any) => row.signed_at);
+  if (all) await db.from('fact_finds').update({ status: 'signed', progress_pct: 100, submitted_at: new Date().toISOString() }).eq('id', findId).neq('status', 'signed');
+  else await db.from('fact_finds').update({ status: 'in_progress', submitted_at: null }).eq('id', findId).in('status', ['signed', 'submitted']);
+}
+/** Adds a co-applicant to the deal (so their documents sit under their own name) and to the fact find. */
+async function addCoApplicant(db: Db, find: { id: string; deal_id: string }, who: { name: string; email: string; phone: string }, addedBy: string | null, enteredBy: string | null) {
+  const { data: leadApplicants } = await db.from('lead_applicants').select('display_order').eq('lead_id', find.deal_id);
+  // deno-lint-ignore no-explicit-any
+  const nextLead = Math.max(0, ...(leadApplicants ?? []).map((row: any) => row.display_order)) + 1;
+  const { data: leadApplicant } = await db.from('lead_applicants').insert({ lead_id: find.deal_id, name: who.name, email: who.email, phone: who.phone, employment_type: 'PAYG', display_order: nextLead }).select('id').single();
+  const { data: rows } = await db.from('fact_find_applicants').select('display_order').eq('fact_find_id', find.id);
+  // deno-lint-ignore no-explicit-any
+  const next = Math.max(0, ...(rows ?? []).map((row: any) => row.display_order)) + 1;
+  const { data: created, error } = await db.from('fact_find_applicants').insert({ fact_find_id: find.id, source_applicant_id: leadApplicant?.id ?? null, name: who.name, email: who.email, phone: who.phone, display_order: next, added_by_applicant_id: addedBy, entered_by_applicant_id: enteredBy, answers: { first_name: who.name.split(' ')[0] ?? '', last_name: who.name.split(' ').slice(1).join(' '), email: who.email, phone: who.phone } }).select('id').single();
+  if (error || !created) throw new Error('Could not add the co-applicant. Please try again.');
+  await syncStatus(db, find.id);
+  return created.id as string;
+}
+/** Removes a co-applicant who has not started; refuses once they have consented, signed or uploaded. */
+// deno-lint-ignore no-explicit-any
+async function removeCoApplicant(db: Db, findId: string, co: any) {
+  const { count } = await db.from('document_requests').select('id', { count: 'exact', head: true }).eq('fact_find_applicant_id', co.id);
+  if (co.display_order === 0 || co.signed_at || hasConsent(co) || (count ?? 0) > 0) return false;
+  await db.from('fact_find_applicants').delete().eq('id', co.id);
+  if (co.source_applicant_id) {
+    const used = await db.from('document_requests').select('id', { count: 'exact', head: true }).eq('applicant_id', co.source_applicant_id);
+    if ((used.count ?? 0) === 0) await db.from('lead_applicants').delete().eq('id', co.source_applicant_id).gt('display_order', 0);
+  }
+  await syncStatus(db, findId);
+  return true;
 }
 Deno.serve(async req => {
   const headers = { ...corsHeaders, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
@@ -120,7 +192,8 @@ Deno.serve(async req => {
       if (!opened) return reply({ error: BAD_LINK }, 403);
       const { applicant, find, consent } = opened;
       const legal = body.action === 'load' || body.action === 'consent' ? (await db.from('fact_find_settings').select('*').eq('broker_id', find.broker_id).maybeSingle()).data : null;
-      if (body.action === 'load') return reply({ applicant: { id: applicant.id, name: applicant.name, answers: applicant.answers, current_step: applicant.current_step, revision: applicant.revision }, legal, consent, ready: validLegal(legal), status: find.status, signed: applicant.signed_at ? { name: applicant.signature_name, at: applicant.signed_at } : null, documents: applicant.signed_at ? await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) : null });
+      const isPrimary = applicant.display_order === 0;
+      if (body.action === 'load') return reply({ ...(await teamState(db, find.id, applicant)).view, applicant: { id: applicant.id, name: applicant.name, answers: applicant.answers, current_step: applicant.current_step, revision: applicant.revision }, legal, consent, ready: validLegal(legal), status: find.status, signed: applicant.signed_at ? { name: applicant.signature_name, at: applicant.signed_at } : null, documents: applicant.signed_at ? await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) : null });
       if (body.action === 'doc_setup' || body.action === 'doc_remove') {
         if (!applicant.signed_at) return reply({ error: 'Please sign your fact find before adding documents.' }, 409);
         let purpose = find.doc_purpose; let idType = applicant.doc_id_type;
@@ -134,6 +207,44 @@ Deno.serve(async req => {
           await removeFiles(db, target.document_request_id, [{ id: target.id, file_path: target.file_path }]);
         }
         return reply({ ok: true, documents: await documentsState(db, applicant.id, purpose, idType) });
+      }
+      if (body.action === 'joint' || body.action === 'partner_save' || body.action === 'partner_link') {
+        if (!isPrimary) return reply({ error: 'Only the main applicant can do this.' }, 403);
+        const { co } = await teamState(db, find.id, applicant);
+        if (body.action === 'partner_link') {
+          if (!co) return reply({ error: 'Add your co-applicant first.' }, 404);
+          if (co.signed_at) return reply({ error: `${co.name} has already signed.` }, 409);
+          return reply({ ok: true, link: await mintLink(db, co.id) });
+        }
+        if (applicant.signed_at) return reply({ error: 'This fact find has been signed and can no longer be changed.' }, 409);
+        if (!consent) return reply({ error: 'Consent is required before continuing.' }, 400);
+        if (body.action === 'partner_save') {
+          // Only while the other person has not taken over with their own link.
+          if (!co || co.entered_by_applicant_id !== applicant.id || co.signed_at || hasConsent(co)) return reply({ error: `Only ${co?.name ?? 'your co-applicant'} can change their details now.` }, 409);
+          const { data: saved } = await db.from('fact_find_applicants').update({ answers: { ...(co.answers ?? {}), ...body.answers }, revision: co.revision + 1, partner_entered_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', co.id).eq('revision', body.revision).is('signed_at', null).select('id');
+          if (!saved?.length) return reply({ error: 'These details changed on another device. Reload to get the latest.' }, 409);
+          return reply({ ok: true, revision: body.revision + 1 });
+        }
+        let link: string | null = null;
+        if (body.choice === 'none') {
+          if (co && !(co.added_by_applicant_id === applicant.id && await removeCoApplicant(db, find.id, co))) return reply({ error: `${co.name} is already part of this application. Ask your broker if that needs to change.` }, 409);
+        } else {
+          const started = !!co && (hasConsent(co) || !!co.signed_at);
+          if (!co) {
+            if (!body.name || !body.email || !body.phone) return reply({ error: 'Enter their full name, email and mobile.' }, 400);
+            link = await mintLink(db, await addCoApplicant(db, find, { name: body.name, email: body.email, phone: body.phone }, applicant.id, body.choice === 'enter' ? applicant.id : null));
+          } else {
+            if (started && body.choice === 'enter' && co.entered_by_applicant_id !== applicant.id) return reply({ error: `${co.name} has already started their own fact find, so only they can enter their details.` }, 409);
+            if (!started) {
+              // Details a partner has already entered stay flagged even if the main applicant switches to sending a link.
+              const enteredBy = body.choice === 'enter' ? applicant.id : co.partner_entered_at ? co.entered_by_applicant_id : null;
+              const contact = body.name && body.email && body.phone && co.added_by_applicant_id === applicant.id ? { name: body.name, email: body.email, phone: body.phone } : {};
+              check(await db.from('fact_find_applicants').update({ ...contact, entered_by_applicant_id: enteredBy }).eq('id', co.id));
+            }
+            link = await mintLink(db, co.id);
+          }
+        }
+        return reply({ ok: true, link, ...(await teamState(db, find.id, applicant)).view });
       }
       if (applicant.signed_at || find.status === 'submitted') return reply({ error: 'This fact find has been signed and can no longer be changed.' }, 409);
       if (body.action === 'consent') {
@@ -149,13 +260,13 @@ Deno.serve(async req => {
       }
       if (body.action === 'sign') {
         if (!consent) return reply({ error: 'Consent is required before signing.' }, 400);
-        const missing = firstIncompleteStep(body.answers, sydneyToday());
+        const missing = firstIncompleteStep(body.answers, sydneyToday(), { primary: isPrimary });
         if (missing !== null) return reply({ error: 'Some answers are still missing. Please review each section before signing.', step: missing }, 400);
         const { data: signed, error } = await db.rpc('fact_find_sign', { _applicant_id: applicant.id, _revision: body.revision, _answers: body.answers, _name: body.answers.signature_name!.trim(), _declaration: DECLARATION, _ip: req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('cf-connecting-ip') || null, _user_agent: (req.headers.get('user-agent') ?? '').slice(0, 2000) });
         check({ error });
         if (!signed) return reply({ error: 'This link was edited on another device. Reload to get the latest answers.' }, 409);
         const { data: done } = await db.from('fact_find_applicants').select('signature_name,signed_at').eq('id', applicant.id).single();
-        return reply({ ok: true, signed: { name: done?.signature_name, at: done?.signed_at }, documents: await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) });
+        return reply({ ok: true, team: (await teamState(db, find.id, applicant)).view.team, signed: { name: done?.signature_name, at: done?.signed_at }, documents: await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) });
       }
       if (body.step > 0 && !consent) return reply({ error: 'Consent is required before continuing.' }, 400);
       // Accepted evidence is immutable; draft checkbox changes cannot change it.
@@ -177,6 +288,18 @@ Deno.serve(async req => {
       if (!roles.some(r => ['broker', 'super_admin'].includes(r.role))) return reply({ error: 'Only the broker can approve legal documents.' }, 403);
       const { action, ...settings } = body;
       check(await db.from('fact_find_settings').upsert({ ...settings, broker_id: brokerId, updated_at: new Date().toISOString() }));
+      return reply({ ok: true });
+    }
+    if (body.action === 'add_applicant') {
+      const { data: find } = await caller.from('fact_finds').select('id,deal_id').eq('id', body.fact_find_id).maybeSingle();
+      if (!find) return reply({ error: 'You cannot access this fact find.' }, 403);
+      const id = await addCoApplicant(db, find, { name: body.name, email: body.email, phone: body.phone }, null, null);
+      return reply({ ok: true, applicant_id: id, token: await mintLink(db, id) });
+    }
+    if (body.action === 'remove_applicant') {
+      const { data: target } = await caller.from('fact_find_applicants').select('id,fact_find_id,display_order,signed_at,source_applicant_id,fact_find_consents(accepted_at)').eq('id', body.applicant_id).maybeSingle();
+      if (!target) return reply({ error: 'You cannot access this applicant.' }, 403);
+      if (!(await removeCoApplicant(db, target.fact_find_id, target))) return reply({ error: 'This applicant has already started, signed or uploaded documents, so they can’t be removed here.' }, 409);
       return reply({ ok: true });
     }
     let applicantId: string;

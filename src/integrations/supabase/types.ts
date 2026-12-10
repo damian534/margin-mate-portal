@@ -1428,15 +1428,18 @@ export type Database = {
       }
       fact_find_applicants: {
         Row: {
+          added_by_applicant_id: string | null
           answers: NonNullable<Json>
           current_step: number
           declaration_text: string | null
           display_order: number
           doc_id_type: string | null
           email: string
+          entered_by_applicant_id: string | null
           fact_find_id: string
           id: string
           name: string
+          partner_entered_at: string | null
           phone: string
           revision: number
           signature_ip: string | null
@@ -1448,15 +1451,18 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          added_by_applicant_id?: string | null
           answers?: NonNullable<Json>
           current_step?: number
           declaration_text?: string | null
           display_order?: number
           doc_id_type?: string | null
           email?: string
+          entered_by_applicant_id?: string | null
           fact_find_id: string
           id?: string
           name?: string
+          partner_entered_at?: string | null
           phone?: string
           revision?: number
           signature_ip?: string | null
@@ -1467,15 +1473,18 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          added_by_applicant_id?: string | null
           answers?: NonNullable<Json>
           current_step?: number
           declaration_text?: string | null
           display_order?: number
           doc_id_type?: string | null
           email?: string
+          entered_by_applicant_id?: string | null
           fact_find_id?: string
           id?: string
           name?: string
+          partner_entered_at?: string | null
           phone?: string
           revision?: number
           signature_ip?: string | null
@@ -1486,6 +1495,20 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "fact_find_applicants_added_by_applicant_id_fkey"
+            columns: ["added_by_applicant_id"]
+            isOneToOne: false
+            referencedRelation: "fact_find_applicants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "fact_find_applicants_entered_by_applicant_id_fkey"
+            columns: ["entered_by_applicant_id"]
+            isOneToOne: false
+            referencedRelation: "fact_find_applicants"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "fact_find_applicants_fact_find_id_fkey"
             columns: ["fact_find_id"]

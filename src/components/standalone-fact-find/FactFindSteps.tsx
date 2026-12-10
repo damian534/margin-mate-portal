@@ -7,7 +7,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { DECLARATION, JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, historyCoverage, positionTotals, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle } from '../../../supabase/functions/_shared/factFindAnswers';
 import { FactFindSummary, money } from './FactFindSummary';
 
-type StepProps = { answers: FactFindAnswers; change: (patch: Partial<FactFindAnswers>) => void; today: string };
+type StepProps = { answers: FactFindAnswers; change: (patch: Partial<FactFindAnswers>) => void; today: string; /** Set when these details are being entered on behalf of this person. */ forName?: string };
 const newId = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`).slice(0, 36);
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const selectClass = 'h-14 w-full rounded-md border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring';
@@ -53,8 +53,8 @@ function Coverage({ periods, today }: { periods: { from: string; to: string }[];
 }
 function update<T extends { id: string }>(list: T[], id: string, patch: Partial<T>) { return list.map(item => item.id === id ? { ...item, ...patch } : item); }
 
-export function AboutStep({ answers: a, change }: StepProps) {
-  return <><Heading eyebrow="About you" title="Let’s start with you." />
+export function AboutStep({ answers: a, change, forName }: StepProps) {
+  return <><Heading eyebrow={forName ? `About ${forName}` : 'About you'} title={forName ? `Now, about ${forName}.` : 'Let’s start with you.'} hint={forName ? `Add what you know. ${forName} will check and complete it.` : undefined} />
     <div className="space-y-5">
       <Text id="first_name" label="First name" autoComplete="given-name" maxLength={100} value={a.first_name} onChange={v => change({ first_name: v })} />
       <Text id="last_name" label="Last name" autoComplete="family-name" maxLength={100} value={a.last_name} onChange={v => change({ last_name: v })} />
@@ -65,10 +65,10 @@ export function AboutStep({ answers: a, change }: StepProps) {
     </div></>;
 }
 
-export function AddressStep({ answers: a, change, today }: StepProps) {
+export function AddressStep({ answers: a, change, today, forName }: StepProps) {
   const list = a.addresses?.length ? a.addresses : [{ id: 'current', address: '', living: '', from: '', to: '' }];
   const set = (id: string, patch: Partial<FactFindAddress>) => change({ addresses: update(list, id, patch) });
-  return <><Heading eyebrow="Address history" title="Where have you lived?" hint="We need the last 3 years. Start with where you live now." />
+  return <><Heading eyebrow={forName ? `${forName} · address history` : 'Address history'} title={forName ? `Where has ${forName} lived?` : 'Where have you lived?'} hint={forName ? 'The last 3 years, starting with where they live now. Add what you know.' : 'We need the last 3 years. Start with where you live now.'} />
     <div className="space-y-5">
       {list.map((item, i) => <Card key={item.id} title={i === 0 ? 'Current address' : `Previous address ${i}`} onRemove={i === 0 ? undefined : () => change({ addresses: list.filter(x => x.id !== item.id) })}>
         <Text id={`address-${item.id}`} label="Address" autoComplete={i === 0 ? 'street-address' : 'off'} maxLength={300} placeholder="Street, suburb, state, postcode" value={item.address} onChange={v => set(item.id, { address: v })} />
@@ -82,10 +82,10 @@ export function AddressStep({ answers: a, change, today }: StepProps) {
 }
 
 const blankJob = (id: string): FactFindJob => ({ id, type: '', employer: '', role: '', abn: '', years_trading: null, from: '', to: '', base_income: null, other_income: null });
-export function EmploymentStep({ answers: a, change, today }: StepProps) {
+export function EmploymentStep({ answers: a, change, today, forName }: StepProps) {
   const list = a.jobs?.length ? a.jobs : [blankJob('current')];
   const set = (id: string, patch: Partial<FactFindJob>) => change({ jobs: update(list, id, patch) });
-  return <><Heading eyebrow="Employment & income" title="What do you do for work?" hint="We need the last 3 years. Start with your current job. If you had a break between jobs, add it as “Not working”." />
+  return <><Heading eyebrow={forName ? `${forName} · employment & income` : 'Employment & income'} title={forName ? `What does ${forName} do for work?` : 'What do you do for work?'} hint="We need the last 3 years. Start with your current job. If you had a break between jobs, add it as “Not working”." />
     <div className="space-y-5">
       {list.map((job, i) => { const self = job.type === 'self_employed'; const working = job.type !== 'not_working'; return <Card key={job.id} title={i === 0 ? 'Current employment' : `Previous employment ${i}`} onRemove={i === 0 ? undefined : () => change({ jobs: list.filter(x => x.id !== job.id) })}>
         <Chips label="Employment type" options={JOB_TYPES} value={job.type} onChange={v => set(job.id, { type: v })} />
@@ -103,10 +103,10 @@ export function EmploymentStep({ answers: a, change, today }: StepProps) {
     </div></>;
 }
 
-export function DependantsStep({ answers: a, change }: StepProps) {
+export function DependantsStep({ answers: a, change, forName }: StepProps) {
   const count = a.dependants ?? null; const ages = a.dependant_ages ?? [];
   const setCount = (next: number) => change({ dependants: next, dependant_ages: Array.from({ length: next }, (_, i) => ages[i] ?? null) });
-  return <><Heading eyebrow="Dependants" title="Does anyone depend on you financially?" hint="Usually children under 18 who live with you." />
+  return <><Heading eyebrow={forName ? `${forName} · dependants` : 'Dependants'} title={forName ? `Does anyone depend on ${forName} financially?` : 'Does anyone depend on you financially?'} hint="Usually children under 18 who live with you." />
     <div className="space-y-6">
       <div className="space-y-2" role="radiogroup" aria-label="Number of dependants"><p className="text-sm font-medium">How many dependants?</p><div className="grid grid-cols-4 gap-2">{[0, 1, 2, 3, 4, 5, 6, 7].map(n => <button key={n} type="button" role="radio" aria-checked={count === n} onClick={() => setCount(n)} className={`h-14 rounded-xl border text-base font-medium ${count === n ? 'bg-primary text-primary-foreground border-primary' : 'bg-background border-input hover:bg-muted'}`}>{n === 0 ? 'None' : n}</button>)}</div></div>
       {!!count && <div className="grid grid-cols-2 gap-4">{ages.map((age, i) => <Whole key={i} id={`dependant-age-${i}`} label={`Age of dependant ${i + 1}`} max={99} value={age} onChange={v => change({ dependant_ages: ages.map((x, j) => j === i ? v : x) })} />)}</div>}
@@ -153,9 +153,9 @@ export function PositionStep({ answers: a, change }: StepProps) {
     </div></>;
 }
 
-export function ReviewStep({ answers: a, change, today, onEdit }: StepProps & { onEdit: (step: number) => void }) {
+export function ReviewStep({ answers: a, change, today, onEdit, flag }: StepProps & { onEdit: (step: number) => void; flag?: ReactNode }) {
   return <><Heading eyebrow="Review & sign" title="Check your answers." hint="Tap Edit to change anything. Once you sign, your answers are locked." />
-    <FactFindSummary answers={a} onEdit={onEdit} />
+    <FactFindSummary answers={a} onEdit={onEdit} flag={flag} />
     <div className="border-t border-border pt-6 space-y-5">
       <label className="flex items-start gap-3 min-h-12 cursor-pointer"><Checkbox className="h-6 w-6 mt-0.5 shrink-0" aria-label="Declaration" checked={a.declaration ?? false} onCheckedChange={v => change({ declaration: v === true })} /><span className="text-sm leading-6">{DECLARATION}</span></label>
       <Text id="signature_name" label="Your full name" autoComplete="name" placeholder="Type your full name" hint="Typing your name acts as your signature." value={a.signature_name} onChange={v => change({ signature_name: v })} />

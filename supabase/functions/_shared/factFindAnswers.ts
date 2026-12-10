@@ -16,6 +16,10 @@ export type FactFindAnswers = {
   properties?: FactFindProperty[]; super_balance?: number | null; savings?: number | null; vehicles?: FactFindVehicle[];
   liabilities?: FactFindLiability[];
   declaration?: boolean; signature_name?: string;
+  /** Main applicant only: 'none' | 'link' | 'enter' — whether anyone is applying with them. */
+  joint?: string;
+  /** The screen the client was last on, so the link resumes exactly there. */
+  screen?: string;
 };
 
 export const LAST_STEP = 6;
@@ -27,6 +31,15 @@ export const MARITAL = [['single', 'Single'], ['married', 'Married'], ['de_facto
 export const LIVING = [['own', 'Own'], ['rent', 'Rent'], ['board', 'Board']] as const;
 export const JOB_TYPES = [['full_time', 'Full-time'], ['part_time', 'Part-time'], ['casual', 'Casual'], ['contract', 'Contract'], ['self_employed', 'Self-employed'], ['not_working', 'Not working']] as const;
 export const LIABILITY_TYPES = [['credit_card', 'Credit card'], ['personal_loan', 'Personal loan'], ['car_loan', 'Car loan'], ['hecs', 'HECS / HELP'], ['bnpl', 'Buy now, pay later'], ['other', 'Other']] as const;
+export const JOINT = [['none', 'No, just me'], ['link', 'Send them their own link'], ['enter', 'I’ll enter their details for them']] as const;
+export const PARTNER_FLAG = 'Entered by partner — must personally review and sign';
+/** The only answers one applicant may enter on behalf of another. Assets, the declaration and the signature are never included. */
+export const PARTNER_FIELDS = ['first_name', 'last_name', 'dob', 'email', 'phone', 'marital_status', 'addresses', 'jobs', 'dependants', 'dependant_ages'] as const;
+export function partnerFields(a: FactFindAnswers): FactFindAnswers {
+  const out: Record<string, unknown> = {};
+  for (const key of PARTNER_FIELDS) if (a[key] !== undefined) out[key] = a[key];
+  return out as FactFindAnswers;
+}
 export const labelOf = (options: readonly (readonly [string, string])[], value?: string) => options.find(o => o[0] === value)?.[1] ?? '';
 
 /** Today's date in Sydney as YYYY-MM-DD, so browser and server agree on "now". */
@@ -89,7 +102,9 @@ function periodProblems(label: string, periods: { from: string; to: string }[], 
 }
 
 /** Plain-English list of what is still missing on a screen (empty = complete). */
-export function stepProblems(step: number, a: FactFindAnswers, today = sydneyToday()): string[] {
+export const jointProblems = (a: FactFindAnswers) => JOINT.some(option => option[0] === a.joint) ? [] : ['Tell us whether anyone is applying with you.'];
+
+export function stepProblems(step: number, a: FactFindAnswers, today = sydneyToday(), who: { primary?: boolean } = {}): string[] {
   const out: string[] = [];
   if (step === 1) {
     if (!filled(a.first_name) || !filled(a.last_name)) out.push('Enter your first and last name.');
@@ -100,6 +115,7 @@ export function stepProblems(step: number, a: FactFindAnswers, today = sydneyTod
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a.email ?? '')) out.push('Enter a valid email address.');
     if ((a.phone ?? '').replace(/\D/g, '').length < 8) out.push('Enter your mobile number.');
     if (!labelOf(MARITAL, a.marital_status)) out.push('Choose your marital status.');
+    if (who.primary) out.push(...jointProblems(a));
   }
   if (step === 2) {
     const list = a.addresses ?? [];
@@ -147,14 +163,29 @@ export function stepProblems(step: number, a: FactFindAnswers, today = sydneyTod
 }
 
 /** First screen that still has something missing, or null when ready to sign. */
-export function firstIncompleteStep(a: FactFindAnswers, today = sydneyToday()) {
-  for (let step = 1; step <= LAST_STEP; step++) if (stepProblems(step, a, today).length) return step;
+export function firstIncompleteStep(a: FactFindAnswers, today = sydneyToday(), who: { primary?: boolean } = {}) {
+  for (let step = 1; step <= LAST_STEP; step++) if (stepProblems(step, a, today, who).length) return step;
   return null;
 }
 
-export type FactFindStatus = 'not_started' | 'in_progress' | 'signed';
-export function applicantStatus(applicant: { signed_at?: string | null; current_step?: number; revision?: number; consented?: boolean }): FactFindStatus {
+export type FactFindStatus = 'not_started' | 'in_progress' | 'awaiting_review' | 'signed';
+type StatusInput = { signed_at?: string | null; current_step?: number; revision?: number; consented?: boolean; entered_by_applicant_id?: string | null; partner_entered_at?: string | null };
+export function applicantStatus(applicant: StatusInput): FactFindStatus {
   if (applicant.signed_at) return 'signed';
+  // Details a partner entered never count as the person's own until they personally sign.
+  if (applicant.entered_by_applicant_id && applicant.partner_entered_at) return 'awaiting_review';
   return applicant.consented || (applicant.current_step ?? 0) > 0 || (applicant.revision ?? 0) > 0 ? 'in_progress' : 'not_started';
 }
-export const STATUS_LABEL: Record<string, string> = { not_started: 'Not started', in_progress: 'In progress', signed: 'Signed', submitted: 'Signed' };
+export const STATUS_LABEL: Record<string, string> = { not_started: 'Not started', in_progress: 'In progress', awaiting_review: 'Entered by partner — awaiting review', signed: 'Signed', submitted: 'Signed' };
+
+/** A deal's fact find is Signed only when every applicant has personally signed. */
+export function dealProgress(applicants: StatusInput[]) {
+  const statuses = applicants.map(applicantStatus); const signed = statuses.filter(status => status === 'signed').length;
+  const status: FactFindStatus = applicants.length > 0 && signed === applicants.length ? 'signed' : statuses.some(value => value !== 'not_started') ? 'in_progress' : 'not_started';
+  return { signed, total: applicants.length, status, label: applicants.length > 1 ? `${signed} of ${applicants.length} applicants signed` : '' };
+}
+
+/** Combined statement of position: each applicant lists only what the others have not, so nothing is counted twice. */
+export function combinedTotals(all: FactFindAnswers[]) {
+  return all.map(positionTotals).reduce((sum, t) => ({ assets: sum.assets + t.assets, liabilities: sum.liabilities + t.liabilities, net: sum.net + t.net, repayments: sum.repayments + t.repayments }), { assets: 0, liabilities: 0, net: 0, repayments: 0 });
+}

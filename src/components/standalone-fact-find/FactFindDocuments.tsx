@@ -1,17 +1,19 @@
 import { useRef, useState } from 'react';
 import { Check, CircleDashed, FileText, Loader2, Trash2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { factFindCall, type FactFindAnswers } from '@/lib/factFindApi';
+import { factFindCall, type FactFindAnswers, type FactFindTeamMember } from '@/lib/factFindApi';
+import { TeamStatus } from './FactFindJoint';
 import { ID_TYPES, MAX_FILES_PER_ITEM, PURPOSES, documentChecklist, documentProgress, itemComplete, purposeLabel, type DocItem, type DocState, type DocUpload } from '../../../supabase/functions/_shared/factFindDocuments';
 import { Heading } from './FactFindSteps';
 import { FactFindSummary } from './FactFindSummary';
 
 export const EMPTY_DOCS: DocState = { purpose: null, id_type: null, uploads: [] };
 const MAX_FILE_BYTES = 20 * 1024 * 1024; // same limit as the client portal
-type Props = { demo: boolean; token?: string; answers: FactFindAnswers; signed: { name: string; at: string }; business: string; initial: DocState; onDemoChange: (docs: DocState) => void; onRestartDemo: () => void };
+type Props = { demo: boolean; token?: string; answers: FactFindAnswers; signed: { name: string; at: string }; business: string; initial: DocState; team: FactFindTeamMember[]; onPartnerLink?: () => Promise<string>; onDemoChange: (docs: DocState) => void; onRestartDemo: () => void };
 
 /** Document stage shown after signing: purpose, photo ID, then the tailored checklist. */
-export function FactFindDocuments({ demo, token, answers, signed, business, initial, onDemoChange, onRestartDemo }: Props) {
+export function FactFindDocuments({ demo, token, answers, signed, business, initial, team, onPartnerLink, onDemoChange, onRestartDemo }: Props) {
+  const [partnerLink, setPartnerLink] = useState('');
   const [docs, setDocs] = useState<DocState>(initial);
   const [view, setView] = useState<'purpose' | 'id' | 'list'>(!initial.purpose ? 'purpose' : !initial.id_type ? 'id' : 'list');
   const [busy, setBusy] = useState(''); const [error, setError] = useState('');
@@ -57,8 +59,10 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
     <section className="max-w-xl mx-auto px-6 pt-8 space-y-8">
       <div className="flex items-start gap-3 rounded-xl bg-success/5 border border-success/20 p-4 text-sm" data-testid="signed-confirmation">
         <span className="bg-success/10 text-success p-1.5 rounded-full shrink-0"><Check className="w-4 h-4" /></span>
-        <div className="min-w-0"><p className="font-medium">Fact find signed and sent to {business}.</p><p className="text-muted-foreground break-words">Signed by {signed.name} · {new Date(signed.at).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })} · answers locked</p></div>
+        <div className="min-w-0"><p className="font-medium">{team.length > 1 ? 'Your part is signed' : 'Fact find signed'} and sent to {business}.</p><p className="text-muted-foreground break-words">Signed by {signed.name} · {new Date(signed.at).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })} · answers locked</p></div>
       </div>
+      <TeamStatus team={team} />
+      {onPartnerLink && <div className="space-y-2"><Button variant="outline" className="h-12" onClick={() => void onPartnerLink().then(async url => { setPartnerLink(url); try { await navigator.clipboard.writeText(url); } catch { /* shown below to copy by hand */ } }).catch(e => setError((e as Error).message))}>Copy your co-applicant’s link</Button>{partnerLink && <p className="text-xs text-muted-foreground break-all" data-testid="partner-link">{partnerLink}{demo && <> · <a className="underline" href="/fact-find/preview-partner">Open their test link</a></>}</p>}</div>}
       {demo && <p className="text-xs text-warning border-l-2 border-warning pl-3">Test preview · uploads are simulated. No file leaves this device and nothing is saved to a client.</p>}
 
       {view === 'purpose' && <>
