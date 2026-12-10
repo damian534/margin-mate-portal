@@ -5,8 +5,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
-import { factFindCall, type FactFindAnswers, type FactFindLegal, type FactFindTeam } from '@/lib/factFindApi';
-import { privacyDraft, validConsent, creditText } from '../../supabase/functions/_shared/factFindRules';
+import { factFindCall, type FactFindAnswers, type FactFindTeam } from '@/lib/factFindApi';
+import { CONSENT_VERSION, consentIntro, consentText, validConsent } from '../../supabase/functions/_shared/factFindRules';
 import { LAST_STEP, STEP_TITLES, firstIncompleteStep, jointProblems, partnerFields, stepProblems, sydneyToday } from '../../supabase/functions/_shared/factFindAnswers';
 import { AboutStep, AddressStep, DependantsStep, EmploymentStep, PositionStep, ReviewStep } from '@/components/standalone-fact-find/FactFindSteps';
 import { EMPTY_DOCS, FactFindDocuments } from '@/components/standalone-fact-find/FactFindDocuments';
@@ -41,14 +41,14 @@ const screensFor = (team: FactFindTeam, answers: FactFindAnswers) => ['privacy',
 export default function FactFindClient() {
   const { token } = useParams(); const asPartner = token === 'preview-partner'; const demo = token === 'preview' || asPartner; const KEY = asPartner ? PARTNER_KEY : PRIMARY_KEY;
   const [answers, setAnswers] = useState<FactFindAnswers>({}); const [screen, setScreen] = useState('privacy'); const step = SCREEN_STEP[screen];
-  const [legal, setLegal] = useState<FactFindLegal | null>(null); const [ready, setReady] = useState(false);
+  const [business, setBusiness] = useState('Margin Finance'); const [consentVersion, setConsentVersion] = useState(CONSENT_VERSION);
   const [consented, setConsented] = useState(false); const [loading, setLoading] = useState(true);
   const [signed, setSigned] = useState<Signed | null>(null); const [docs, setDocs] = useState<DocState>(EMPTY_DOCS); const [problems, setProblems] = useState<string[]>([]); const [backToReview, setBackToReview] = useState(false);
   const [team, setTeam] = useState<FactFindTeam>(NO_TEAM); const [partnerAnswers, setPartnerAnswers] = useState<FactFindAnswers>({});
   const [error, setError] = useState(''); const [saveError, setSaveError] = useState(''); const [saved, setSaved] = useState(false); const [busy, setBusy] = useState(false);
   const revision = useRef(0); const latest = useRef({ answers, step }); const queue = useRef<Promise<void>>(Promise.resolve()); const timer = useRef<ReturnType<typeof setTimeout>>(); const saveRef = useRef<() => Promise<void>>();
   const partnerRevision = useRef(0); const partnerLatest = useRef<FactFindAnswers>({}); const partnerTimer = useRef<ReturnType<typeof setTimeout>>(); const partnerSaveRef = useRef<() => Promise<void>>();
-  const business = legal?.business_name || 'your broker'; const today = sydneyToday();
+  const today = sydneyToday();
   const applyTeam = (next: FactFindTeam) => { setTeam({ primary: next.primary, team: next.team ?? [], shared: next.shared ?? [], partner: next.partner ?? null, entered_by: next.entered_by ?? null }); partnerLatest.current = next.partner?.answers ?? {}; setPartnerAnswers(partnerLatest.current); partnerRevision.current = next.partner?.revision ?? 0; };
   // Flush a pending auto-save when the client switches apps or closes the tab.
   useEffect(() => {
@@ -71,11 +71,10 @@ export default function FactFindClient() {
           if (!active) return;
           loaded = draft?.answers ?? {}; savedStep = Math.min(LAST_STEP, Math.max(0, Number(draft?.step) || 0)); agreed = asPartner ? !!draft?.consented : savedStep > 0; people = demoTeam(asPartner);
           setSigned(draft?.signed ?? null); setDocs(draft?.documents ?? EMPTY_DOCS);
-          setLegal({ business_name: 'Margin Finance', privacy_url: '', credit_guide_url: '', privacy_summary: privacyDraft, privacy_version: 'Preview only', approved: false }); setReady(true);
         } else {
           const data = await factFindCall({ action: 'load', token }); if (!active) return;
           loaded = data.applicant.answers; savedStep = data.applicant.current_step; agreed = !!data.consent; people = data; revision.current = data.applicant.revision;
-          setLegal(data.legal); setReady(data.ready); setSigned(data.signed ?? null); setDocs(data.documents ?? EMPTY_DOCS);
+          if (data.business) setBusiness(data.business); if (data.consent_version) setConsentVersion(data.consent_version); setSigned(data.signed ?? null); setDocs(data.documents ?? EMPTY_DOCS);
         }
         applyTeam(people); setAnswers(loaded); setConsented(agreed);
         // Resume on the exact screen they left, or the first screen of their saved step.
@@ -139,8 +138,8 @@ export default function FactFindClient() {
     try {
       if (screen === 'privacy' && forward && !consented) {
         await save();
-        if (!validConsent(answers)) throw new Error('Tick both boxes and enter your full name.');
-        if (demo) merge(KEY, { consented: true }); else await factFindCall({ action: 'consent', token, answers, version: legal?.privacy_version });
+        if (!validConsent(answers)) throw new Error('Tick the box and enter your full name.');
+        if (demo) merge(KEY, { consented: true }); else await factFindCall({ action: 'consent', token, answers, version: consentVersion });
         setConsented(true);
       }
       if (partnerTimer.current) { clearTimeout(partnerTimer.current); partnerTimer.current = undefined; await savePartner(); }
@@ -207,10 +206,8 @@ export default function FactFindClient() {
       {team.entered_by && ['about', 'address', 'employment', 'dependants'].includes(screen) && <div className="space-y-2 text-sm"><PartnerFlag by={team.entered_by} /><p className="text-muted-foreground">Please check every answer on this screen and correct anything that isn’t right.</p></div>}
       {screen === 'privacy' ? <>
         <div className="inline-flex bg-primary/10 text-primary p-3 rounded-lg"><ShieldCheck className="w-7 h-7"/></div>
-        <div className="space-y-3"><p className="text-sm text-muted-foreground">Before we begin</p><h1 className="text-3xl font-semibold leading-tight">Your information.<br/>Your permission.</h1><p className="text-sm text-muted-foreground leading-7">{legal?.privacy_summary || privacyDraft}</p></div>
-        {!ready && <p className="text-sm text-warning border-l-2 border-warning pl-3">Your broker is preparing the privacy documents. You can return to this link when they’re ready.</p>}
-        <div className="flex flex-wrap gap-4 text-sm">{legal?.privacy_url && <a href={legal.privacy_url} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-4">Privacy Policy ↗</a>}{legal?.credit_guide_url && <a href={legal.credit_guide_url} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-4">Credit Guide ↗</a>}</div>
-        <div className="space-y-5"><label className="flex items-start gap-3 min-h-12 cursor-pointer"><Checkbox className="h-6 w-6 mt-0.5 shrink-0" checked={answers.privacy ?? false} disabled={!ready || consented} onCheckedChange={v => change({ privacy: v === true })}/><span className="text-sm leading-6">I’ve read and accept the Privacy Policy and Credit Guide.</span></label><label className="flex items-start gap-3 min-h-12 cursor-pointer"><Checkbox className="h-6 w-6 mt-0.5 shrink-0" checked={answers.credit ?? false} disabled={!ready || consented} onCheckedChange={v => change({ credit: v === true })}/><span className="text-sm leading-6">{creditText(business)}</span></label></div>
+        <div className="space-y-3"><p className="text-sm text-muted-foreground">Before we begin</p><h1 className="text-3xl font-semibold leading-tight">Your information.<br/>Your permission.</h1><p className="text-sm text-muted-foreground leading-7">{consentIntro(business)}</p></div>
+        <label className="flex items-start gap-3 min-h-12 cursor-pointer"><Checkbox className="h-6 w-6 mt-0.5 shrink-0" checked={consented || (answers.privacy ?? false)} disabled={consented} onCheckedChange={v => change({ privacy: v === true })}/><span className="text-sm leading-6">{consentText(business)}</span></label>
         <div className="space-y-2"><Label htmlFor="signature">Your full name</Label><Input id="signature" autoComplete="name" placeholder="Type your full name" className="h-14 text-base" maxLength={200} value={answers.typed_name ?? ''} disabled={consented} onChange={e => change({ typed_name: e.target.value })}/><p className="text-xs text-muted-foreground">Typing your name acts as your signature.</p></div>
       </> : screen === 'about' ? <AboutStep {...stepProps} />
         : screen === 'joint' ? <JointStep choice={answers.joint} partner={team.partner} demo={demo} busy={busy} onChoose={chooseJoint} onLink={partnerLink} />
@@ -231,7 +228,7 @@ export default function FactFindClient() {
     <footer className="fixed bottom-0 inset-x-0 bg-background border-t border-border"><div className="max-w-xl mx-auto px-6 pt-4 pb-[max(20px,env(safe-area-inset-bottom))]">
       {screen === 'review'
         ? <Button className="w-full h-14 text-base gap-2" disabled={busy} onClick={() => void sign()}>{busy ? <Loader2 className="w-5 h-5 animate-spin"/> : <><PenLine className="w-4 h-4"/>Sign and submit</>}</Button>
-        : <Button className="w-full h-14 text-base gap-2" disabled={busy || (screen === 'privacy' && !consented && (!ready || !validConsent(answers)))} onClick={() => void go(backToReview && screen !== 'privacy' ? 'review' : screens[index + 1])}>{busy ? <Loader2 className="w-5 h-5 animate-spin"/> : backToReview && screen !== 'privacy' ? <>Back to review<ArrowRight className="w-4 h-4"/></> : <>Continue<ArrowRight className="w-4 h-4"/></>}</Button>}
+        : <Button className="w-full h-14 text-base gap-2" disabled={busy || (screen === 'privacy' && !consented && !validConsent(answers))} onClick={() => void go(backToReview && screen !== 'privacy' ? 'review' : screens[index + 1])}>{busy ? <Loader2 className="w-5 h-5 animate-spin"/> : backToReview && screen !== 'privacy' ? <>Back to review<ArrowRight className="w-4 h-4"/></> : <>Continue<ArrowRight className="w-4 h-4"/></>}</Button>}
     </div></footer>
   </main>;
 }

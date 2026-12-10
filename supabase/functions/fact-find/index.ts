@@ -1,7 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
-import { validLegal, validConsent, creditText } from '../_shared/factFindRules.ts';
+import { CONSENT_VERSION, consentIntro, consentText, validConsent } from '../_shared/factFindRules.ts';
 import { DECLARATION, LAST_STEP, PARTNER_FIELDS, firstIncompleteStep, sydneyToday } from '../_shared/factFindAnswers.ts';
 import { MAX_FILES_PER_ITEM, documentChecklist } from '../_shared/factFindDocuments.ts';
 import { MAX_FILE_BYTES, storeClientDocument } from '../_shared/clientDocumentUpload.ts';
@@ -40,7 +40,6 @@ const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('remove_applicant'), applicant_id: z.string().uuid() }),
   z.object({ action: z.literal('create'), deal_id: z.string().uuid() }),
   z.object({ action: z.literal('link'), applicant_id: z.string().uuid(), replace: z.boolean().optional() }),
-  z.object({ action: z.literal('settings'), business_name: z.string().trim().min(1).max(200), privacy_url: z.string().url().max(2000).startsWith('https://'), credit_guide_url: z.string().url().max(2000).startsWith('https://'), privacy_version: z.string().trim().min(1).max(100), privacy_summary: z.string().trim().min(20).max(5000), approved: z.boolean() }),
 ]);
 const hash = async (token: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))).map(b => b.toString(16).padStart(2, '0')).join('');
 const randomToken = () => Array.from(crypto.getRandomValues(new Uint8Array(32))).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -73,6 +72,12 @@ async function removeFiles(db: Db, requestId: string, files: { id: string; file_
   else await db.from('document_requests').update({ file_path: left[0].file_path, file_name: left[0].file_name, file_size: left[0].file_size, uploaded_at: left[0].uploaded_at }).eq('id', requestId);
 }
 // deno-lint-ignore no-explicit-any
+/** The brokerage's trading name for the consent wording; no documents or approval are involved. */
+async function businessName(db: any, brokerId: string) {
+  const { data: tenantId } = await db.rpc('get_my_tenant_id', { _user_id: brokerId });
+  const { data } = tenantId ? await db.from('tenants').select('legal_name,name').eq('id', tenantId).maybeSingle() : { data: null };
+  return data?.name?.trim() || data?.legal_name?.trim() || 'Margin Finance';
+}
 const hasConsent = (row: any) => Array.isArray(row?.fact_find_consents) ? row.fact_find_consents.length > 0 : !!row?.fact_find_consents;
 async function mintLink(db: Db, applicantId: string) {
   const token = randomToken();
@@ -191,9 +196,9 @@ Deno.serve(async req => {
       const opened = await openLink(db, body.token);
       if (!opened) return reply({ error: BAD_LINK }, 403);
       const { applicant, find, consent } = opened;
-      const legal = body.action === 'load' || body.action === 'consent' ? (await db.from('fact_find_settings').select('*').eq('broker_id', find.broker_id).maybeSingle()).data : null;
+      const business = body.action === 'load' || body.action === 'consent' ? await businessName(db, find.broker_id) : '';
       const isPrimary = applicant.display_order === 0;
-      if (body.action === 'load') return reply({ ...(await teamState(db, find.id, applicant)).view, applicant: { id: applicant.id, name: applicant.name, answers: applicant.answers, current_step: applicant.current_step, revision: applicant.revision }, legal, consent, ready: validLegal(legal), status: find.status, signed: applicant.signed_at ? { name: applicant.signature_name, at: applicant.signed_at } : null, documents: applicant.signed_at ? await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) : null });
+      if (body.action === 'load') return reply({ ...(await teamState(db, find.id, applicant)).view, applicant: { id: applicant.id, name: applicant.name, answers: applicant.answers, current_step: applicant.current_step, revision: applicant.revision }, business, consent_version: CONSENT_VERSION, consent, status: find.status, signed: applicant.signed_at ? { name: applicant.signature_name, at: applicant.signed_at } : null, documents: applicant.signed_at ? await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) : null });
       if (body.action === 'doc_setup' || body.action === 'doc_remove') {
         if (!applicant.signed_at) return reply({ error: 'Please sign your fact find before adding documents.' }, 409);
         let purpose = find.doc_purpose; let idType = applicant.doc_id_type;
@@ -248,11 +253,10 @@ Deno.serve(async req => {
       }
       if (applicant.signed_at || find.status === 'submitted') return reply({ error: 'This fact find has been signed and can no longer be changed.' }, 409);
       if (body.action === 'consent') {
-        if (!validLegal(legal)) return reply({ error: 'Your broker needs to confirm the privacy documents first.' }, 409);
-        if (!validConsent(body.answers)) return reply({ error: 'Tick both boxes and enter your full name.' }, 400);
-        if (body.version !== legal.privacy_version) return reply({ error: 'The privacy documents changed. Please reload and review them.' }, 409);
+        if (!validConsent(body.answers)) return reply({ error: 'Tick the box and enter your full name.' }, 400);
+        if (body.version !== CONSENT_VERSION) return reply({ error: 'The consent wording changed. Please reload and read it again.' }, 409);
         if (!consent) {
-          const result = await db.from('fact_find_consents').insert({ applicant_id: applicant.id, typed_name: body.answers.typed_name?.trim(), privacy_version: legal.privacy_version, privacy_text: `${legal.privacy_summary}\nI’ve read and accept the Privacy Policy and Credit Guide.\n${creditText(legal.business_name)}`, privacy_url: legal.privacy_url, credit_guide_url: legal.credit_guide_url, privacy_accepted: true, credit_accepted: true, ip: req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('cf-connecting-ip') || null, user_agent: (req.headers.get('user-agent') ?? '').slice(0, 2000) });
+          const result = await db.from('fact_find_consents').insert({ applicant_id: applicant.id, typed_name: body.answers.typed_name?.trim(), privacy_version: CONSENT_VERSION, privacy_text: `${consentIntro(business)}\n${consentText(business)}`, privacy_url: '', credit_guide_url: '', privacy_accepted: true, credit_accepted: false, ip: req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('cf-connecting-ip') || null, user_agent: (req.headers.get('user-agent') ?? '').slice(0, 2000) });
           if (result.error && result.error.code !== '23505') check(result);
         }
         check(await db.from('fact_finds').update({ status: 'in_progress', progress_pct: 5 }).eq('id', find.id).eq('status', 'not_started'));
@@ -284,12 +288,6 @@ Deno.serve(async req => {
     if (!roles?.some(r => ['broker', 'broker_staff', 'super_admin'].includes(r.role))) return reply({ error: 'Broker access required.' }, 403);
     const { data: brokerId } = await caller.rpc('get_my_broker_id', { _user_id: user.id });
     if (!brokerId) return reply({ error: 'Brokerage not found.' }, 403);
-    if (body.action === 'settings') {
-      if (!roles.some(r => ['broker', 'super_admin'].includes(r.role))) return reply({ error: 'Only the broker can approve legal documents.' }, 403);
-      const { action, ...settings } = body;
-      check(await db.from('fact_find_settings').upsert({ ...settings, broker_id: brokerId, updated_at: new Date().toISOString() }));
-      return reply({ ok: true });
-    }
     if (body.action === 'add_applicant') {
       const { data: find } = await caller.from('fact_finds').select('id,deal_id').eq('id', body.fact_find_id).maybeSingle();
       if (!find) return reply({ error: 'You cannot access this fact find.' }, 403);

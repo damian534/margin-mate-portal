@@ -127,6 +127,13 @@
       "when": 1796891028110,
       "tag": "0017_fact_find_co_applicants",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796895598282,
+      "tag": "0018_fact_find_simple_consent",
+      "breakpoints": true
     }
   ]
 }
