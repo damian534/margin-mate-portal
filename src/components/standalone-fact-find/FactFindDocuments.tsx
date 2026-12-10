@@ -16,10 +16,10 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
   const [partnerLink, setPartnerLink] = useState('');
   const [docs, setDocs] = useState<DocState>(initial);
   const [view, setView] = useState<'purpose' | 'id' | 'list'>(!initial.purpose ? 'purpose' : !initial.id_type ? 'id' : 'list');
-  const [busy, setBusy] = useState(''); const [error, setError] = useState('');
+  const [busy, setBusy] = useState(''); const [error, setError] = useState(''); const [errorAt, setErrorAt] = useState('');
   const latest = useRef(docs);
   const apply = (next: DocState) => { latest.current = next; setDocs(next); if (demo) onDemoChange(next); };
-  const run = async (key: string, work: () => Promise<void>) => { setBusy(key); setError(''); try { await work(); } catch (e) { setError((e as Error).message); } finally { setBusy(''); } };
+  const run = async (key: string, work: () => Promise<void>) => { setBusy(key); setError(''); try { await work(); } catch (e) { setError((e as Error).message); setErrorAt(key); } finally { setBusy(''); } };
 
   const setup = (patch: { purpose?: string; id_type?: string }, next: 'id' | 'list') => run('setup', async () => {
     if (demo) apply({ ...latest.current, ...patch });
@@ -37,7 +37,12 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
         apply({ ...latest.current, uploads: [...rest, { item: item.key, status: 'uploaded', files: item.multiple ? [...(current?.files ?? []), added] : [added] }] });
       } else {
         const form = new FormData(); form.append('token', token!); form.append('item', item.key); form.append('file', file);
-        const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/fact-find`, { method: 'POST', body: form });
+        // An upload that gets no answer is stopped after 3 minutes, so the buttons never stay locked.
+        const stop = new AbortController(); const limit = setTimeout(() => stop.abort(), 180_000);
+        let res: Response;
+        try { res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/fact-find`, { method: 'POST', body: form, signal: stop.signal }); }
+        catch { throw new Error(stop.signal.aborted ? `“${file.name}” took too long to upload. Please check your connection and try again.` : `We couldn’t upload “${file.name}”. Please check your connection and try again.`); }
+        finally { clearTimeout(limit); }
         const data = await res.json().catch(() => null);
         if (!res.ok || !data?.documents) throw new Error(data?.error ?? 'Upload failed. Please try again.');
         apply(data.documents);
@@ -52,7 +57,7 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
   const items = documentChecklist(docs.purpose, docs.id_type, answers) ?? [];
   const idItems = items.filter(i => i.group === 'id' && !i.placeholder); const otherItems = items.filter(i => i.group === 'docs');
   const progress = documentProgress(items, docs.uploads);
-  const card = (item: DocItem) => <ItemCard key={item.key} item={item} upload={docs.uploads.find(u => u.item === item.key)} done={itemComplete(item.key, docs.uploads)} busy={busy === item.key} disabled={!!busy} onUpload={files => void upload(item, files)} onRemove={id => void remove(item, id)} />;
+  const card = (item: DocItem) => <ItemCard key={item.key} item={item} upload={docs.uploads.find(u => u.item === item.key)} done={itemComplete(item.key, docs.uploads)} busy={busy === item.key} disabled={!!busy} error={errorAt === item.key ? error : ''} onUpload={files => void upload(item, files)} onRemove={id => void remove(item, id)} />;
   const option = 'w-full min-h-16 px-5 rounded-xl border border-border text-left text-base font-medium transition-colors hover:bg-muted disabled:opacity-60 flex items-center justify-between gap-3';
 
   return <main className="min-h-dvh bg-background font-[Poppins,sans-serif] text-foreground pb-16">
@@ -62,7 +67,7 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
         <div className="min-w-0"><p className="font-medium">{team.length > 1 ? 'Your part is signed' : 'Fact find signed'} and sent to {business}.</p><p className="text-muted-foreground break-words">Signed by {signed.name} · {new Date(signed.at).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })} · answers locked</p></div>
       </div>
       <TeamStatus team={team} />
-      {onPartnerLink && <div className="space-y-2"><Button variant="outline" className="h-12" onClick={() => void onPartnerLink().then(async url => { setPartnerLink(url); try { await navigator.clipboard.writeText(url); } catch { /* shown below to copy by hand */ } }).catch(e => setError((e as Error).message))}>Copy your co-applicant’s link</Button>{partnerLink && <p className="text-xs text-muted-foreground break-all" data-testid="partner-link">{partnerLink}{demo && <> · <a className="underline" href="/fact-find/preview-partner">Open their test link</a></>}</p>}</div>}
+      {onPartnerLink && <div className="space-y-2"><Button variant="outline" className="h-12" onClick={() => void onPartnerLink().then(async url => { setPartnerLink(url); try { await navigator.clipboard.writeText(url); } catch { /* shown below to copy by hand */ } }).catch(e => { setError((e as Error).message); setErrorAt(''); })}>Copy your co-applicant’s link</Button>{partnerLink && <p className="text-xs text-muted-foreground break-all" data-testid="partner-link">{partnerLink}{demo && <> · <a className="underline" href="/fact-find/preview-partner">Open their test link</a></>}</p>}</div>}
       {demo && <p className="text-xs text-warning border-l-2 border-warning pl-3">Test preview · uploads are simulated. No file leaves this device and nothing is saved to a client.</p>}
 
       {view === 'purpose' && <>
@@ -84,20 +89,22 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
         <div className="space-y-3"><h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Your documents</h2>{otherItems.map(card)}</div>
       </>}
 
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {error && !items.some(item => item.key === errorAt) && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {demo && <Button variant="outline" onClick={onRestartDemo}>Start the test again</Button>}
       <details><summary className="cursor-pointer min-h-11 flex items-center text-sm text-primary underline underline-offset-4">View your signed answers</summary><div className="pt-4"><FactFindSummary answers={answers} /></div></details>
     </section>
   </main>;
 }
 
-function ItemCard({ item, upload, done, busy, disabled, onUpload, onRemove }: { item: DocItem; upload?: DocUpload; done: boolean; busy: boolean; disabled: boolean; onUpload: (files: File[]) => void; onRemove: (fileId: string) => void }) {
+function ItemCard({ item, upload, done, busy, disabled, error, onUpload, onRemove }: { item: DocItem; upload?: DocUpload; done: boolean; busy: boolean; disabled: boolean; error: string; onUpload: (files: File[]) => void; onRemove: (fileId: string) => void }) {
   const input = useRef<HTMLInputElement>(null); const files = upload?.files ?? []; const locked = upload?.status === 'approved';
   return <div className={`rounded-xl border p-5 space-y-4 ${done ? 'border-success/30 bg-success/5' : 'border-border'}`} data-testid={`doc-item-${item.key}`} data-complete={done}>
     <div className="flex items-start gap-3">{done ? <Check className="w-5 h-5 text-success shrink-0 mt-0.5" aria-label="Complete" /> : <CircleDashed className="w-5 h-5 text-muted-foreground shrink-0 mt-0.5" aria-label="Still needed" />}<div className="min-w-0"><h3 className="text-base font-semibold">{item.name}</h3><p className="text-sm text-muted-foreground leading-6">{item.hint}</p></div></div>
     {upload?.status === 'rejected' && <p className="text-sm text-destructive bg-destructive/10 rounded-lg p-3">Please send this again{upload.rejection_reason ? `: ${upload.rejection_reason}` : '.'}</p>}
     {files.length > 0 && <ul className="space-y-2">{files.map(file => <li key={file.id} className="flex items-center gap-2 rounded-lg bg-background border border-border pl-3 pr-1 min-h-11 text-sm"><FileText className="w-4 h-4 text-muted-foreground shrink-0" /><span className="truncate flex-1">{file.file_name}</span>{file.test && <span className="text-[11px] rounded-full bg-warning/10 text-warning px-2 py-0.5 shrink-0">Test upload</span>}{!locked && <Button type="button" variant="ghost" size="icon" className="h-11 w-11 shrink-0 text-muted-foreground" disabled={disabled} aria-label={`Remove ${file.file_name}`} onClick={() => onRemove(file.id)}><Trash2 className="w-4 h-4" /></Button>}</li>)}</ul>}
     <input ref={input} type="file" multiple={item.multiple} className="hidden" aria-label={`Upload ${item.name}`} onChange={e => { const list = Array.from(e.target.files ?? []); e.target.value = ''; if (list.length) onUpload(list); }} />
+    {/* A problem with this document is shown on its own card, next to the button it relates to. */}
+    {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
     {locked ? <p className="text-sm text-success">Accepted by your broker.</p>
       : <Button type="button" variant="outline" className="w-full h-12 text-base gap-2" disabled={disabled} onClick={() => input.current?.click()}>{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}{busy ? 'Working…' : !files.length ? 'Upload' : item.multiple ? 'Add another file' : 'Replace'}</Button>}
   </div>;
