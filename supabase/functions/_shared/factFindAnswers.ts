@@ -1,0 +1,160 @@
+// Shared, dependency-free rules for the standalone client Fact Find.
+// Imported by both the browser app and the fact-find function so the client
+// and server always agree on what a complete answer is.
+
+export type FactFindAddress = { id: string; address: string; living: string; from: string; to: string };
+export type FactFindJob = { id: string; type: string; employer: string; role: string; abn: string; years_trading: number | null; from: string; to: string; base_income: number | null; other_income: number | null };
+export type FactFindProperty = { id: string; address: string; value: number | null; loan: number | null };
+export type FactFindVehicle = { id: string; description: string; value: number | null };
+export type FactFindLiability = { id: string; type: string; lender: string; balance: number | null; limit: number | null; repayment: number | null };
+export type FactFindAnswers = {
+  privacy?: boolean; credit?: boolean; typed_name?: string;
+  first_name?: string; last_name?: string; dob?: string; email?: string; phone?: string; marital_status?: string;
+  addresses?: FactFindAddress[];
+  jobs?: FactFindJob[];
+  dependants?: number | null; dependant_ages?: (number | null)[];
+  properties?: FactFindProperty[]; super_balance?: number | null; savings?: number | null; vehicles?: FactFindVehicle[];
+  liabilities?: FactFindLiability[];
+  declaration?: boolean; signature_name?: string;
+};
+
+export const LAST_STEP = 6;
+export const STEP_TITLES = ['Privacy', 'About you', 'Address history', 'Employment & income', 'Dependants', 'Assets & liabilities', 'Review & sign'];
+export const HISTORY_MONTHS = 36;
+export const DECLARATION = 'I declare that the information I have provided in this fact find is true and correct to the best of my knowledge, and I understand my broker will rely on it.';
+
+export const MARITAL = [['single', 'Single'], ['married', 'Married'], ['de_facto', 'De facto'], ['separated', 'Separated'], ['divorced', 'Divorced'], ['widowed', 'Widowed']] as const;
+export const LIVING = [['own', 'Own'], ['rent', 'Rent'], ['board', 'Board']] as const;
+export const JOB_TYPES = [['full_time', 'Full-time'], ['part_time', 'Part-time'], ['casual', 'Casual'], ['contract', 'Contract'], ['self_employed', 'Self-employed'], ['not_working', 'Not working']] as const;
+export const LIABILITY_TYPES = [['credit_card', 'Credit card'], ['personal_loan', 'Personal loan'], ['car_loan', 'Car loan'], ['hecs', 'HECS / HELP'], ['bnpl', 'Buy now, pay later'], ['other', 'Other']] as const;
+export const labelOf = (options: readonly (readonly [string, string])[], value?: string) => options.find(o => o[0] === value)?.[1] ?? '';
+
+/** Today's date in Sydney as YYYY-MM-DD, so browser and server agree on "now". */
+export function sydneyToday(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Sydney', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
+
+const MONTH = /^(\d{4})-(0[1-9]|1[0-2])$/;
+const NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function monthIndex(value?: string) { const m = MONTH.exec(value ?? ''); return m ? Number(m[1]) * 12 + Number(m[2]) - 1 : null; }
+export function monthLabel(value?: string) { const i = monthIndex(value); return i === null ? '' : `${NAMES[i % 12]} ${Math.floor(i / 12)}`; }
+const indexLabel = (i: number) => `${NAMES[i % 12]} ${Math.floor(i / 12)}`;
+
+/**
+ * Checks a history (first entry is the current one, running to today) covers
+ * every month of the last `required` months. Overlaps are counted once.
+ */
+export function historyCoverage(periods: { from: string; to: string }[], today: string, required = HISTORY_MONTHS) {
+  const now = monthIndex(today.slice(0, 7)) ?? 0; const start = now - required;
+  const covered = new Set<number>();
+  periods.forEach((period, i) => {
+    const from = monthIndex(period.from); const to = i === 0 ? now : monthIndex(period.to);
+    if (from === null || to === null) return;
+    for (let m = Math.max(from, start); m <= Math.min(to, now); m++) covered.add(m);
+  });
+  const gaps: { from: string; to: string }[] = []; let open: number | null = null;
+  for (let m = start; m <= now + 1; m++) {
+    const missing = m <= now && !covered.has(m);
+    if (missing && open === null) open = m;
+    if (!missing && open !== null) { gaps.push({ from: indexLabel(open), to: indexLabel(m - 1) }); open = null; }
+  }
+  return { ok: gaps.length === 0, gaps, months: Math.min(required, covered.size) };
+}
+
+const sum = (values: (number | null | undefined)[]) => values.reduce<number>((total, v) => total + (v ?? 0), 0);
+export function positionTotals(a: FactFindAnswers) {
+  const assets = sum((a.properties ?? []).map(p => p.value)) + (a.super_balance ?? 0) + (a.savings ?? 0) + sum((a.vehicles ?? []).map(v => v.value));
+  const liabilities = sum((a.properties ?? []).map(p => p.loan)) + sum((a.liabilities ?? []).map(l => l.balance));
+  return { assets, liabilities, net: assets - liabilities, repayments: sum((a.liabilities ?? []).map(l => l.repayment)) };
+}
+
+const filled = (value?: string, min = 1) => (value?.trim().length ?? 0) >= min;
+function periodProblems(label: string, periods: { from: string; to: string }[], today: string) {
+  const out: string[] = []; const now = monthIndex(today.slice(0, 7)) ?? 0;
+  periods.forEach((p, i) => {
+    const name = i === 0 ? `your current ${label}` : `previous ${label} ${i}`;
+    const from = monthIndex(p.from); const to = monthIndex(p.to);
+    if (from === null) out.push(`Add the start month for ${name}.`);
+    else if (from > now) out.push(`The start month for ${name} can't be in the future.`);
+    if (i > 0) {
+      if (to === null) out.push(`Add the end month for ${name}.`);
+      else if (from !== null && to < from) out.push(`The end month for ${name} is before its start.`);
+    }
+  });
+  if (!out.length) {
+    const coverage = historyCoverage(periods, today);
+    coverage.gaps.forEach(gap => out.push(`We need 3 years of history. Add your ${label} from ${gap.from} to ${gap.to}.`));
+  }
+  return out;
+}
+
+/** Plain-English list of what is still missing on a screen (empty = complete). */
+export function stepProblems(step: number, a: FactFindAnswers, today = sydneyToday()): string[] {
+  const out: string[] = [];
+  if (step === 1) {
+    if (!filled(a.first_name) || !filled(a.last_name)) out.push('Enter your first and last name.');
+    const dob = /^\d{4}-\d{2}-\d{2}$/.test(a.dob ?? '') ? a.dob! : '';
+    const age = dob ? Number(today.slice(0, 4)) - Number(dob.slice(0, 4)) - (today.slice(5) < dob.slice(5) ? 1 : 0) : -1;
+    if (!dob || Number.isNaN(Date.parse(dob))) out.push('Enter your date of birth.');
+    else if (age < 18 || age > 110) out.push('Check your date of birth — you must be 18 or over.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a.email ?? '')) out.push('Enter a valid email address.');
+    if ((a.phone ?? '').replace(/\D/g, '').length < 8) out.push('Enter your mobile number.');
+    if (!labelOf(MARITAL, a.marital_status)) out.push('Choose your marital status.');
+  }
+  if (step === 2) {
+    const list = a.addresses ?? [];
+    if (!list.length) return ['Add your current address.'];
+    list.forEach((item, i) => {
+      const name = i === 0 ? 'your current address' : `previous address ${i}`;
+      if (!filled(item.address, 5)) out.push(`Enter the full address for ${name}.`);
+      if (!labelOf(LIVING, item.living)) out.push(`Choose own, rent or board for ${name}.`);
+    });
+    out.push(...periodProblems('address', list, today));
+  }
+  if (step === 3) {
+    const list = a.jobs ?? [];
+    if (!list.length) return ['Add your current employment.'];
+    list.forEach((job, i) => {
+      const name = i === 0 ? 'your current employment' : `previous employment ${i}`;
+      if (!labelOf(JOB_TYPES, job.type)) { out.push(`Choose the employment type for ${name}.`); return; }
+      if (job.type === 'not_working') return;
+      if (!filled(job.employer)) out.push(`Enter the ${job.type === 'self_employed' ? 'business name' : 'employer'} for ${name}.`);
+      if (job.type === 'self_employed') {
+        if ((job.abn ?? '').replace(/\D/g, '').length !== 11) out.push(`Enter the 11-digit ABN for ${name}.`);
+        if (job.years_trading === null) out.push(`Enter the years trading for ${name}.`);
+      } else if (!filled(job.role)) out.push(`Enter your role for ${name}.`);
+      if (i === 0 && job.base_income === null) out.push('Enter your yearly income before tax.');
+    });
+    out.push(...periodProblems('employment', list, today));
+  }
+  if (step === 4) {
+    if (a.dependants === null || a.dependants === undefined) out.push('Tell us how many dependants you have (0 if none).');
+    else if ((a.dependant_ages ?? []).length !== a.dependants || (a.dependant_ages ?? []).some(age => age === null)) out.push('Enter the age of each dependant.');
+  }
+  if (step === 5) {
+    (a.properties ?? []).forEach((p, i) => { if (!filled(p.address, 5) || p.value === null) out.push(`Enter the address and value for property ${i + 1}, or remove it.`); });
+    (a.vehicles ?? []).forEach((v, i) => { if (!filled(v.description) || v.value === null) out.push(`Enter the description and value for vehicle ${i + 1}, or remove it.`); });
+    (a.liabilities ?? []).forEach((l, i) => {
+      if (!labelOf(LIABILITY_TYPES, l.type)) out.push(`Choose the type for debt ${i + 1}, or remove it.`);
+      else if (l.type === 'credit_card' ? l.limit === null : l.balance === null) out.push(`Enter the ${l.type === 'credit_card' ? 'card limit' : 'balance owing'} for debt ${i + 1}.`);
+    });
+  }
+  if (step === 6) {
+    if (a.declaration !== true) out.push('Tick the declaration to confirm your answers.');
+    if (!filled(a.signature_name, 2)) out.push('Type your full name to sign.');
+  }
+  return out;
+}
+
+/** First screen that still has something missing, or null when ready to sign. */
+export function firstIncompleteStep(a: FactFindAnswers, today = sydneyToday()) {
+  for (let step = 1; step <= LAST_STEP; step++) if (stepProblems(step, a, today).length) return step;
+  return null;
+}
+
+export type FactFindStatus = 'not_started' | 'in_progress' | 'signed';
+export function applicantStatus(applicant: { signed_at?: string | null; current_step?: number; revision?: number; consented?: boolean }): FactFindStatus {
+  if (applicant.signed_at) return 'signed';
+  return applicant.consented || (applicant.current_step ?? 0) > 0 || (applicant.revision ?? 0) > 0 ? 'in_progress' : 'not_started';
+}
+export const STATUS_LABEL: Record<string, string> = { not_started: 'Not started', in_progress: 'In progress', signed: 'Signed', submitted: 'Signed' };

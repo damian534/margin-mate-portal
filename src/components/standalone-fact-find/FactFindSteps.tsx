@@ -1,0 +1,164 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
+import { DECLARATION, JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, historyCoverage, positionTotals, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle } from '../../../supabase/functions/_shared/factFindAnswers';
+import { FactFindSummary, money } from './FactFindSummary';
+
+type StepProps = { answers: FactFindAnswers; change: (patch: Partial<FactFindAnswers>) => void; today: string };
+const newId = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`).slice(0, 36);
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const selectClass = 'h-14 w-full rounded-md border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring';
+
+export function Heading({ eyebrow, title, hint }: { eyebrow: string; title: string; hint?: string }) {
+  return <div className="space-y-3"><p className="text-sm text-muted-foreground">{eyebrow}</p><h1 className="text-3xl font-semibold leading-tight">{title}</h1>{hint && <p className="text-sm text-muted-foreground leading-6">{hint}</p>}</div>;
+}
+function Field({ id, label, children, hint }: { id: string; label: string; children: ReactNode; hint?: string }) {
+  return <div className="space-y-2"><Label htmlFor={id}>{label}</Label>{children}{hint && <p className="text-xs text-muted-foreground">{hint}</p>}</div>;
+}
+function Text({ id, label, value, onChange, hint, ...rest }: { id: string; label: string; value?: string; onChange: (value: string) => void; hint?: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value'>) {
+  return <Field id={id} label={label} hint={hint}><Input id={id} className="h-14 text-base" maxLength={200} value={value ?? ''} onChange={e => onChange(e.target.value)} {...rest} /></Field>;
+}
+function Money({ id, label, value, onChange, hint }: { id: string; label: string; value: number | null | undefined; onChange: (value: number | null) => void; hint?: string }) {
+  return <Field id={id} label={label} hint={hint}><div className="relative"><span className="absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground">$</span><Input id={id} inputMode="numeric" className="h-14 text-base pl-8 tabular-nums" placeholder="0" value={value === null || value === undefined ? '' : value.toLocaleString('en-AU')} onChange={e => { const digits = e.target.value.replace(/\D/g, '').slice(0, 10); onChange(digits ? Number(digits) : null); }} /></div></Field>;
+}
+function Whole({ id, label, value, onChange, max }: { id: string; label: string; value: number | null | undefined; onChange: (value: number | null) => void; max: number }) {
+  return <Field id={id} label={label}><Input id={id} inputMode="numeric" className="h-14 text-base" value={value ?? ''} onChange={e => { const digits = e.target.value.replace(/\D/g, '').slice(0, 2); onChange(digits ? Math.min(max, Number(digits)) : null); }} /></Field>;
+}
+function Chips({ label, options, value, onChange }: { label: string; options: readonly (readonly [string, string])[]; value?: string; onChange: (value: string) => void }) {
+  return <div className="space-y-2" role="radiogroup" aria-label={label}><p className="text-sm font-medium">{label}</p><div className="flex flex-wrap gap-2">{options.map(([key, text]) => <button key={key} type="button" role="radio" aria-checked={value === key} onClick={() => onChange(key)} className={`min-h-12 px-5 rounded-full border text-sm font-medium transition-colors ${value === key ? 'bg-primary text-primary-foreground border-primary' : 'bg-background border-input hover:bg-muted'}`}>{text}</button>)}</div></div>;
+}
+/** Month + year pickers using native selects, which are fastest on phones. */
+function MonthField({ id, label, value, onChange, today }: { id: string; label: string; value: string; onChange: (value: string) => void; today: string }) {
+  const [month, setMonth] = useState(value.slice(5, 7)); const [year, setYear] = useState(value.slice(0, 4));
+  useEffect(() => { if (value) { setMonth(value.slice(5, 7)); setYear(value.slice(0, 4)); } }, [value]);
+  const thisYear = Number(today.slice(0, 4));
+  const set = (m: string, y: string) => { setMonth(m); setYear(y); onChange(m && y ? `${y}-${m}` : ''); };
+  return <div className="space-y-2"><p className="text-sm font-medium" id={`${id}-label`}>{label}</p><div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-2">
+    <select id={`${id}-month`} aria-label={`${label} month`} className={selectClass} value={month} onChange={e => set(e.target.value, year)}><option value="">Month</option>{MONTHS.map((name, i) => <option key={name} value={String(i + 1).padStart(2, '0')}>{name}</option>)}</select>
+    <select id={`${id}-year`} aria-label={`${label} year`} className={selectClass} value={year} onChange={e => set(month, e.target.value)}><option value="">Year</option>{Array.from({ length: 70 }, (_, i) => String(thisYear - i)).map(y => <option key={y} value={y}>{y}</option>)}</select>
+  </div></div>;
+}
+function Card({ title, onRemove, children }: { title: string; onRemove?: () => void; children: ReactNode }) {
+  return <div className="rounded-xl border border-border p-5 space-y-5"><div className="flex items-center justify-between gap-3 min-h-11"><h2 className="text-base font-semibold">{title}</h2>{onRemove && <Button type="button" variant="ghost" size="icon" className="h-11 w-11 text-muted-foreground" aria-label={`Remove ${title}`} onClick={onRemove}><Trash2 className="w-4 h-4" /></Button>}</div>{children}</div>;
+}
+const AddButton = ({ children, onClick }: { children: ReactNode; onClick: () => void }) => <Button type="button" variant="outline" className="w-full h-14 text-base gap-2 border-dashed" onClick={onClick}><Plus className="w-4 h-4" />{children}</Button>;
+function Coverage({ periods, today }: { periods: { from: string; to: string }[]; today: string }) {
+  const coverage = historyCoverage(periods, today); const years = Math.floor(coverage.months / 12); const months = coverage.months % 12;
+  return <div role="status" className={`rounded-lg p-4 text-sm ${coverage.ok ? 'bg-success/10 text-success' : 'bg-muted text-foreground'}`}>
+    {coverage.ok ? '3 years covered ✓' : <><p className="font-medium">{years} yr {months} mo of 3 years covered</p>{coverage.gaps.map(gap => <p key={gap.from} className="text-muted-foreground mt-1">Still needed: {gap.from}{gap.to !== gap.from ? ` – ${gap.to}` : ''}</p>)}</>}
+  </div>;
+}
+function update<T extends { id: string }>(list: T[], id: string, patch: Partial<T>) { return list.map(item => item.id === id ? { ...item, ...patch } : item); }
+
+export function AboutStep({ answers: a, change }: StepProps) {
+  return <><Heading eyebrow="About you" title="Let’s start with you." />
+    <div className="space-y-5">
+      <Text id="first_name" label="First name" autoComplete="given-name" maxLength={100} value={a.first_name} onChange={v => change({ first_name: v })} />
+      <Text id="last_name" label="Last name" autoComplete="family-name" maxLength={100} value={a.last_name} onChange={v => change({ last_name: v })} />
+      <Text id="dob" label="Date of birth" type="date" autoComplete="bday" max="2015-12-31" value={a.dob} onChange={v => change({ dob: v })} />
+      <Text id="email" label="Email" type="email" autoComplete="email" maxLength={254} value={a.email} onChange={v => change({ email: v })} />
+      <Text id="phone" label="Mobile" type="tel" autoComplete="tel" maxLength={30} value={a.phone} onChange={v => change({ phone: v })} />
+      <Chips label="Marital status" options={MARITAL} value={a.marital_status} onChange={v => change({ marital_status: v })} />
+    </div></>;
+}
+
+export function AddressStep({ answers: a, change, today }: StepProps) {
+  const list = a.addresses?.length ? a.addresses : [{ id: 'current', address: '', living: '', from: '', to: '' }];
+  const set = (id: string, patch: Partial<FactFindAddress>) => change({ addresses: update(list, id, patch) });
+  return <><Heading eyebrow="Address history" title="Where have you lived?" hint="We need the last 3 years. Start with where you live now." />
+    <div className="space-y-5">
+      {list.map((item, i) => <Card key={item.id} title={i === 0 ? 'Current address' : `Previous address ${i}`} onRemove={i === 0 ? undefined : () => change({ addresses: list.filter(x => x.id !== item.id) })}>
+        <Text id={`address-${item.id}`} label="Address" autoComplete={i === 0 ? 'street-address' : 'off'} maxLength={300} placeholder="Street, suburb, state, postcode" value={item.address} onChange={v => set(item.id, { address: v })} />
+        <Chips label="Do you own, rent or board?" options={LIVING} value={item.living} onChange={v => set(item.id, { living: v })} />
+        <MonthField id={`address-from-${item.id}`} label="Moved in" value={item.from} today={today} onChange={v => set(item.id, { from: v })} />
+        {i > 0 && <MonthField id={`address-to-${item.id}`} label="Moved out" value={item.to} today={today} onChange={v => set(item.id, { to: v })} />}
+      </Card>)}
+      <Coverage periods={list} today={today} />
+      <AddButton onClick={() => change({ addresses: [...list, { id: newId(), address: '', living: '', from: '', to: list[list.length - 1].from }] })}>Add a previous address</AddButton>
+    </div></>;
+}
+
+const blankJob = (id: string): FactFindJob => ({ id, type: '', employer: '', role: '', abn: '', years_trading: null, from: '', to: '', base_income: null, other_income: null });
+export function EmploymentStep({ answers: a, change, today }: StepProps) {
+  const list = a.jobs?.length ? a.jobs : [blankJob('current')];
+  const set = (id: string, patch: Partial<FactFindJob>) => change({ jobs: update(list, id, patch) });
+  return <><Heading eyebrow="Employment & income" title="What do you do for work?" hint="We need the last 3 years. Start with your current job. If you had a break between jobs, add it as “Not working”." />
+    <div className="space-y-5">
+      {list.map((job, i) => { const self = job.type === 'self_employed'; const working = job.type !== 'not_working'; return <Card key={job.id} title={i === 0 ? 'Current employment' : `Previous employment ${i}`} onRemove={i === 0 ? undefined : () => change({ jobs: list.filter(x => x.id !== job.id) })}>
+        <Chips label="Employment type" options={JOB_TYPES} value={job.type} onChange={v => set(job.id, { type: v })} />
+        {working && <Text id={`employer-${job.id}`} label={self ? 'Business name' : 'Employer'} autoComplete="organization" value={job.employer} onChange={v => set(job.id, { employer: v })} />}
+        {working && <Text id={`role-${job.id}`} label={self ? 'Your role (optional)' : 'Role'} autoComplete="organization-title" value={job.role} onChange={v => set(job.id, { role: v })} />}
+        {self && <Text id={`abn-${job.id}`} label="ABN" inputMode="numeric" maxLength={14} placeholder="11 digits" value={job.abn} onChange={v => set(job.id, { abn: v.replace(/[^\d ]/g, '') })} />}
+        {self && <Whole id={`years-${job.id}`} label="Years trading" max={99} value={job.years_trading} onChange={v => set(job.id, { years_trading: v })} />}
+        <MonthField id={`job-from-${job.id}`} label={working ? 'Started' : 'From'} value={job.from} today={today} onChange={v => set(job.id, { from: v })} />
+        {i > 0 && <MonthField id={`job-to-${job.id}`} label={working ? 'Finished' : 'To'} value={job.to} today={today} onChange={v => set(job.id, { to: v })} />}
+        {i === 0 && working && <Money id="base-income" label={self ? 'Yearly income before tax' : 'Yearly base income before tax'} value={job.base_income} onChange={v => set(job.id, { base_income: v })} />}
+        {i === 0 && <Money id="other-income" label="Other yearly income (optional)" hint="Bonuses, overtime, rent, government payments." value={job.other_income} onChange={v => set(job.id, { other_income: v })} />}
+      </Card>; })}
+      <Coverage periods={list} today={today} />
+      <AddButton onClick={() => change({ jobs: [...list, { ...blankJob(newId()), to: list[list.length - 1].from }] })}>Add previous employment</AddButton>
+    </div></>;
+}
+
+export function DependantsStep({ answers: a, change }: StepProps) {
+  const count = a.dependants ?? null; const ages = a.dependant_ages ?? [];
+  const setCount = (next: number) => change({ dependants: next, dependant_ages: Array.from({ length: next }, (_, i) => ages[i] ?? null) });
+  return <><Heading eyebrow="Dependants" title="Does anyone depend on you financially?" hint="Usually children under 18 who live with you." />
+    <div className="space-y-6">
+      <div className="space-y-2" role="radiogroup" aria-label="Number of dependants"><p className="text-sm font-medium">How many dependants?</p><div className="grid grid-cols-4 gap-2">{[0, 1, 2, 3, 4, 5, 6, 7].map(n => <button key={n} type="button" role="radio" aria-checked={count === n} onClick={() => setCount(n)} className={`h-14 rounded-xl border text-base font-medium ${count === n ? 'bg-primary text-primary-foreground border-primary' : 'bg-background border-input hover:bg-muted'}`}>{n === 0 ? 'None' : n}</button>)}</div></div>
+      {!!count && <div className="grid grid-cols-2 gap-4">{ages.map((age, i) => <Whole key={i} id={`dependant-age-${i}`} label={`Age of dependant ${i + 1}`} max={99} value={age} onChange={v => change({ dependant_ages: ages.map((x, j) => j === i ? v : x) })} />)}</div>}
+    </div></>;
+}
+
+export function PositionStep({ answers: a, change }: StepProps) {
+  const properties = a.properties ?? []; const vehicles = a.vehicles ?? []; const debts = a.liabilities ?? []; const totals = positionTotals(a);
+  const setProperty = (id: string, patch: Partial<FactFindProperty>) => change({ properties: update(properties, id, patch) });
+  const setVehicle = (id: string, patch: Partial<FactFindVehicle>) => change({ vehicles: update(vehicles, id, patch) });
+  const setDebt = (id: string, patch: Partial<FactFindLiability>) => change({ liabilities: update(debts, id, patch) });
+  return <><Heading eyebrow="Assets & liabilities" title="What do you own and owe?" hint="Best estimates are fine. Leave anything that doesn’t apply blank." />
+    <div className="space-y-5">
+      <h2 className="text-lg font-semibold pt-2">What you own</h2>
+      {properties.map((p, i) => <Card key={p.id} title={`Property ${i + 1}`} onRemove={() => change({ properties: properties.filter(x => x.id !== p.id) })}>
+        <Text id={`property-address-${p.id}`} label="Address" maxLength={300} value={p.address} onChange={v => setProperty(p.id, { address: v })} />
+        <Money id={`property-value-${p.id}`} label="Estimated value" value={p.value} onChange={v => setProperty(p.id, { value: v })} />
+        <Money id={`property-loan-${p.id}`} label="Loan balance" hint="Leave blank if there’s no loan." value={p.loan} onChange={v => setProperty(p.id, { loan: v })} />
+      </Card>)}
+      <AddButton onClick={() => change({ properties: [...properties, { id: newId(), address: '', value: null, loan: null }] })}>Add a property</AddButton>
+      <Money id="super-balance" label="Super balance" value={a.super_balance} onChange={v => change({ super_balance: v })} />
+      <Money id="savings" label="Savings" hint="Total across your bank accounts." value={a.savings} onChange={v => change({ savings: v })} />
+      {vehicles.map((v, i) => <Card key={v.id} title={`Vehicle ${i + 1}`} onRemove={() => change({ vehicles: vehicles.filter(x => x.id !== v.id) })}>
+        <Text id={`vehicle-description-${v.id}`} label="Make, model and year" value={v.description} onChange={value => setVehicle(v.id, { description: value })} />
+        <Money id={`vehicle-value-${v.id}`} label="Estimated value" value={v.value} onChange={value => setVehicle(v.id, { value })} />
+      </Card>)}
+      <AddButton onClick={() => change({ vehicles: [...vehicles, { id: newId(), description: '', value: null }] })}>Add a vehicle</AddButton>
+      <h2 className="text-lg font-semibold pt-4">What you owe</h2>
+      <p className="text-sm text-muted-foreground">Credit cards, car and personal loans, HECS. Don’t repeat home loans you entered against a property above.</p>
+      {debts.map((l, i) => <Card key={l.id} title={`Debt ${i + 1}`} onRemove={() => change({ liabilities: debts.filter(x => x.id !== l.id) })}>
+        <Chips label="Type" options={LIABILITY_TYPES} value={l.type} onChange={v => setDebt(l.id, { type: v })} />
+        <Text id={`debt-lender-${l.id}`} label="Lender" value={l.lender} onChange={v => setDebt(l.id, { lender: v })} />
+        <Money id={`debt-balance-${l.id}`} label="Balance owing" value={l.balance} onChange={v => setDebt(l.id, { balance: v })} />
+        <Money id={`debt-limit-${l.id}`} label={l.type === 'credit_card' ? 'Card limit' : 'Limit (if any)'} value={l.limit} onChange={v => setDebt(l.id, { limit: v })} />
+        <Money id={`debt-repayment-${l.id}`} label="Monthly repayment" value={l.repayment} onChange={v => setDebt(l.id, { repayment: v })} />
+      </Card>)}
+      <AddButton onClick={() => change({ liabilities: [...debts, { id: newId(), type: '', lender: '', balance: null, limit: null, repayment: null }] })}>Add a debt</AddButton>
+      <dl className="rounded-xl bg-muted/60 p-5 space-y-3 text-sm" aria-label="Totals">
+        <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Total assets</dt><dd className="font-medium text-success tabular-nums" data-testid="total-assets">{money(totals.assets)}</dd></div>
+        <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Total liabilities</dt><dd className="font-medium text-destructive tabular-nums" data-testid="total-liabilities">{money(totals.liabilities)}</dd></div>
+        <div className="flex justify-between gap-4 border-t border-border pt-3"><dt className="font-medium">Net position</dt><dd className="font-semibold tabular-nums" data-testid="net-position">{money(totals.net)}</dd></div>
+        <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Monthly repayments</dt><dd className="tabular-nums">{money(totals.repayments)}</dd></div>
+      </dl>
+    </div></>;
+}
+
+export function ReviewStep({ answers: a, change, today, onEdit }: StepProps & { onEdit: (step: number) => void }) {
+  return <><Heading eyebrow="Review & sign" title="Check your answers." hint="Tap Edit to change anything. Once you sign, your answers are locked." />
+    <FactFindSummary answers={a} onEdit={onEdit} />
+    <div className="border-t border-border pt-6 space-y-5">
+      <label className="flex items-start gap-3 min-h-12 cursor-pointer"><Checkbox className="h-6 w-6 mt-0.5 shrink-0" aria-label="Declaration" checked={a.declaration ?? false} onCheckedChange={v => change({ declaration: v === true })} /><span className="text-sm leading-6">{DECLARATION}</span></label>
+      <Text id="signature_name" label="Your full name" autoComplete="name" placeholder="Type your full name" hint="Typing your name acts as your signature." value={a.signature_name} onChange={v => change({ signature_name: v })} />
+      <div className="flex justify-between text-sm"><span className="text-muted-foreground">Date</span><span className="font-medium">{today.split('-').reverse().join('/')}</span></div>
+    </div></>;
+}

@@ -46,6 +46,7 @@ import { SectionCard } from '@/components/lead/SectionCard';
 import { FormAnswersCard } from '@/components/lead/FormAnswersCard';
 import { SimpleLeadCard } from '@/components/lead/SimpleLeadCard';
 import { DealRevenueSummary } from '@/components/lead/DealRevenueSummary';
+import { DealFactFindCard } from '@/components/standalone-fact-find/DealFactFindCard';
 import { buildStageChoices, currentStageChoice } from '@/lib/crmDashboardGroups';
 import { ClientFileTabs, type ClientFileTab } from '@/components/lead/tabs/ClientFileTabs';
 import { FundingPositionTab } from '@/components/lead/tabs/FundingPositionTab';
@@ -1255,7 +1256,7 @@ export function LeadDetailSheet({
           <SheetHeader className="sr-only"><SheetTitle>{lead.first_name} {lead.last_name}</SheetTitle></SheetHeader>
           <SimpleLeadCard
             key={lead.id}
-            revenue={<DealRevenueSummary leadId={lead.id} loanAmount={lead.loan_amount} mandateFee={lead.mandate_fee ?? 0} isPreviewMode={isPreviewMode} onSaved={fields => onLeadChange({ ...lead, ...fields })} />}
+            revenue={<><DealRevenueSummary leadId={lead.id} loanAmount={lead.loan_amount} mandateFee={lead.mandate_fee ?? 0} isPreviewMode={isPreviewMode} onSaved={fields => onLeadChange({ ...lead, ...fields })} /><DealFactFindCard leadId={lead.id} isPreviewMode={isPreviewMode} /></>}
             name={lead.opportunity_name || `${lead.first_name} ${lead.last_name}`.trim()}
             onRename={v => onLeadChange?.({ ...lead, opportunity_name: v })}
             onRenameCommit={async v => {
@@ -1426,6 +1427,7 @@ export function LeadDetailSheet({
         </div>
 
         <DealRevenueSummary key={lead.id} leadId={lead.id} loanAmount={lead.loan_amount} mandateFee={lead.mandate_fee ?? 0} isPreviewMode={isPreviewMode} onSaved={fields => onLeadChange({ ...lead, ...fields })} />
+        <DealFactFindCard key={`fact-find-${lead.id}`} leadId={lead.id} isPreviewMode={isPreviewMode} />
         <ClientFileTabs
           value={activeTab}
           onChange={setActiveTab}

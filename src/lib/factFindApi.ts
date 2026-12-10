@@ -8,5 +8,5 @@ export async function factFindCall(body: unknown) {
   }
   return data;
 }
-export type FactFindAnswers = { privacy?: boolean; credit?: boolean; typed_name?: string; first_name?: string; last_name?: string; email?: string; phone?: string };
+export type { FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
 export type FactFindLegal = { business_name: string; privacy_url: string; credit_guide_url: string; privacy_summary: string; privacy_version: string; approved: boolean };

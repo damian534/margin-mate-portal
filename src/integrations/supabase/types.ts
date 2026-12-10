@@ -1417,6 +1417,7 @@ export type Database = {
         Row: {
           answers: NonNullable<Json>
           current_step: number
+          declaration_text: string | null
           display_order: number
           email: string
           fact_find_id: string
@@ -1424,6 +1425,10 @@ export type Database = {
           name: string
           phone: string
           revision: number
+          signature_ip: string | null
+          signature_name: string | null
+          signature_user_agent: string | null
+          signed_at: string | null
           source_applicant_id: string | null
           updated_at: string
         }
@@ -1431,6 +1436,7 @@ export type Database = {
         Insert: {
           answers?: NonNullable<Json>
           current_step?: number
+          declaration_text?: string | null
           display_order?: number
           email?: string
           fact_find_id: string
@@ -1438,12 +1444,17 @@ export type Database = {
           name?: string
           phone?: string
           revision?: number
+          signature_ip?: string | null
+          signature_name?: string | null
+          signature_user_agent?: string | null
+          signed_at?: string | null
           source_applicant_id?: string | null
           updated_at?: string
         }
         Update: {
           answers?: NonNullable<Json>
           current_step?: number
+          declaration_text?: string | null
           display_order?: number
           email?: string
           fact_find_id?: string
@@ -1451,6 +1462,10 @@ export type Database = {
           name?: string
           phone?: string
           revision?: number
+          signature_ip?: string | null
+          signature_name?: string | null
+          signature_user_agent?: string | null
+          signed_at?: string | null
           source_applicant_id?: string | null
           updated_at?: string
         }
@@ -3875,6 +3890,18 @@ export type Database = {
           _applicant_id: string
           _revision: number
           _step: number
+        }
+        Returns: boolean
+      }
+      fact_find_sign: {
+        Args: {
+          _answers: Json
+          _applicant_id: string
+          _declaration: string
+          _ip: string
+          _name: string
+          _revision: number
+          _user_agent: string
         }
         Returns: boolean
       }
