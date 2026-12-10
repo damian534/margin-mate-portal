@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, assetLoans, labelOf, loanAnswer, monthLabel, positionTotals, type FactFindAnswers } from '../../../supabase/functions/_shared/factFindAnswers';
+import { JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, assetLoans, bankAccounts, labelOf, liabilityKind, liabilityType, loanAnswer, monthLabel, positionTotals, type FactFindAnswers } from '../../../supabase/functions/_shared/factFindAnswers';
 
 export const money = (value?: number | null) => (value ?? 0).toLocaleString('en-AU', { style: 'currency', currency: 'AUD', maximumFractionDigits: 0 });
 const date = (value?: string) => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? value!.split('-').reverse().join('/') : '—';
@@ -45,11 +45,14 @@ export function FactFindSummary({ answers: a, onEdit, flag }: { answers: FactFin
     </Section>
     <Section title="Assets & liabilities" step={5} onEdit={onEdit}>
       {(a.properties ?? []).map(p => <Item key={p.id} title={p.address} lines={[`Value ${money(p.value)} · ${loanAnswer(p) === 'yes' ? 'Has a loan' : 'No loan'}`]} />)}
-      <Row label="Super" value={money(a.super_balance)} />
-      <Row label="Savings" value={money(a.savings)} />
+      {(a.super_balance ?? null) !== null && <Row label="Super" value={money(a.super_balance)} />}
+      {bankAccounts(a).map((x, i) => <Row key={x.id} label={x.institution || `Bank account ${i + 1}`} value={money(x.balance)} />)}
+      {(a.shares ?? []).map(x => <Row key={x.id} label={x.description || 'Shares / investments'} value={money(x.value)} />)}
+      {(a.home_contents ?? null) !== null && <Row label="Home contents" value={money(a.home_contents)} />}
+      {(a.other_assets ?? []).map(x => <Row key={x.id} label={x.description || 'Other asset'} value={money(x.value)} />)}
       {(a.vehicles ?? []).map(v => <Item key={v.id} title={v.description || 'Vehicle'} lines={[`Value ${money(v.value)} · ${loanAnswer(v) === 'yes' ? 'Has a loan' : 'No loan'}`]} />)}
       {assetLoans(a).map(l => <div key={l.id} data-testid="summary-linked-loan"><Item title={[l.kind, l.lender].filter(Boolean).join(' · ')} lines={[`Linked to ${l.linkedTo}`, [`Balance ${money(l.balance)}`, l.repayment !== null && `${money(l.repayment)} a month`].filter(Boolean).join(' · ')]} /></div>)}
-      {(a.liabilities ?? []).map(l => <Item key={l.id} title={[labelOf(LIABILITY_TYPES, l.type), l.lender].filter(Boolean).join(' · ')} lines={[[`Balance ${money(l.balance)}`, l.limit !== null && `Limit ${money(l.limit)}`, l.repayment !== null && `${money(l.repayment)} a month`].filter(Boolean).join(' · ')]} />)}
+      {(a.liabilities ?? []).map(l => <Item key={l.id} title={[labelOf(LIABILITY_TYPES, liabilityType(l.type)), l.lender].filter(Boolean).join(' · ')} lines={[[liabilityKind(liabilityType(l.type)) !== 'payment' && `Balance ${money(l.balance)}`, l.limit !== null && `Limit ${money(l.limit)}`, l.repayment !== null && `${money(l.repayment)} a month`].filter(Boolean).join(' · ')]} />)}
       <div className="rounded-lg bg-muted/60 p-4 space-y-2">
         <Row label="Total assets" value={<span className="font-medium text-success">{money(totals.assets)}</span>} />
         <Row label="Total liabilities" value={<span className="font-medium text-destructive">{money(totals.liabilities)}</span>} />

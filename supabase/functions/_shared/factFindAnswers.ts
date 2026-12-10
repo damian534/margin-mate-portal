@@ -10,6 +10,8 @@ export type FactFindJob = { id: string; type: string; employer: string; role: st
 type AssetLoan = { has_loan?: string; loan_repayment?: number | null; loan_lender?: string };
 export type FactFindProperty = { id: string; address: string; value: number | null; loan: number | null } & AssetLoan;
 export type FactFindVehicle = { id: string; description: string; value: number | null; loan?: number | null } & AssetLoan;
+export type FactFindAccount = { id: string; institution: string; balance: number | null };
+export type FactFindValued = { id: string; description: string; value: number | null };
 export type FactFindLiability = { id: string; type: string; lender: string; balance: number | null; limit: number | null; repayment: number | null };
 export type FactFindAnswers = {
   privacy?: boolean; credit?: boolean; typed_name?: string;
@@ -17,7 +19,12 @@ export type FactFindAnswers = {
   addresses?: FactFindAddress[];
   jobs?: FactFindJob[];
   dependants?: number | null; dependant_ages?: (number | null)[];
-  properties?: FactFindProperty[]; super_balance?: number | null; savings?: number | null; vehicles?: FactFindVehicle[];
+  properties?: FactFindProperty[]; super_balance?: number | null; vehicles?: FactFindVehicle[];
+  /** Total savings as one figure — how it was asked before bank accounts could be listed one by one. Read through `bankAccounts`. */
+  savings?: number | null;
+  accounts?: FactFindAccount[]; shares?: FactFindValued[]; home_contents?: number | null; other_assets?: FactFindValued[];
+  /** Asset bubbles the client tapped that hold a single figure ('super', 'contents'); list types are selected by having an entry. */
+  asset_types?: string[];
   liabilities?: FactFindLiability[];
   declaration?: boolean; signature_name?: string;
   /** Main applicant only: 'none' | 'link' | 'enter' — whether anyone is applying with them. */
@@ -34,7 +41,28 @@ export const DECLARATION = 'I declare that the information I have provided in th
 export const MARITAL = [['single', 'Single'], ['married', 'Married'], ['de_facto', 'De facto'], ['separated', 'Separated'], ['divorced', 'Divorced'], ['widowed', 'Widowed']] as const;
 export const LIVING = [['own', 'Own'], ['rent', 'Rent'], ['board', 'Board']] as const;
 export const JOB_TYPES = [['full_time', 'Full-time'], ['part_time', 'Part-time'], ['casual', 'Casual'], ['contract', 'Contract'], ['self_employed', 'Self-employed'], ['not_working', 'Not working']] as const;
-export const LIABILITY_TYPES = [['credit_card', 'Credit card'], ['personal_loan', 'Personal loan'], ['car_loan', 'Car loan'], ['hecs', 'HECS / HELP'], ['bnpl', 'Buy now, pay later'], ['other', 'Other']] as const;
+export const ASSET_TYPES = [['property', 'Property'], ['vehicle', 'Vehicle'], ['savings', 'Savings / bank accounts'], ['super', 'Superannuation'], ['shares', 'Shares / investments'], ['contents', 'Home contents'], ['other', 'Other asset']] as const;
+/** The liability types clients choose from, in the groups and order the brokerage uses. */
+export const LIABILITY_GROUPS = [
+  ['Government / Tax', [['ato_centrelink_debt', 'ATO Centrelink Debt'], ['outstanding_tax', 'Outstanding Tax']]],
+  ['Card', [['charge_card', 'Charge Card'], ['credit_card', 'Credit Card'], ['store_card', 'Store Card']]],
+  ['Other', [['commercial_bill', 'Commercial bill'], ['contingent_liability', 'Contingent Liability'], ['child_maintenance', 'Court Ruled Child Maintenance'], ['court_other_debt', 'Court Ruled Other Debt'], ['hire_purchase', 'Hire Purchase'], ['lease', 'Lease'], ['line_of_credit', 'Line of Credit'], ['loan_as_guarantor', 'Loan as Guarantor'], ['other', 'Other'], ['loan', 'Loan'], ['overdraft', 'Overdraft'], ['mortgage', 'Mortgage'], ['bnpl', 'Buy Now Pay Later']]],
+  ['Student', [['student_loan', 'Student Loan']]],
+  ['Maintenance', [['maintenance', 'Maintenance']]],
+  ['Personal Loan', [['personal_loan', 'Personal Loan']]],
+  ['Car Loan', [['car_loan', 'Car Loan']]],
+] as const;
+/** Every liability label by key; 'hecs' is how student loans were saved before the list changed. */
+export const LIABILITY_TYPES: readonly (readonly [string, string])[] = [...LIABILITY_GROUPS.flatMap(group => group[1] as readonly (readonly [string, string])[]), ['hecs', 'Student Loan']];
+const CARD_TYPES = ['charge_card', 'credit_card', 'store_card']; const PAYMENT_TYPES = ['maintenance', 'child_maintenance'];
+/** What a liability of this type captures: cards a limit and balance, ongoing payments an amount, everything else a balance and repayment. */
+export const liabilityKind = (type?: string): 'card' | 'payment' | 'loan' => CARD_TYPES.includes(type ?? '') ? 'card' : PAYMENT_TYPES.includes(type ?? '') ? 'payment' : 'loan';
+/** A saved liability's type, with anything unrecognised treated as Other so it is never lost. */
+export const liabilityType = (type?: string) => type === 'hecs' ? 'student_loan' : LIABILITY_TYPES.some(t => t[0] === type) ? type! : 'other';
+/** Bank accounts one by one; a single savings total saved earlier reads as one account. */
+export function bankAccounts(a: FactFindAnswers): FactFindAccount[] {
+  return a.accounts ?? ((a.savings ?? null) !== null ? [{ id: 'savings', institution: '', balance: a.savings ?? null }] : []);
+}
 export const JOINT = [['none', 'No, just me'], ['link', 'Send them their own link'], ['enter', 'I’ll enter their details for them']] as const;
 export const PARTNER_FLAG = 'Entered by partner — must personally review and sign';
 /** The only answers one applicant may enter on behalf of another. Assets, the declaration and the signature are never included. */
@@ -91,13 +119,14 @@ export function assetLoans(a: FactFindAnswers): LinkedLoan[] {
   const row = (asset: 'property' | 'vehicle', kind: string, fallback: string, x: { id: string; has_loan?: string; loan?: number | null; loan_repayment?: number | null; loan_lender?: string }, name: string): LinkedLoan[] =>
     loanAnswer(x) === 'yes' ? [{ id: `${asset}-${x.id}`, asset, kind, linkedTo: name.trim() || fallback, lender: (x.loan_lender ?? '').trim(), balance: x.loan ?? null, repayment: x.loan_repayment ?? null }] : [];
   return [
-    ...(a.properties ?? []).flatMap((p, i) => row('property', 'Property loan', `Property ${i + 1}`, p, p.address ?? '')),
-    ...(a.vehicles ?? []).flatMap((v, i) => row('vehicle', 'Vehicle loan', `Vehicle ${i + 1}`, v, v.description ?? '')),
+    ...(a.properties ?? []).flatMap((p, i) => row('property', 'Mortgage', `Property ${i + 1}`, p, p.address ?? '')),
+    ...(a.vehicles ?? []).flatMap((v, i) => row('vehicle', 'Car Loan', `Vehicle ${i + 1}`, v, v.description ?? '')),
   ];
 }
 export function positionTotals(a: FactFindAnswers) {
   const linked = assetLoans(a);
-  const assets = sum((a.properties ?? []).map(p => p.value)) + (a.super_balance ?? 0) + (a.savings ?? 0) + sum((a.vehicles ?? []).map(v => v.value));
+  const assets = sum((a.properties ?? []).map(p => p.value)) + (a.super_balance ?? 0) + sum(bankAccounts(a).map(x => x.balance)) + sum((a.vehicles ?? []).map(v => v.value))
+    + sum((a.shares ?? []).map(x => x.value)) + (a.home_contents ?? 0) + sum((a.other_assets ?? []).map(x => x.value));
   const liabilities = sum(linked.map(l => l.balance)) + sum((a.liabilities ?? []).map(l => l.balance));
   return { assets, liabilities, net: assets - liabilities, repayments: sum(linked.map(l => l.repayment)) + sum((a.liabilities ?? []).map(l => l.repayment)) };
 }
@@ -184,9 +213,17 @@ export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday
     };
     (a.properties ?? []).forEach((p, i) => loanIssues('property', p, i + 1));
     (a.vehicles ?? []).forEach((v, i) => loanIssues('vehicle', v, i + 1));
-    (a.liabilities ?? []).forEach((l, i) => {
-      if (!labelOf(LIABILITY_TYPES, l.type)) add(`debt-type-${l.id}`, `Choose the type for debt ${i + 1}, or remove it.`);
-      else if (l.type === 'credit_card' ? l.limit === null : l.balance === null) add(l.type === 'credit_card' ? `debt-limit-${l.id}` : `debt-balance-${l.id}`, `Enter the ${l.type === 'credit_card' ? 'card limit' : 'balance owing'} for debt ${i + 1}.`);
+    const picked = a.asset_types ?? [];
+    bankAccounts(a).forEach((x, i) => { if (x.balance === null) add(`account-balance-${x.id}`, `Enter the balance for bank account ${i + 1}, or remove it.`); });
+    if (picked.includes('super') && (a.super_balance ?? null) === null) add('super-balance', 'Enter your super balance, or untick Superannuation.');
+    (a.shares ?? []).forEach((x, i) => { if (x.value === null) add(`share-value-${x.id}`, `Enter the value of shares / investments ${i + 1}, or remove it.`); });
+    if (picked.includes('contents') && (a.home_contents ?? null) === null) add('home-contents', 'Enter the value of your home contents, or untick Home contents.');
+    (a.other_assets ?? []).forEach((x, i) => { if (!filled(x.description) || x.value === null) add(filled(x.description) ? `other-value-${x.id}` : `other-description-${x.id}`, `Enter what other asset ${i + 1} is and its value, or remove it.`); });
+    (a.liabilities ?? []).forEach(l => {
+      const kind = liabilityKind(liabilityType(l.type)); const name = labelOf(LIABILITY_TYPES, liabilityType(l.type));
+      if (kind === 'card' && l.limit === null) add(`debt-limit-${l.id}`, `Enter the card limit for your ${name}, or remove it.`);
+      else if (kind === 'payment' && l.repayment === null) add(`debt-repayment-${l.id}`, `Enter the monthly amount for ${name}, or remove it.`);
+      else if (kind === 'loan' && l.balance === null) add(`debt-balance-${l.id}`, `Enter the balance owing for your ${name}, or remove it.`);
     });
   }
   if (step === 6) {

@@ -1,6 +1,6 @@
 // The content of an applicant's signed answer pack, as plain sections of label/value rows.
 // Dependency-free so the PDF writer and the tests share one definition of what the pack says.
-import { JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, assetLoans, labelOf, loanAnswer, monthLabel, positionTotals, type FactFindAnswers } from './factFindAnswers.ts';
+import { JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, assetLoans, bankAccounts, labelOf, liabilityKind, liabilityType, loanAnswer, monthLabel, positionTotals, type FactFindAnswers } from './factFindAnswers.ts';
 
 export type PackSection = { title: string; rows: [string, string][] };
 export type PackMeta = {
@@ -34,14 +34,18 @@ export function factFindPack(a: FactFindAnswers, meta: PackMeta): PackSection[] 
     {
       title: 'Assets', rows: [
         ...(a.properties ?? []).map((p, i) => row(`Property ${i + 1}`, join([p.address, `Value ${money(p.value)}`, loanAnswer(p) === 'yes' ? 'Has a loan' : 'No loan']))),
-        row('Super', money(a.super_balance)), row('Savings', money(a.savings)),
+        row('Super', money(a.super_balance)),
+        ...bankAccounts(a).map((x, i) => row(`Bank account ${i + 1}`, join([x.institution, money(x.balance)]))),
+        ...(a.shares ?? []).map((x, i) => row(`Shares / investments ${i + 1}`, join([x.description, money(x.value)]))),
+        ...((a.home_contents ?? null) !== null ? [row('Home contents', money(a.home_contents))] : []),
+        ...(a.other_assets ?? []).map((x, i) => row(`Other asset ${i + 1}`, join([x.description, money(x.value)]))),
         ...(a.vehicles ?? []).map((v, i) => row(`Vehicle ${i + 1}`, join([v.description, `Value ${money(v.value)}`, loanAnswer(v) === 'yes' ? 'Has a loan' : 'No loan']))),
       ],
     },
     {
       title: 'Liabilities', rows: [
         ...loans.map(l => row(l.kind, join([l.lender, `Linked to ${l.linkedTo}`, `Balance ${money(l.balance)}`, l.repayment !== null && `${money(l.repayment)} a month`]))),
-        ...(a.liabilities ?? []).map(l => row(labelOf(LIABILITY_TYPES, l.type) || 'Debt', join([l.lender, `Balance ${money(l.balance)}`, l.limit !== null && `Limit ${money(l.limit)}`, l.repayment !== null && `${money(l.repayment)} a month`]))),
+        ...(a.liabilities ?? []).map(l => row(labelOf(LIABILITY_TYPES, liabilityType(l.type)) || 'Debt', join([l.lender, liabilityKind(liabilityType(l.type)) !== 'payment' && `Balance ${money(l.balance)}`, l.limit !== null && `Limit ${money(l.limit)}`, l.repayment !== null && `${money(l.repayment)} a month`]))),
         ...(!loans.length && !(a.liabilities ?? []).length ? [row('Debts', 'None listed')] : []),
       ],
     },

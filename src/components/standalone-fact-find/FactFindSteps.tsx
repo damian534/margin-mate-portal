@@ -3,7 +3,7 @@ import { Check, MapPin, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { DECLARATION, JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, YES_NO, assetLoans, historyCoverage, loanAnswer, positionTotals, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle } from '../../../supabase/functions/_shared/factFindAnswers';
+import { ASSET_TYPES, DECLARATION, JOB_TYPES, LIABILITY_GROUPS, LIVING, MARITAL, YES_NO, assetLoans, bankAccounts, historyCoverage, liabilityKind, liabilityType, loanAnswer, positionTotals, type FactFindAccount, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle } from '../../../supabase/functions/_shared/factFindAnswers';
 import { MAX_ADDRESS_INPUT, MIN_ADDRESS_INPUT } from '../../../supabase/functions/_shared/addressLookup';
 import { FactFindSummary, money } from './FactFindSummary';
 
@@ -198,43 +198,116 @@ function LoanFields<T extends { id: string; has_loan?: string; loan?: number | n
     </div>}
   </>;
 }
+/** A tap-to-select bubble: selected types show their entry fields below. */
+function Bubble({ label, selected, onClick }: { label: string; selected: boolean; onClick: () => void }) {
+  return <button type="button" aria-pressed={selected} onClick={onClick} className={`min-h-12 px-4 rounded-full border text-sm font-medium inline-flex items-center gap-1.5 text-left transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? 'bg-primary text-primary-foreground border-primary' : 'bg-background border-input hover:bg-muted'}`}>{selected && <Check className="w-4 h-4 shrink-0" />}{label}</button>;
+}
+const AddMore = ({ children, onClick }: { children: ReactNode; onClick: () => void }) => <Button type="button" variant="ghost" className="h-11 gap-2 text-primary px-2" onClick={onClick}><Plus className="w-4 h-4" />{children}</Button>;
+/** True when nothing has been typed into an entry yet, so removing it loses nothing. */
+const untouched = (entry: object) => Object.entries(entry).every(([key, value]) => key === 'id' || key === 'type' || key === 'has_loan' || value === '' || value === null || value === undefined);
+const showField = (id: string) => setTimeout(() => document.getElementById(id)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
+
 export function PositionStep({ answers: a, change }: StepProps) {
-  const properties = a.properties ?? []; const vehicles = a.vehicles ?? []; const debts = a.liabilities ?? []; const totals = positionTotals(a);
+  const properties = a.properties ?? []; const vehicles = a.vehicles ?? []; const debts = a.liabilities ?? []; const accounts = bankAccounts(a);
+  const shares = a.shares ?? []; const others = a.other_assets ?? []; const picked = a.asset_types ?? []; const totals = positionTotals(a);
   const setProperty = (id: string, patch: Partial<FactFindProperty>) => change({ properties: update(properties, id, patch) });
   const setVehicle = (id: string, patch: Partial<FactFindVehicle>) => change({ vehicles: update(vehicles, id, patch) });
   const setDebt = (id: string, patch: Partial<FactFindLiability>) => change({ liabilities: update(debts, id, patch) });
-  return <><Heading eyebrow="Assets & liabilities" title="What do you own and owe?" hint="Best estimates are fine. Leave anything that doesn’t apply blank." />
+  // Bank accounts replace the single savings figure the first time one is edited.
+  const setAccounts = (list: FactFindAccount[]) => change({ accounts: list, savings: null });
+  const newProperty = (loan = false): FactFindProperty => ({ id: newId(), address: '', value: null, loan: null, ...(loan ? { has_loan: 'yes' } : {}) });
+  const newVehicle = (loan = false): FactFindVehicle => ({ id: newId(), description: '', value: null, ...(loan ? { has_loan: 'yes' } : {}) });
+  const newDebt = (type: string): FactFindLiability => ({ id: newId(), type, lender: '', balance: null, limit: null, repayment: null });
+  const sure = (what: string, entries: object[]) => entries.every(untouched) || window.confirm(`Remove your ${what} details?`);
+
+  const assetOn: Record<string, boolean> = {
+    property: properties.length > 0, vehicle: vehicles.length > 0, savings: accounts.length > 0, shares: shares.length > 0, other: others.length > 0,
+    super: picked.includes('super') || (a.super_balance ?? null) !== null, contents: picked.includes('contents') || (a.home_contents ?? null) !== null,
+  };
+  const toggleAsset = (type: string, label: string) => {
+    const on = assetOn[type]; const without = picked.filter(x => x !== type);
+    if (type === 'property') { if (!on) change({ properties: [newProperty()] }); else if (sure(label, properties)) change({ properties: [] }); }
+    else if (type === 'vehicle') { if (!on) change({ vehicles: [newVehicle()] }); else if (sure(label, vehicles)) change({ vehicles: [] }); }
+    else if (type === 'savings') { if (!on) setAccounts([{ id: newId(), institution: '', balance: null }]); else if (sure(label, accounts)) setAccounts([]); }
+    else if (type === 'shares') { if (!on) change({ shares: [{ id: newId(), description: '', value: null }] }); else if (sure(label, shares)) change({ shares: [] }); }
+    else if (type === 'other') { if (!on) change({ other_assets: [{ id: newId(), description: '', value: null }] }); else if (sure(label, others)) change({ other_assets: [] }); }
+    else if (type === 'super') { if (!on) change({ asset_types: [...without, 'super'] }); else if (sure(label, [{ v: a.super_balance }])) change({ asset_types: without, super_balance: null }); }
+    else if (type === 'contents') { if (!on) change({ asset_types: [...without, 'contents'] }); else if (sure(label, [{ v: a.home_contents }])) change({ asset_types: without, home_contents: null }); }
+  };
+
+  const ofType = (type: string) => debts.filter(l => liabilityType(l.type) === type);
+  const mortgaged = properties.filter(p => loanAnswer(p) === 'yes'); const financed = vehicles.filter(v => loanAnswer(v) === 'yes');
+  // Mortgage and Car Loan are the loans entered against a property or vehicle, so they can never be listed twice.
+  const debtOn = (type: string) => type === 'mortgage' ? mortgaged.length > 0 : type === 'car_loan' ? financed.length > 0 || ofType(type).length > 0 : ofType(type).length > 0;
+  const noLoan = { has_loan: 'no', loan: null, loan_repayment: null, loan_lender: '' };
+  const toggleDebt = (type: string, label: string) => {
+    const on = debtOn(type);
+    if (type === 'mortgage') {
+      if (on) { if (window.confirm('Remove the loan from your property?')) change({ properties: properties.map(p => loanAnswer(p) === 'yes' ? { ...p, ...noLoan } : p) }); return; }
+      const target = properties.find(p => loanAnswer(p) !== 'yes') ?? newProperty(true);
+      change({ properties: properties.some(p => p.id === target.id) ? update(properties, target.id, { has_loan: 'yes' }) : [...properties, target] }); showField(`property-loan-${target.id}`);
+    } else if (type === 'car_loan') {
+      if (on) { if (window.confirm('Remove the loan from your vehicle?')) change({ vehicles: vehicles.map(v => loanAnswer(v) === 'yes' ? { ...v, ...noLoan } : v), liabilities: debts.filter(l => liabilityType(l.type) !== type) }); return; }
+      const target = vehicles.find(v => loanAnswer(v) !== 'yes') ?? newVehicle(true);
+      change({ vehicles: vehicles.some(v => v.id === target.id) ? update(vehicles, target.id, { has_loan: 'yes' }) : [...vehicles, target] }); showField(`vehicle-loan-${target.id}`);
+    } else if (on) { if (sure(label, ofType(type))) change({ liabilities: debts.filter(l => liabilityType(l.type) !== type) }); }
+    else { const added = newDebt(type); change({ liabilities: [...debts, added] }); showField(`debt-lender-${added.id}`); }
+  };
+  const allTypes = LIABILITY_GROUPS.flatMap(group => group[1] as readonly (readonly [string, string])[]);
+  const groups = LIABILITY_GROUPS.filter(group => group[1].length > 1); const singles = LIABILITY_GROUPS.filter(group => group[1].length === 1).map(group => group[1][0]);
+  const groupLabel = 'text-xs font-semibold uppercase tracking-wider text-muted-foreground';
+
+  return <><Heading eyebrow="Assets & liabilities" title="What do you own and owe?" hint="Tap everything that applies, then fill in the details. Best estimates are fine." />
     <div className="space-y-5">
       <h2 className="text-lg font-semibold pt-2">What you own</h2>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Asset types">{ASSET_TYPES.map(([key, label]) => <Bubble key={key} label={label} selected={assetOn[key]} onClick={() => toggleAsset(key, label)} />)}</div>
       {properties.map((p, i) => <Card key={p.id} title={`Property ${i + 1}`} onRemove={() => change({ properties: properties.filter(x => x.id !== p.id) })}>
         <AddressField id={`property-address-${p.id}`} label="Address" placeholder="Street, suburb, state, postcode" value={p.address} onChange={v => setProperty(p.id, { address: v })} />
-        <Money id={`property-value-${p.id}`} label="Estimated value" value={p.value} onChange={v => setProperty(p.id, { value: v })} />
+        <Money id={`property-value-${p.id}`} label="Estimated value" hint="Your home or an investment property." value={p.value} onChange={v => setProperty(p.id, { value: v })} />
         <LoanFields kind="property" asset={p} set={patch => setProperty(p.id, patch)} />
       </Card>)}
-      <AddButton onClick={() => change({ properties: [...properties, { id: newId(), address: '', value: null, loan: null }] })}>Add a property</AddButton>
-      <Money id="super-balance" label="Super balance" value={a.super_balance} onChange={v => change({ super_balance: v })} />
-      <Money id="savings" label="Savings" hint="Total across your bank accounts." value={a.savings} onChange={v => change({ savings: v })} />
+      {properties.length > 0 && <AddMore onClick={() => change({ properties: [...properties, newProperty()] })}>Add another property</AddMore>}
       {vehicles.map((v, i) => <Card key={v.id} title={`Vehicle ${i + 1}`} onRemove={() => change({ vehicles: vehicles.filter(x => x.id !== v.id) })}>
         <Text id={`vehicle-description-${v.id}`} label="Make, model and year" value={v.description} onChange={value => setVehicle(v.id, { description: value })} />
         <Money id={`vehicle-value-${v.id}`} label="Estimated value" value={v.value} onChange={value => setVehicle(v.id, { value })} />
         <LoanFields kind="vehicle" asset={v} set={patch => setVehicle(v.id, patch)} />
       </Card>)}
-      <AddButton onClick={() => change({ vehicles: [...vehicles, { id: newId(), description: '', value: null }] })}>Add a vehicle</AddButton>
+      {vehicles.length > 0 && <AddMore onClick={() => change({ vehicles: [...vehicles, newVehicle()] })}>Add another vehicle</AddMore>}
+      {accounts.map((x, i) => <Card key={x.id} title={`Bank account ${i + 1}`} onRemove={() => setAccounts(accounts.filter(y => y.id !== x.id))}>
+        <Text id={`account-institution-${x.id}`} label="Bank or institution" autoComplete="off" placeholder="e.g. CBA savings" value={x.institution} onChange={v => setAccounts(update(accounts, x.id, { institution: v }))} />
+        <Money id={`account-balance-${x.id}`} label="Balance" value={x.balance} onChange={v => setAccounts(update(accounts, x.id, { balance: v }))} />
+      </Card>)}
+      {accounts.length > 0 && <AddMore onClick={() => setAccounts([...accounts, { id: newId(), institution: '', balance: null }])}>Add another bank account</AddMore>}
+      {assetOn.super && <Money id="super-balance" label="Superannuation balance" hint="Total across your super funds." value={a.super_balance} onChange={v => change({ super_balance: v })} />}
+      {shares.map((x, i) => <Card key={x.id} title={`Shares / investments ${i + 1}`} onRemove={() => change({ shares: shares.filter(y => y.id !== x.id) })}>
+        <Text id={`share-description-${x.id}`} label="What is it? (optional)" autoComplete="off" placeholder="e.g. CommSec shares, managed fund" value={x.description} onChange={v => change({ shares: update(shares, x.id, { description: v }) })} />
+        <Money id={`share-value-${x.id}`} label="Estimated value" value={x.value} onChange={v => change({ shares: update(shares, x.id, { value: v }) })} />
+      </Card>)}
+      {shares.length > 0 && <AddMore onClick={() => change({ shares: [...shares, { id: newId(), description: '', value: null }] })}>Add more shares / investments</AddMore>}
+      {assetOn.contents && <Money id="home-contents" label="Home contents — estimated value" hint="Furniture, appliances and belongings. A rough figure is fine." value={a.home_contents} onChange={v => change({ home_contents: v })} />}
+      {others.map((x, i) => <Card key={x.id} title={`Other asset ${i + 1}`} onRemove={() => change({ other_assets: others.filter(y => y.id !== x.id) })}>
+        <Text id={`other-description-${x.id}`} label="What is it?" autoComplete="off" placeholder="e.g. boat, jewellery, business" value={x.description} onChange={v => change({ other_assets: update(others, x.id, { description: v }) })} />
+        <Money id={`other-value-${x.id}`} label="Estimated value" value={x.value} onChange={v => change({ other_assets: update(others, x.id, { value: v }) })} />
+      </Card>)}
+      {others.length > 0 && <AddMore onClick={() => change({ other_assets: [...others, { id: newId(), description: '', value: null }] })}>Add another asset</AddMore>}
+
       <h2 className="text-lg font-semibold pt-4">What you owe</h2>
+      <div className="space-y-4" role="group" aria-label="Liability types">
+        {groups.map(([name, types]) => <div key={name} className="space-y-2"><p className={groupLabel}>{name}</p><div className="flex flex-wrap gap-2">{types.map(([key, label]) => <Bubble key={key} label={label} selected={debtOn(key)} onClick={() => toggleDebt(key, label)} />)}</div></div>)}
+        <div className="space-y-2"><p className={groupLabel}>Loans & maintenance</p><div className="flex flex-wrap gap-2">{singles.map(([key, label]) => <Bubble key={key} label={label} selected={debtOn(key)} onClick={() => toggleDebt(key, label)} />)}</div></div>
+      </div>
       {assetLoans(a).map(loan => <div key={loan.id} data-testid="linked-loan" className="rounded-xl border border-border bg-muted/40 p-5 space-y-1 text-sm">
         <div className="flex justify-between gap-4"><p className="font-medium">{[loan.kind, loan.lender].filter(Boolean).join(' · ')}</p><p className="font-medium tabular-nums shrink-0">{money(loan.balance)}</p></div>
         <p className="text-muted-foreground break-words">Linked to {loan.linkedTo}{loan.repayment !== null ? ` · ${money(loan.repayment)} a month` : ''}</p>
         <p className="text-xs text-muted-foreground">Already counted — change it on the {loan.asset} above.</p>
       </div>)}
-      <p className="text-sm text-muted-foreground">Add anything else: credit cards, personal loans, HECS. Loans you entered against a property or vehicle above are already included, so don’t add them again.</p>
-      {debts.map((l, i) => <Card key={l.id} title={`Debt ${i + 1}`} onRemove={() => change({ liabilities: debts.filter(x => x.id !== l.id) })}>
-        <Chips field={`debt-type-${l.id}`} label="Type" options={LIABILITY_TYPES} value={l.type} onChange={v => setDebt(l.id, { type: v })} />
-        <Text id={`debt-lender-${l.id}`} label="Lender" value={l.lender} onChange={v => setDebt(l.id, { lender: v })} />
-        <Money id={`debt-balance-${l.id}`} label="Balance owing" value={l.balance} onChange={v => setDebt(l.id, { balance: v })} />
-        <Money id={`debt-limit-${l.id}`} label={l.type === 'credit_card' ? 'Card limit' : 'Limit (if any)'} value={l.limit} onChange={v => setDebt(l.id, { limit: v })} />
-        <Money id={`debt-repayment-${l.id}`} label="Monthly repayment" value={l.repayment} onChange={v => setDebt(l.id, { repayment: v })} />
-      </Card>)}
-      <AddButton onClick={() => change({ liabilities: [...debts, { id: newId(), type: '', lender: '', balance: null, limit: null, repayment: null }] })}>Add a debt</AddButton>
+      {allTypes.map(([type, label]) => { const list = ofType(type); if (!list.length) return null; const kind = liabilityKind(type);
+        return <div key={type} className="space-y-3">{list.map((l, i) => <Card key={l.id} title={list.length > 1 ? `${label} ${i + 1}` : label} onRemove={() => change({ liabilities: debts.filter(x => x.id !== l.id) })}>
+          <Text id={`debt-lender-${l.id}`} label={kind === 'card' ? 'Card provider' : kind === 'payment' ? 'Who it’s paid to' : 'Lender / institution'} autoComplete="off" value={l.lender} onChange={v => setDebt(l.id, { lender: v })} />
+          {kind === 'card' && <Money id={`debt-limit-${l.id}`} label="Card limit" value={l.limit} onChange={v => setDebt(l.id, { limit: v })} />}
+          {kind !== 'payment' && <Money id={`debt-balance-${l.id}`} label={kind === 'card' ? 'Balance owing' : 'Estimated balance'} value={l.balance} onChange={v => setDebt(l.id, { balance: v })} />}
+          {kind !== 'card' && <Money id={`debt-repayment-${l.id}`} label={kind === 'payment' ? 'Monthly amount' : 'Monthly repayment (if any)'} value={l.repayment} onChange={v => setDebt(l.id, { repayment: v })} />}
+        </Card>)}{type !== 'car_loan' && <AddMore onClick={() => { const added = newDebt(type); change({ liabilities: [...debts, added] }); showField(`debt-lender-${added.id}`); }}>Add another {label}</AddMore>}</div>; })}
       <dl className="rounded-xl bg-muted/60 p-5 space-y-3 text-sm" aria-label="Totals">
         <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Total assets</dt><dd className="font-medium text-success tabular-nums" data-testid="total-assets">{money(totals.assets)}</dd></div>
         <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Total liabilities</dt><dd className="font-medium text-destructive tabular-nums" data-testid="total-liabilities">{money(totals.liabilities)}</dd></div>

@@ -13,6 +13,7 @@ const short = (max: number) => z.string().max(max);
 const money = z.number().min(0).max(1_000_000_000).nullable();
 const month = z.union([z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), z.literal('')]);
 const rowId = z.string().min(1).max(40);
+const valued = z.object({ id: rowId, description: short(200), value: money }).strict();
 const assetLoan = { has_loan: z.enum(['yes', 'no', '']).optional(), loan_repayment: money.optional(), loan_lender: short(200).optional() };
 const answerSchema = z.object({
   privacy: z.boolean().optional(), credit: z.boolean().optional(), typed_name: short(200).optional(),
@@ -22,9 +23,12 @@ const answerSchema = z.object({
   jobs: z.array(z.object({ id: rowId, type: short(20), employer: short(200), role: short(200), abn: short(20), years_trading: z.number().min(0).max(100).nullable(), from: month, to: month, base_income: money, other_income: money, accountant_firm: short(200).optional(), accountant_contact: short(200).optional(), accountant_details: short(254).optional() }).strict()).max(15).optional(),
   dependants: z.number().int().min(0).max(15).nullable().optional(), dependant_ages: z.array(z.number().int().min(0).max(99).nullable()).max(15).optional(),
   properties: z.array(z.object({ id: rowId, address: short(300), value: money, loan: money, ...assetLoan }).strict()).max(15).optional(),
-  super_balance: money.optional(), savings: money.optional(),
+  super_balance: money.optional(), savings: money.optional(), home_contents: money.optional(),
+  accounts: z.array(z.object({ id: rowId, institution: short(200), balance: money }).strict()).max(20).optional(),
+  shares: z.array(valued).max(20).optional(), other_assets: z.array(valued).max(20).optional(),
+  asset_types: z.array(z.enum(['super', 'contents'])).max(2).optional(),
   vehicles: z.array(z.object({ id: rowId, description: short(200), value: money, loan: money.optional(), ...assetLoan }).strict()).max(15).optional(),
-  liabilities: z.array(z.object({ id: rowId, type: short(20), lender: short(200), balance: money, limit: money, repayment: money }).strict()).max(20).optional(),
+  liabilities: z.array(z.object({ id: rowId, type: short(30), lender: short(200), balance: money, limit: money, repayment: money }).strict()).max(40).optional(),
   declaration: z.boolean().optional(), signature_name: short(200).optional(),
   joint: z.enum(['none', 'link', 'enter']).optional(), screen: short(20).optional(),
 }).strict();
@@ -150,7 +154,7 @@ async function teamState(db: Db, findId: string, self: any) {
       primary: self.display_order === 0,
       team: all.map(row => ({ name: row.name, primary: row.display_order === 0, self: row.id === self.id, signed_at: row.signed_at, awaiting_review: !row.signed_at && !!row.entered_by_applicant_id && !!row.partner_entered_at })),
       // Joint applicants see each other's assets and debts so nothing is entered (or counted) twice.
-      shared: others.map(row => ({ name: row.name, properties: row.answers?.properties ?? [], super_balance: row.answers?.super_balance ?? null, savings: row.answers?.savings ?? null, vehicles: row.answers?.vehicles ?? [], liabilities: row.answers?.liabilities ?? [] })),
+      shared: others.map(row => ({ name: row.name, properties: row.answers?.properties ?? [], super_balance: row.answers?.super_balance ?? null, savings: row.answers?.savings ?? null, vehicles: row.answers?.vehicles ?? [], liabilities: row.answers?.liabilities ?? [], accounts: row.answers?.accounts, shares: row.answers?.shares ?? [], home_contents: row.answers?.home_contents ?? null, other_assets: row.answers?.other_assets ?? [] })),
       partner: co ? { id: co.id, name: co.name, email: co.email, phone: co.phone, mode: co.entered_by_applicant_id === self.id ? 'enter' : 'link', editable, started: hasConsent(co) || !!co.signed_at, signed: !!co.signed_at, revision: co.revision, answers: editable ? Object.fromEntries(PARTNER_FIELDS.filter(key => co.answers?.[key] !== undefined).map(key => [key, co.answers[key]])) : null } : null,
       entered_by: mine?.entered_by_applicant_id && mine?.partner_entered_at ? all.find(row => row.id === mine.entered_by_applicant_id)?.name ?? 'your partner' : null,
     },

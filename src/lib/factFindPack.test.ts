@@ -11,7 +11,7 @@ describe('signed answer pack', () => {
   }, { consent: { typed_name: 'Alex Smith', accepted_at: '2026-12-10T23:00:00Z', privacy_version: 'v2', privacy_text: 'I consent.' }, signature: { name: 'Alex Smith', at: '2026-12-10T23:30:00Z', declaration: 'I declare this is true.' } });
   const rows = (title: string) => Object.fromEntries(pack.find(s => s.title === title)!.rows);
   it('lists the linked loan once, under liabilities, with the right net position', () => {
-    expect(rows('Liabilities')).toEqual({ 'Property loan': 'CBA · Linked to 12 Smith Street · Balance $500,000 · $3,200 a month' });
+    expect(rows('Liabilities')).toEqual({ Mortgage: 'CBA · Linked to 12 Smith Street · Balance $500,000 · $3,200 a month' });
     expect(rows('Position')).toMatchObject({ 'Total assets': '$910,000', 'Total liabilities': '$500,000', 'Net position': '$410,000' });
   });
   it('includes the accountant, the consent record and the signature', () => {

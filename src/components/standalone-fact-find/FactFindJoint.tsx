@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import type { FactFindPartner, FactFindShared, FactFindTeamMember } from '@/lib/factFindApi';
-import { JOINT, LIABILITY_TYPES, PARTNER_FLAG, combinedTotals, labelOf, type FactFindAnswers } from '../../../supabase/functions/_shared/factFindAnswers';
+import { JOINT, LIABILITY_TYPES, PARTNER_FLAG, bankAccounts, combinedTotals, labelOf, liabilityType, type FactFindAnswers } from '../../../supabase/functions/_shared/factFindAnswers';
 import { Heading } from './FactFindSteps';
 import { money } from './FactFindSummary';
 
@@ -62,9 +62,13 @@ export function JointStep({ choice, partner, demo, busy, onChoose, onLink }: { c
 export function SharedPosition({ shared, own }: { shared: FactFindShared[]; own: FactFindAnswers }) {
   const listed = shared.map(person => ({ person, lines: [
     ...(person.properties ?? []).map(p => `${p.address || 'Property'} — value ${money(p.value)}, loan ${money(p.loan)}`),
-    person.super_balance ? `Super ${money(person.super_balance)}` : '', person.savings ? `Savings ${money(person.savings)}` : '',
+    person.super_balance ? `Super ${money(person.super_balance)}` : '',
+    ...bankAccounts(person).map(x => `${x.institution || 'Bank account'} — ${money(x.balance)}`),
+    ...(person.shares ?? []).map(x => `${x.description || 'Shares / investments'} — ${money(x.value)}`),
+    person.home_contents ? `Home contents ${money(person.home_contents)}` : '',
+    ...(person.other_assets ?? []).map(x => `${x.description || 'Other asset'} — ${money(x.value)}`),
     ...(person.vehicles ?? []).map(v => `${v.description || 'Vehicle'} — ${money(v.value)}${(v.loan ?? 0) > 0 ? `, loan ${money(v.loan)}` : ''}`),
-    ...(person.liabilities ?? []).map(l => `${[labelOf(LIABILITY_TYPES, l.type), l.lender].filter(Boolean).join(' · ') || 'Debt'} — ${money(l.balance)} owing`),
+    ...(person.liabilities ?? []).map(l => `${[labelOf(LIABILITY_TYPES, liabilityType(l.type)), l.lender].filter(Boolean).join(' · ') || 'Debt'} — ${money(l.balance)} owing`),
   ].filter(Boolean) })).filter(entry => entry.lines.length);
   if (!shared.length) return null;
   const totals = combinedTotals([own, ...shared]);

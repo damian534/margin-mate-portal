@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { applicantStatus, assetLoans, stepIssues, combinedTotals, dealProgress, partnerFields, firstIncompleteStep, historyCoverage, positionTotals, stepProblems, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
+import { applicantStatus, assetLoans, bankAccounts, LIABILITY_GROUPS, liabilityKind, stepIssues, combinedTotals, dealProgress, partnerFields, firstIncompleteStep, historyCoverage, positionTotals, stepProblems, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
 
 const today = '2026-12-10';
 const complete: FactFindAnswers = {
@@ -116,8 +116,8 @@ describe('loans held against assets', () => {
   };
   it('shows each asset loan as a liability linked to its asset', () => {
     expect(assetLoans(answers)).toEqual([
-      { id: 'property-p', asset: 'property', kind: 'Property loan', linkedTo: '12 Smith Street, Richmond VIC 3121', lender: 'CBA', balance: 500000, repayment: 3200 },
-      { id: 'vehicle-v', asset: 'vehicle', kind: 'Vehicle loan', linkedTo: '2021 Toyota Hilux', lender: 'Toyota Finance', balance: 15000, repayment: 600 },
+      { id: 'property-p', asset: 'property', kind: 'Mortgage', linkedTo: '12 Smith Street, Richmond VIC 3121', lender: 'CBA', balance: 500000, repayment: 3200 },
+      { id: 'vehicle-v', asset: 'vehicle', kind: 'Car Loan', linkedTo: '2021 Toyota Hilux', lender: 'Toyota Finance', balance: 15000, repayment: 600 },
     ]);
   });
   it('counts each asset loan exactly once in the net position', () => {
@@ -149,5 +149,46 @@ describe('self-employed accountant details', () => {
   });
   it('does not ask employees for an accountant', () => {
     expect(stepIssues(3, { jobs: [{ ...job, type: 'full_time', role: 'Builder' }] }, today)).toEqual([]);
+  });
+});
+
+describe('assets and liabilities by type', () => {
+  const today = '2026-12-11';
+  const answers: FactFindAnswers = {
+    properties: [{ id: 'p', address: '12 Smith Street', value: 900000, has_loan: 'yes', loan: 500000, loan_repayment: 3200, loan_lender: 'CBA' }],
+    vehicles: [{ id: 'v', description: '2021 Hilux', value: 40000, has_loan: 'yes', loan: 15000, loan_repayment: 600, loan_lender: 'Toyota Finance' }],
+    accounts: [{ id: 'a1', institution: 'CBA', balance: 10000 }, { id: 'a2', institution: 'ING', balance: 5000 }],
+    shares: [{ id: 's', description: 'CommSec', value: 20000 }], home_contents: 50000, asset_types: ['contents'],
+    liabilities: [{ id: 'c', type: 'credit_card', lender: 'ANZ', balance: 2000, limit: 10000, repayment: null }],
+  };
+  it('adds every asset type and counts the mortgage, car loan and card once each', () => {
+    expect(positionTotals(answers)).toEqual({ assets: 1025000, liabilities: 517000, net: 508000, repayments: 3800 });
+    expect(assetLoans(answers).map(l => l.kind)).toEqual(['Mortgage', 'Car Loan']);
+  });
+  it('offers the liability types in the brokerage’s groups and order', () => {
+    expect(LIABILITY_GROUPS.map(group => [group[0], group[1].map(type => type[1])])).toEqual([
+      ['Government / Tax', ['ATO Centrelink Debt', 'Outstanding Tax']],
+      ['Card', ['Charge Card', 'Credit Card', 'Store Card']],
+      ['Other', ['Commercial bill', 'Contingent Liability', 'Court Ruled Child Maintenance', 'Court Ruled Other Debt', 'Hire Purchase', 'Lease', 'Line of Credit', 'Loan as Guarantor', 'Other', 'Loan', 'Overdraft', 'Mortgage', 'Buy Now Pay Later']],
+      ['Student', ['Student Loan']], ['Maintenance', ['Maintenance']], ['Personal Loan', ['Personal Loan']], ['Car Loan', ['Car Loan']],
+    ]);
+  });
+  it('asks cards for a limit, loans for a balance and maintenance for an amount', () => {
+    expect([liabilityKind('store_card'), liabilityKind('personal_loan'), liabilityKind('maintenance')]).toEqual(['card', 'loan', 'payment']);
+    const blank = (id: string, type: string) => ({ id, type, lender: '', balance: null, limit: null, repayment: null });
+    expect(stepIssues(5, { liabilities: [blank('1', 'credit_card'), blank('2', 'personal_loan'), blank('3', 'maintenance')] }, today)).toEqual([
+      { field: 'debt-limit-1', text: 'Enter the card limit for your Credit Card, or remove it.' },
+      { field: 'debt-balance-2', text: 'Enter the balance owing for your Personal Loan, or remove it.' },
+      { field: 'debt-repayment-3', text: 'Enter the monthly amount for Maintenance, or remove it.' },
+    ]);
+    expect(stepIssues(5, answers, today)).toEqual([]);
+  });
+  it('needs a value for each selected asset', () => {
+    expect(stepIssues(5, { accounts: [{ id: 'a', institution: '', balance: null }], asset_types: ['super', 'contents'], shares: [{ id: 's', description: '', value: null }] }, today).map(issue => issue.field))
+      .toEqual(['account-balance-a', 'super-balance', 'share-value-s', 'home-contents']);
+  });
+  it('reads a savings total saved before accounts existed as one account, and never counts both', () => {
+    expect(bankAccounts({ savings: 40000 })).toEqual([{ id: 'savings', institution: '', balance: 40000 }]);
+    expect(positionTotals({ savings: 40000, accounts: [{ id: 'a', institution: 'CBA', balance: 10000 }] }).assets).toBe(10000);
   });
 });

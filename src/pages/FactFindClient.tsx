@@ -20,7 +20,7 @@ const PRIMARY_KEY = 'fact-find-preview'; const PARTNER_KEY = 'fact-find-preview-
 const read = (key: string) => { try { return JSON.parse(sessionStorage.getItem(key) ?? 'null'); } catch { return null; } };
 const merge = (key: string, patch: Record<string, unknown>) => sessionStorage.setItem(key, JSON.stringify({ ...(read(key) ?? {}), ...patch }));
 const fullName = (a?: FactFindAnswers) => `${a?.first_name ?? ''} ${a?.last_name ?? ''}`.trim();
-const position = (name: string, a: FactFindAnswers = {}) => ({ name, properties: a.properties ?? [], super_balance: a.super_balance ?? null, savings: a.savings ?? null, vehicles: a.vehicles ?? [], liabilities: a.liabilities ?? [] });
+const position = (name: string, a: FactFindAnswers = {}) => ({ name, properties: a.properties ?? [], super_balance: a.super_balance ?? null, savings: a.savings ?? null, vehicles: a.vehicles ?? [], liabilities: a.liabilities ?? [], accounts: a.accounts, shares: a.shares ?? [], home_contents: a.home_contents ?? null, other_assets: a.other_assets ?? [] });
 const NO_TEAM: FactFindTeam = { primary: true, team: [], shared: [], partner: null, entered_by: null };
 function demoTeam(asPartner: boolean): FactFindTeam {
   const main = read(PRIMARY_KEY); const co = read(PARTNER_KEY); const mainName = fullName(main?.answers) || 'Main applicant';
