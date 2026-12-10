@@ -33,4 +33,4 @@
 - Fact Find signing side effects (stored PDF answer pack from one pure shared builder, broker alert email) run after the signing write and are individually caught, so they can never fail a signature.
 - Fact Find invitations resolve the recipient server-side (deal email, or a co-applicant's saved email), never from the browser; each send mints its own link, whose id is the idempotency key.
 - Switching photo ID type marks the other type's document requests superseded (kept, restorable); ID received counts only the current type.
-- Fact Find asset and liability types live in the shared answers module; Mortgage and Car Loan toggle the loan stored on the asset, and an old savings total reads as one account, so nothing is counted twice.
+- Fact Find asset/liability types live in the shared answers module; Mortgage and Car Loan toggle the asset's own loan, so nothing is counted twice.
