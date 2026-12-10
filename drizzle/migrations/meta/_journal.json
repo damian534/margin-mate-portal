@@ -134,6 +134,13 @@
       "when": 1796895598282,
       "tag": "0018_fact_find_simple_consent",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796943155312,
+      "tag": "0019_restrict_shared_settings_and_branding_reads",
+      "breakpoints": true
     }
   ]
 }
