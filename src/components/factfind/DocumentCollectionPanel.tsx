@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { RequestMirDialog } from './RequestMirDialog';
 import { logAudit } from '@/lib/leadAudit';
 import { isValidEmail } from '@/lib/email';
-import { isBankStatementRequest, requestOnChecklist, requestUntouched } from '../../../supabase/functions/_shared/factFindDocuments';
+import { isBankStatementRequest, requestOnChecklist, requestUntouched, requestsToSend } from '../../../supabase/functions/_shared/factFindDocuments';
 import { BankStatementsChip } from '@/components/standalone-fact-find/FactFindWaitingOn';
 
 interface DocumentRequest {
@@ -731,11 +731,12 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
   const finalSections = activeApplicantId !== 'all' ? SECTION_ORDER : orderedSections;
 
   const requestedCount = documents.filter(d => !!d.requested_at).length;
-  // Hidden duplicates are never sent: the client is asked for those through the fact-find checklist.
-  const unrequestedDocs = listedDocs.filter(d => !d.requested_at && d.status === 'pending');
+  // Duplicates of a fact-find checklist item are never sent, shown or not: the client is asked for those through the checklist.
+  const toSend = requestsToSend(documents, d => !!checklistItemFor(d));
+  const unrequestedDocs = toSend.fresh;
   const outstandingRequestedDocs = documents.filter(d => !!d.requested_at && (d.status === 'pending' || d.status === 'rejected'));
   // All outstanding docs (never-requested + previously-requested-but-still-pending/rejected). Approved/uploaded are excluded.
-  const allOutstandingDocs = documents.filter(d => d.status === 'pending' || d.status === 'rejected');
+  const allOutstandingDocs = toSend.all;
   const pendingCount = visibleDocs.filter(d => d.status === 'pending').length;
   const uploadedCount = visibleDocs.filter(d => d.status === 'uploaded').length;
   const approvedCount = visibleDocs.filter(d => d.status === 'approved').length;
@@ -1368,8 +1369,8 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
         <div className="flex items-center justify-between gap-2">
           <div className="text-xs">
             <p className="font-medium">
-              {unrequestedDocs.length > 0
-                ? `${unrequestedDocs.length} document${unrequestedDocs.length === 1 ? '' : 's'} ready to request`
+              {allOutstandingDocs.length > 0
+                ? <span data-testid="ready-to-request">{allOutstandingDocs.length} document{allOutstandingDocs.length === 1 ? '' : 's'} ready to request{toSend.again.length > 0 && ` (${toSend.again.length} asked for before and still outstanding)`}</span>
                 : documents.length === 0
                   ? 'Add a checklist, then request documents from the client'
                   : 'All documents have been requested from the client'}

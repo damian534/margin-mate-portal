@@ -11,3 +11,4 @@
 - Flagging a checklist item collects its optional client note in an in-app dialog, never a browser prompt, because a suppressed prompt cancels the action silently.
 - "Open client view" is a real anchor; personal links are never stored, so without a link on screen it points at the broker-only /fact-find/open/:applicantId page, which issues a link and redirects to the client page.
 - The deal Documents checklist section renders a loading placeholder until its fact-find read returns, so the tab never looks as if nothing was requested.
+- Request Documents' button count, footer count and send all come from one shared pure helper that leaves out deal documents duplicating a checklist item while they hold no file and no review, shown or hidden, so the words and the send cannot disagree.

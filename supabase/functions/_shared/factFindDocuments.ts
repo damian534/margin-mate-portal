@@ -182,5 +182,16 @@ export function requestOnChecklist(name: string | null | undefined, keys: string
   return key === 'noa' && keys.includes('tax_returns') ? 'tax_returns' : null;
 }
 /** A deal document nobody has acted on: not sent to the client, no file, no review. Only these are hidden as duplicates. */
-export const requestUntouched = (doc: { status?: string | null; requested_at?: string | null; is_mir?: boolean | null; file_name?: string | null; files?: unknown[] | null }) =>
-  (doc.status ?? 'pending') === 'pending' && !doc.requested_at && !doc.is_mir && !doc.file_name && !(doc.files?.length);
+type RequestLike = { status?: string | null; requested_at?: string | null; is_mir?: boolean | null; file_name?: string | null; files?: unknown[] | null };
+/** A deal document with nothing from the client and no broker review: no file, not sent back, not an MIR. */
+export const requestUnanswered = (doc: RequestLike) => (doc.status ?? 'pending') === 'pending' && !doc.is_mir && !doc.file_name && !(doc.files?.length);
+export const requestUntouched = (doc: RequestLike) => requestUnanswered(doc) && !doc.requested_at;
+/**
+ * What Request Documents sends, and so what its count shows: every outstanding deal document except those that
+ * duplicate a fact-find checklist item and hold nothing yet — the client is asked for those through the checklist.
+ * `fresh` have never been requested; `again` were requested before and are still outstanding.
+ */
+export function requestsToSend<T extends RequestLike>(docs: T[], onChecklist: (doc: T) => boolean) {
+  const all = docs.filter(doc => (doc.status === 'pending' || doc.status === 'rejected') && !(requestUnanswered(doc) && onChecklist(doc)));
+  return { all, fresh: all.filter(doc => !doc.requested_at && doc.status === 'pending'), again: all.filter(doc => !!doc.requested_at || doc.status === 'rejected') };
+}

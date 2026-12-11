@@ -278,3 +278,35 @@ describe('broker conveniences', () => {
     expect(screen.queryByTestId('deal-documents-loading')).toBeNull();
   });
 });
+
+import { requestsToSend } from '../../supabase/functions/_shared/factFindDocuments';
+describe('Request Documents next to the fact-find checklist', () => {
+  type Doc = { id: string; name: string; status: string; requested_at: string | null; files: unknown[] };
+  const keys = list.map(i => i.key); const onChecklist = (d: Doc) => !!requestOnChecklist(d.name, keys);
+  const docs: Doc[] = [
+    { id: 'dup-new', name: 'Most recent payslip', status: 'pending', requested_at: null, files: [] },
+    { id: 'dup-asked', name: '3 months — savings account', status: 'pending', requested_at: '2026-12-11T06:22:25Z', files: [] },
+    { id: 'dup-flagged', name: 'Medicare card (current)', status: 'rejected', requested_at: '2026-12-01T00:00:00Z', files: [{}] },
+    { id: 'dup-file', name: 'Previous payslip', status: 'uploaded', requested_at: '2026-12-01T00:00:00Z', files: [{}] },
+    { id: 'own-new', name: 'Signed credit guide', status: 'pending', requested_at: null, files: [] },
+    { id: 'own-asked', name: 'Gift letter', status: 'pending', requested_at: '2026-12-01T00:00:00Z', files: [] },
+    { id: 'own-done', name: 'Birth certificate', status: 'approved', requested_at: '2026-12-01T00:00:00Z', files: [{}] },
+  ];
+  it('never sends a deal document that duplicates a checklist item and holds nothing, whether or not it was asked for before', () => {
+    const send = requestsToSend(docs, onChecklist);
+    expect(send.all.map(d => d.id)).toEqual(['dup-flagged', 'own-new', 'own-asked']);
+    expect(send.fresh.map(d => d.id)).toEqual(['own-new']);
+    expect(send.again.map(d => d.id)).toEqual(['dup-flagged', 'own-asked']);
+    expect(send.fresh.length + send.again.length).toBe(send.all.length);
+  });
+  it('so the client upload page, which lists only requested documents, shows each ask once after a fresh request', () => {
+    const fresh: Doc[] = docs.map(d => ({ ...d, requested_at: null, status: 'pending', files: [] }));
+    const sent = new Set(requestsToSend(fresh, onChecklist).all.map(d => d.id));
+    const portal = fresh.filter(d => sent.has(d.id));
+    expect(portal.map(d => d.name)).toEqual(['Signed credit guide', 'Gift letter', 'Birth certificate']);
+    expect(portal.some(onChecklist)).toBe(false);
+  });
+  it('sends everything outstanding when the deal has no fact-find checklist', () => {
+    expect(requestsToSend(docs, () => false).all.map(d => d.id)).toEqual(['dup-new', 'dup-asked', 'dup-flagged', 'own-new', 'own-asked']);
+  });
+});
