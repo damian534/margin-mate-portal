@@ -1,3 +1,4 @@
+import { DealFactFindBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
 import { useMemo, useState } from 'react';
 import { LeadStatus } from '@/hooks/useLeadStatuses';
 import { SmsComposeDialog } from '@/components/lead/SmsComposeDialog';
@@ -236,6 +237,7 @@ function LeadRow({
               NEW
             </span>
           )}
+          <DealFactFindBadge leadId={lead.id} className="shrink-0" />
         </div>
         <p className="text-[13px] text-muted-foreground truncate mt-0.5 flex items-center gap-1.5">
           {(sourceLabel || referrer) && <SourceIcon className="w-3.5 h-3.5 shrink-0 opacity-70" />}

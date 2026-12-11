@@ -36,3 +36,4 @@
 - Fact-find document states, link state, percent and audit trail are derived by pure helpers (shared factFindDocuments, src/lib/factFindBroker.ts); only waivers and a link's invitation recipient are stored, so views cannot disagree.
 - Broker document review uses the fact-find function's doc_review action; link metadata is read through column-limited grants that hide the token hash.
 - The fact-find look is a scoped `.ff-paper` token override, so other pages keep their styling.
+- Fact-find creation and invitations place Leads-board deals into the existing Pending Fact Find stage through one shared pure rule run by the fact-find function under the broker's own access; the pending/complete deal flag is derived live from fact-find records (never stored), so completion cannot move a deal or drift from the fact find.

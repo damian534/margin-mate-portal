@@ -15,9 +15,18 @@ export const IdIndicator = ({ received }: { received: boolean }) => <span data-t
  * "Waiting on" for one applicant: documents collected x of y, ID received and every outstanding item by name with its
  * state. `review` adds the full grouped checklist with files and the Checked OK / Flagged / Waived actions.
  */
-export function WaitingOn({ applicant, purpose, review = false, limit, onChanged }: { applicant: FactFindApplicantRow; purpose?: string | null; review?: boolean; /** Most outstanding items to name before "+ n more". */ limit?: number; onChanged?: () => void | Promise<void> }) {
+export function WaitingOn({ applicant, purpose, review = false, limit, dense = false, onChanged }: { applicant: FactFindApplicantRow; purpose?: string | null; review?: boolean; /** One wrapped line for the compact list. */ dense?: boolean; /** Most outstanding items to name before "+ n more". */ limit?: number; onChanged?: () => void | Promise<void> }) {
   const [busy, setBusy] = useState('');
   const documents = applicantDocuments(applicant, purpose);
+  if (dense) {
+    const waiting = documents?.waiting ?? []; const first = limit ? waiting.slice(0, limit) : waiting; const rest = waiting.length - first.length;
+    return <div className="contents" data-testid="waiting-on">
+      <span className="font-medium" data-testid="documents-count">{documents ? `Docs ${documents.complete} of ${documents.total}` : applicant.signed_at ? 'Docs not started' : 'Docs after signing'}</span>
+      <IdIndicator received={!!documents?.idReceived} />
+      {documents && (waiting.length ? <><span className="text-muted-foreground">Waiting on:</span><ul className="contents" data-testid="waiting-items">{first.map(line => <li key={line.item.key} className="inline-flex items-center gap-1 min-w-0 list-none"><span className="break-words">{line.item.name}</span><StateChip state={line.state} /></li>)}{rest > 0 && <li className="list-none text-muted-foreground">+{rest} more</li>}</ul></>
+        : <span className="inline-flex items-center gap-1 text-success font-medium"><CircleCheck className="w-3.5 h-3.5" />Nothing outstanding</span>)}
+    </div>;
+  }
   if (!documents) return <div className="space-y-1.5 text-sm" data-testid="waiting-on">
     <div className="flex flex-wrap items-center gap-2"><span className="font-medium">Documents</span><IdIndicator received={false} /></div>
     <p className="text-muted-foreground">{applicant.signed_at ? 'Waiting on the client to choose what they’re looking to do and their ID type — their checklist appears then.' : 'The document checklist starts once this applicant has signed.'}</p>

@@ -34,7 +34,7 @@ export function CombinedPosition({ find }: { find: FactFindRow }) {
   return <p className="text-sm text-muted-foreground" data-testid="combined-position">Combined position across {find.fact_find_applicants.length} applicants: assets {money(totals.assets)} · debts {money(totals.liabilities)} · net <span className="font-medium text-foreground">{money(totals.net)}</span></p>;
 }
 /** Broker form to add a co-applicant to a fact find and copy their personal link. */
-export function AddCoApplicant({ findId, disabled, onAdded }: { findId: string; disabled?: boolean; onAdded: () => void | Promise<void> }) {
+export function AddCoApplicant({ findId, disabled, dense = false, onAdded }: { findId: string; disabled?: boolean; /** Smaller button for the compact list. */ dense?: boolean; onAdded: () => void | Promise<void> }) {
   const [open, setOpen] = useState(false); const [name, setName] = useState(''); const [email, setEmail] = useState(''); const [phone, setPhone] = useState(''); const [busy, setBusy] = useState(false); const [link, setLink] = useState('');
   const add = async () => {
     setBusy(true);
@@ -45,8 +45,8 @@ export function AddCoApplicant({ findId, disabled, onAdded }: { findId: string; 
       await onAdded();
     } catch (e) { toast.error((e as Error).message === 'Please check your answers.' ? 'Enter their full name, a valid email and mobile.' : (e as Error).message); } finally { setBusy(false); }
   };
-  return <div className="space-y-3">
-    {!open && <Button variant="outline" size="sm" className="h-11 sm:h-9 gap-2" disabled={disabled} onClick={() => setOpen(true)}><UserPlus className="h-3.5 w-3.5" />Add co-applicant</Button>}
+  return <div className={dense ? (open || link ? 'basis-full space-y-2' : 'contents') : 'space-y-3'}>
+    {!open && <Button variant={dense ? 'ghost' : 'outline'} size="sm" className={dense ? 'h-9 sm:h-7 gap-1 px-2 text-xs' : 'h-11 sm:h-9 gap-2'} disabled={disabled} onClick={() => setOpen(true)}><UserPlus className="h-3.5 w-3.5" />Add co-applicant</Button>}
     {open && <div className="grid sm:grid-cols-3 gap-2 max-w-2xl"><Input aria-label="Co-applicant full name" placeholder="Full name" maxLength={200} value={name} onChange={e => setName(e.target.value)} /><Input aria-label="Co-applicant email" type="email" placeholder="Email" maxLength={254} value={email} onChange={e => setEmail(e.target.value)} /><Input aria-label="Co-applicant mobile" type="tel" placeholder="Mobile" maxLength={30} value={phone} onChange={e => setPhone(e.target.value)} /><div className="flex gap-2 sm:col-span-3"><Button size="sm" disabled={busy || name.trim().length < 2 || !email.trim() || phone.replace(/\D/g, '').length < 8} onClick={() => void add()}>Add and copy their link</Button><Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button></div></div>}
     {link && <div className="flex gap-2 max-w-2xl"><Input readOnly aria-label="New co-applicant personal link" value={link} onFocus={e => e.target.select()} /><Button variant="outline" size="icon" title="Copy link" onClick={() => void navigator.clipboard.writeText(link).then(() => toast.success('Link copied'))}><Copy className="w-4 h-4" /></Button></div>}
   </div>;

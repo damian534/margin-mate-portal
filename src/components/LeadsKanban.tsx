@@ -1,3 +1,4 @@
+import { DealFactFindBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
 import { useMemo, useState, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent } from '@/components/ui/card';
@@ -359,6 +360,7 @@ export function LeadsKanban({ leads, statuses, moveStatuses, persistKeyPrefix = 
                                   {lead.loan_purpose && (
                                     <p className="text-[9px] text-muted-foreground truncate">{lead.loan_purpose}</p>
                                   )}
+                                  <DealFactFindBadge leadId={lead.id} className="mt-1" />
                                 </div>
                                 {colourMode === 'aging' && <StageAgingDot
                                   stageEnteredAt={lead.stage_entered_at}

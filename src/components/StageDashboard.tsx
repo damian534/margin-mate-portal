@@ -1,3 +1,4 @@
+import { DealFactFindBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
 import { useMemo, useState } from 'react';
 import { Search, ChevronRight, PauseCircle, CircleX, BadgeCheck, CheckCircle2, List, LayoutGrid } from 'lucide-react';
 import { Input } from '@/components/ui/input';
@@ -146,7 +147,7 @@ export function StageDashboard<T extends StageLead>({ stage, leads, loading, onO
           </TableRow></TableHeader>
           <TableBody>{visible.map(lead => (
             <TableRow key={lead.id} onClick={() => onOpenLead(lead)} className={`cursor-pointer ${(stage === 'settled' || stage === 'preapproved') && hasOverdueTask(tasksByLead?.get(lead.id)) ? 'bg-destructive/10 hover:bg-destructive/15' : ''}`}>
-              <TableCell className="font-medium"><Button variant="link" className="h-auto p-0 text-foreground text-left whitespace-normal" onClick={e => { e.stopPropagation(); onOpenLead(lead); }}>{lead.first_name} {lead.last_name}</Button></TableCell>
+              <TableCell className="font-medium"><Button variant="link" className="h-auto p-0 text-foreground text-left whitespace-normal" onClick={e => { e.stopPropagation(); onOpenLead(lead); }}>{lead.first_name} {lead.last_name}</Button> <DealFactFindBadge leadId={lead.id} /></TableCell>
               <TableCell><div>{lead.email || '—'}</div><div className="text-xs text-muted-foreground">{lead.phone}</div></TableCell>
               <TableCell><div>{leadSources.find(s => s.name === lead.source)?.label || lead.source || '—'}</div><div className="text-xs text-muted-foreground">{getReferrerName(lead.referral_partner_id)}</div></TableCell>
               <TableCell className="tabular-nums">{lead.loan_amount ? `$${lead.loan_amount.toLocaleString('en-AU')}` : '—'}</TableCell>

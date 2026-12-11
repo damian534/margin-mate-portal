@@ -5,6 +5,7 @@ import { CONSENT_VERSION, consentIntro, consentText, validConsent } from '../_sh
 import { DECLARATION, LAST_STEP, PARTNER_FIELDS, firstIncompleteStep, sydneyToday } from '../_shared/factFindAnswers.ts';
 import { ID_ITEMS, MAX_FILES_PER_ITEM, SUPERSEDED_SUFFIX, documentChecklist } from '../_shared/factFindDocuments.ts';
 import { factFindPack, sydneyDateTime } from '../_shared/factFindPack.ts';
+import { PENDING_FACT_FIND_STAGE, movesToPendingFactFind } from '../_shared/factFindStage.ts';
 import { sendTemplateEmail } from '../_shared/transactional-email-templates/send-email.ts';
 import { renderPack } from './pack.ts';
 import { MAX_FILE_BYTES, storeClientDocument } from '../_shared/clientDocumentUpload.ts';
@@ -91,6 +92,16 @@ async function businessName(db: any, brokerId: string) {
   return data?.name?.trim() || data?.legal_name?.trim() || 'Margin Finance';
 }
 const PUBLIC_URL = 'https://connect.margin.com.au';
+/** Places a deal still on the Leads board into Onboarding / Pending Fact Find, through the broker's own access. Never fails the request. */
+// deno-lint-ignore no-explicit-any
+async function placeInOnboarding(caller: any, dealId: string) {
+  try {
+    const [lead, leadStatuses, wipStatuses] = await Promise.all([caller.from('leads').select('status,wip_status').eq('id', dealId).maybeSingle(), caller.from('lead_statuses').select('name,label,dashboard'), caller.from('wip_statuses').select('name,label,dashboard')]);
+    if (!lead.data || leadStatuses.error || wipStatuses.error || !movesToPendingFactFind(lead.data, leadStatuses.data ?? [], wipStatuses.data ?? [])) return false;
+    const { error } = await caller.from('leads').update({ wip_status: PENDING_FACT_FIND_STAGE }).eq('id', dealId);
+    return !error;
+  } catch (error) { console.error('Could not place deal in onboarding', error); return false; }
+}
 /** Who clients should contact, and who is told when a client signs: always the broker who owns the deal. */
 async function brokerContact(db: Db, brokerId: string) {
   const { data } = await db.from('profiles').select('full_name,email,phone').eq('user_id', brokerId).maybeSingle();
@@ -418,6 +429,7 @@ Deno.serve(async req => {
       check(await db.from('fact_find_applicants').update({ invited_at: invitedAt, invited_to: to }).eq('id', row.id));
       // Kept on the link itself so every invitation, not just the latest, shows in the fact find's history.
       await db.from('fact_find_links').update({ sent_to: to }).eq('id', link.data.id);
+      await placeInOnboarding(caller, find.deal_id);
       return reply({ ok: true, sent_to: to, invited_at: invitedAt });
     }
     let applicantId: string;
@@ -436,7 +448,7 @@ Deno.serve(async req => {
         const seen = new Set<string>(); const unique = people.filter(person => { const identity = person.name.trim().toLowerCase(); if (seen.has(identity)) return false; seen.add(identity); return true; });
         check(await db.from('fact_find_applicants').upsert(unique.map((person, index) => ({ fact_find_id: find.id, source_applicant_id: person.id, name: person.name, email: person.email ?? '', phone: person.phone ?? '', display_order: index, answers: { first_name: person.name.split(' ')[0] ?? '', last_name: person.name.split(' ').slice(1).join(' '), email: person.email ?? '', phone: person.phone ?? '' } })), { onConflict: 'fact_find_id,display_order', ignoreDuplicates: true }));
       }
-      return reply({ ok: true, id: find.id });
+      return reply({ ok: true, id: find.id, moved_to_onboarding: await placeInOnboarding(caller, lead.id) });
     } else {
       const { data: applicant } = await caller.from('fact_find_applicants').select('id').eq('id', body.applicant_id).maybeSingle();
       if (!applicant) return reply({ error: 'You cannot access this applicant.' }, 403);

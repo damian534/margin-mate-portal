@@ -1,3 +1,4 @@
+import { DealFactFindBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
 import { getStatusDashboard, WIP_BOARD_OPTIONS } from '@/lib/crmDashboardGroups';
 import { LeadStatus } from '@/hooks/useLeadStatuses';
 import { usePersistedState, usePersistedStringSet } from '@/hooks/usePersistedState';
@@ -573,6 +574,7 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
                                    <div className="flex items-center gap-1.5">
                                      {lead.first_name} {lead.last_name}
                                      <StageAgingDot stageEnteredAt={lead.stage_entered_at} statusName={stage.name} thresholds={stage} />
+                                     <DealFactFindBadge leadId={lead.id} />
                                      {hasTask && (
                                       <span title={`${activeTasks.length} active task${activeTasks.length > 1 ? 's' : ''}`}>
                                         <ClipboardList className="w-3.5 h-3.5 text-primary shrink-0" />
@@ -761,6 +763,7 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
                                     {lead.loan_purpose && (
                                       <p className="text-[9px] text-muted-foreground truncate">{lead.loan_purpose}</p>
                                     )}
+                                    <DealFactFindBadge leadId={lead.id} className="mt-1" />
                                   </div>
                                    <StageAgingDot
                                      stageEnteredAt={lead.stage_entered_at}

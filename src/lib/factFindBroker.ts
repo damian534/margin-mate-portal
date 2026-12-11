@@ -1,6 +1,6 @@
 // Pure helpers behind the broker Fact Finds list, detail and deal card: link state, document states,
 // overall progress and the audit trail are all derived from saved records, never stored separately.
-import { LAST_STEP, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
+import { LAST_STEP, dealProgress, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
 import { documentChecklist, documentProgress, itemState, stateWaiting, type DocItem, type DocStateKey, type DocUpload } from '../../supabase/functions/_shared/factFindDocuments';
 
 export type FactFindLinkRow = { id: string; created_at: string; expires_at: string; revoked_at: string | null; sent_to: string | null };
@@ -62,6 +62,15 @@ export function factFindPercent(find: FactFindRow) {
 /** True once someone has signed but something on their checklist is still outstanding (or not yet started). */
 export function awaitingDocuments(find: FactFindRow) {
   return find.fact_find_applicants.some(applicant => { if (!applicant.signed_at) return false; const documents = applicantDocuments(applicant, find.doc_purpose); return !documents || documents.complete < documents.total; });
+}
+
+export type DealFactFindState = { key: 'not_started' | 'in_progress' | 'awaiting_documents' | 'complete'; pending: boolean; label: string; detail: string };
+const STATE_DETAIL = { not_started: 'Not started', in_progress: 'In progress', awaiting_documents: 'Awaiting documents', complete: 'Signed, documents in' } as const;
+/** The deal's fact-find state: pending until every applicant has signed AND every checklist is complete. */
+export function dealFactFindState(find: FactFindRow): DealFactFindState {
+  const status = dealProgress(find.fact_find_applicants.map(applicant => ({ ...applicant, consented: consentsOf(applicant).length > 0 }))).status;
+  const key = status === 'signed' ? (awaitingDocuments(find) ? 'awaiting_documents' : 'complete') : status === 'not_started' ? 'not_started' : 'in_progress';
+  return { key, pending: key !== 'complete', label: key === 'complete' ? 'Fact find complete' : 'Pending fact find', detail: STATE_DETAIL[key] };
 }
 
 export type AuditEvent = { at: string; text: string; kind: 'created' | 'link' | 'invite' | 'consent' | 'signed' | 'upload' | 'review' };

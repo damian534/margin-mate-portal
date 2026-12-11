@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { applicantDocuments, auditTrail, awaitingDocuments, factFindPercent, linkState, type FactFindApplicantRow, type FactFindRow } from './factFindBroker';
+import { applicantDocuments, dealFactFindState, auditTrail, awaitingDocuments, factFindPercent, linkState, type FactFindApplicantRow, type FactFindRow } from './factFindBroker';
 
 const NOW = new Date('2026-12-11T00:00:00Z').getTime();
 const link = (patch = {}) => ({ id: 'l1', created_at: '2026-12-10T00:00:00Z', expires_at: '2027-01-09T00:00:00Z', revoked_at: null, sent_to: null, ...patch });
@@ -41,5 +41,17 @@ describe('fact find audit trail', () => {
     const trail = auditTrail(find([applicant({ ...signed, doc_waived: { medicare: { at: '2026-12-10T06:00:00Z' } }, fact_find_links: [link(), link({ id: 'l2', created_at: '2026-12-10T04:00:00Z', sent_to: 'damian@margin.com.au' })],
       document_requests: [{ name: 'Passport photo page', fact_find_item: 'passport', status: 'approved', reviewed_at: '2026-12-10T05:00:00Z', document_request_files: [file] }] })]));
     expect(trail.map(e => e.text)).toEqual(['Waived: Medicare card', 'Checked OK: Passport photo page', 'Invitation emailed to damian@margin.com.au', 'Document uploaded: Passport photo page (p.jpg)', 'Signed by Damian Test', 'Consent given by Damian Test', 'Fact find created', 'Personal link issued']);
+  });
+});
+
+describe('deal fact-find state', () => {
+  it('is pending and not started before anyone opens their link', () => expect(dealFactFindState(find([applicant({ fact_find_consents: [], current_step: 0, revision: 0 })]))).toMatchObject({ key: 'not_started', pending: true, label: 'Pending fact find' }));
+  it('is pending while answers are in progress', () => expect(dealFactFindState(find([applicant()]))).toMatchObject({ key: 'in_progress', pending: true }));
+  it('stays pending after signing until the documents are in', () => expect(dealFactFindState(find([applicant(signed)]))).toMatchObject({ key: 'awaiting_documents', pending: true }));
+  it('stays pending until every applicant has signed', () => expect(dealFactFindState(find([applicant(signed), applicant({ id: 'a2', display_order: 1 })])).pending).toBe(true));
+  it('is complete once signed and every checklist item is in or waived', () => {
+    const person = applicant(signed); const items = applicantDocuments(person, 'other')!.lines.filter(line => !line.item.optional);
+    const done = applicant({ ...signed, doc_waived: Object.fromEntries(items.map(line => [line.item.key, { at: '2026-12-10T04:00:00Z' }])) });
+    expect(dealFactFindState(find([done]))).toMatchObject({ key: 'complete', pending: false, label: 'Fact find complete' });
   });
 });
