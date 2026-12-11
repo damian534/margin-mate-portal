@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { extractFirstUrl } from '@/lib/extractUrl';
+import { BANKSTATEMENTS_BUTTON, bankStatementsHref, isBankStatementRequest } from '../../supabase/functions/_shared/factFindDocuments';
 
 // Render text with URLs (and bare domains like bankstatements.com.au) as clickable links
 function linkify(text: string): React.ReactNode {
@@ -83,6 +84,9 @@ export default function ClientPortal() {
   const [documents, setDocuments] = useState<DocumentRequest[]>([]);
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [marking, setMarking] = useState<Record<string, boolean>>({});
+  /** The brokerage's BankStatements link; bank statement requests use it as their main action. */
+  const [bankLink, setBankLink] = useState<string | null>(null);
+  const [uploadShown, setUploadShown] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     validateAndLoad();
@@ -108,6 +112,7 @@ export default function ClientPortal() {
     setLeadName(data.lead_name);
     setApplicantName(data.applicant_name || null);
     setLeadEmail(data.lead_email || '');
+    setBankLink(bankStatementsHref(data.bank_link));
     setLeadPhone(data.lead_phone || '');
     // Split lead_name into first/last
     const nameParts = (data.lead_name || '').split(' ');
@@ -234,6 +239,9 @@ export default function ClientPortal() {
                       <div className="space-y-3">
                         {grouped[section].map(doc => {
                 const statusCfg = STATUS_CONFIG[doc.status] || STATUS_CONFIG.pending;
+                // Bank statements go through the brokerage's BankStatements link, with uploading kept as the fallback.
+                const bankHref = isBankStatementRequest(doc) ? (bankLink ?? bankStatementsHref(extractFirstUrl(doc.description))) : null;
+                const uploadOpen = !bankHref || !!uploadShown[doc.id] || doc.status === 'rejected' || (doc.files?.length ?? 0) > 0;
                 return (
                   <Card key={doc.id}>
                     <CardContent className="p-4 space-y-3">
@@ -272,8 +280,20 @@ export default function ClientPortal() {
 
                       {(doc.status === 'pending' || doc.status === 'rejected' || doc.status === 'uploaded') && (
                         <>
+                          {bankHref && (
+                            <div className="space-y-2" data-testid="portal-bank-link">
+                              <Button asChild className="w-full min-h-11 h-auto py-2.5 gap-1.5 rounded-full whitespace-normal text-center">
+                                <a href={bankHref} target="_blank" rel="noopener noreferrer">
+                                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                                  {BANKSTATEMENTS_BUTTON}
+                                </a>
+                              </Button>
+                              <p className="text-xs text-muted-foreground leading-5">Use this secure link so we get the right statements first time. You’ll sign in to your bank on BankStatements’ secure site and pick the accounts — your statements come straight to us. Once you’ve sent them, we’ll mark this received when they arrive.</p>
+                              {!uploadOpen && <button type="button" className="min-h-11 text-xs text-muted-foreground underline underline-offset-4" onClick={() => setUploadShown(prev => ({ ...prev, [doc.id]: true }))}>or upload a PDF instead</button>}
+                            </div>
+                          )}
                           {(() => {
-                            const linkHref = extractFirstUrl(doc.description);
+                            const linkHref = bankHref ? null : extractFirstUrl(doc.description);
                             if (!linkHref) return null;
                             const isBankStatements = /bankstatements/i.test(`${doc.name} ${doc.description ?? ''}`);
                             return (
@@ -300,7 +320,7 @@ export default function ClientPortal() {
                               e.target.value = '';
                             }}
                           />
-                          <Button
+                          {uploadOpen && <Button
                             variant="outline"
                             size="sm"
                             className="w-full gap-1.5 rounded-full"
@@ -312,7 +332,7 @@ export default function ClientPortal() {
                               : (doc.files && doc.files.length > 0) || doc.file_name
                                 ? 'Add Another File'
                                 : 'Upload File(s)'}
-                          </Button>
+                          </Button>}
                           {/(bankstatements\.com\.au|bankstatements)/i.test(`${doc.name} ${doc.description ?? ''}`) && (
                             <Button
                               variant="secondary"

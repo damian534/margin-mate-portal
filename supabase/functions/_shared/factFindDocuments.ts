@@ -21,6 +21,15 @@ type Answers = { addresses?: { living?: string }[]; jobs?: Job[]; properties?: {
  */
 export const BANK_STATEMENTS_SECTION = 'Bank Statements';
 export const isBankStatementItem = (item: { section?: string | null }) => item.section === BANK_STATEMENTS_SECTION;
+/**
+ * The same test for a deal document request (the Documents tab's own list and the client upload page), which has no
+ * checklist item: its saved section decides, and a request saved without a section is judged by its wording.
+ */
+export function isBankStatementRequest(doc: { section?: string | null; name?: string | null; description?: string | null }) {
+  const section = doc.section?.trim();
+  if (section) return section === BANK_STATEMENTS_SECTION;
+  return /bankstatements|\b(bank|account|savings|everyday|loan)\b.*\bstatements?\b|\bstatements?\b.*\b(bank|account|loan)\b/i.test(`${doc.name ?? ''} ${doc.description ?? ''}`);
+}
 export const BANKSTATEMENTS_BUTTON = 'Send statements via BankStatements';
 export const BANKSTATEMENTS_CHIP = 'Via BankStatements link';
 /** Browser event: a document status changed, so every open fact-find view of the deal reloads at once. */
@@ -152,3 +161,26 @@ export function supersededId(idType: string | null | undefined, uploads: DocUplo
   const files = ID_ITEMS[other].reduce((n, i) => n + (uploads.find(u => u.item === i.key)?.files.length ?? 0), 0);
   return { label: ID_TYPES.find(t => t[0] === other)?.[1] ?? other, files };
 }
+
+/** Wording of a deal document request, matched to the checklist item that asks for the same thing. First match wins. */
+const SAME_AS: [RegExp, string][] = [
+  [/licen[cs]e.*\bfront\b/i, 'licence_front'], [/licen[cs]e.*\bback\b/i, 'licence_back'], [/passport/i, 'passport'], [/medicare/i, 'medicare'],
+  [/previous pay\s?slip/i, 'payslip_previous'], [/pay\s?slip/i, 'payslip_recent'], [/income statement|payg summary/i, 'income_statement'],
+  [/business.*(bank|account)/i, 'business_bank'], [/savings/i, 'bank_savings'], [/everyday|spending|transaction/i, 'bank_statements'], [/loan statement/i, 'loan_statements'],
+  [/rental ledger/i, 'rental_ledger'], [/lease agreement|rental (income|statement)/i, 'rental_income'],
+  [/\bbas\b|business activity/i, 'bas'], [/(company|trust).*tax return/i, 'company_tax_returns'], [/notice of assessment|\bnoa\b/i, 'noa'], [/tax return/i, 'tax_returns'],
+  [/rates notice/i, 'rates_notice'], [/contract of sale/i, 'contract_of_sale'],
+];
+/**
+ * The checklist item a deal document request duplicates, if that item is on this applicant's checklist. Where the
+ * checklist asks for tax returns and Notices of Assessment as one item, a separate NOA request duplicates that item.
+ */
+export function requestOnChecklist(name: string | null | undefined, keys: string[]): string | null {
+  const key = SAME_AS.find(rule => rule[0].test(name ?? ''))?.[1];
+  if (!key) return null;
+  if (keys.includes(key)) return key;
+  return key === 'noa' && keys.includes('tax_returns') ? 'tax_returns' : null;
+}
+/** A deal document nobody has acted on: not sent to the client, no file, no review. Only these are hidden as duplicates. */
+export const requestUntouched = (doc: { status?: string | null; requested_at?: string | null; is_mir?: boolean | null; file_name?: string | null; files?: unknown[] | null }) =>
+  (doc.status ?? 'pending') === 'pending' && !doc.requested_at && !doc.is_mir && !doc.file_name && !(doc.files?.length);

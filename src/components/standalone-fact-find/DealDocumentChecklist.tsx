@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ClipboardList } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
-import { FACT_FIND_SELECT, applicantUploads, type FactFindRow } from '@/lib/factFindBroker';
+import { FACT_FIND_SELECT, applicantDocuments, applicantUploads, type FactFindRow } from '@/lib/factFindBroker';
 import { supersededId } from '../../../supabase/functions/_shared/factFindDocuments';
 import { factFindDocumentsLine, useFactFindAutoRefresh } from './FactFindApplicantPanel';
 import { WaitingOn } from './FactFindWaitingOn';
@@ -10,7 +10,7 @@ import { WaitingOn } from './FactFindWaitingOn';
  * The deal's requested documents, read from the same fact-find records as the Fact Finds page: ID first, grouped,
  * with each item's state, files and the broker's review actions. A change here shows there, and the other way round.
  */
-export function DealDocumentChecklist({ leadId, isPreviewMode }: { leadId: string; isPreviewMode: boolean }) {
+export function DealDocumentChecklist({ leadId, isPreviewMode, onChecklist }: { leadId: string; isPreviewMode: boolean; /** Told which items each applicant's checklist holds (by applicant order), so the deal's own list can drop duplicates. */ onChecklist?: (keys: Record<number, string[]>) => void }) {
   const [find, setFind] = useState<FactFindRow | null>(null); const [loaded, setLoaded] = useState(false);
   const load = useCallback(async () => {
     if (isPreviewMode) { setLoaded(true); return; }
@@ -20,6 +20,11 @@ export function DealDocumentChecklist({ leadId, isPreviewMode }: { leadId: strin
   }, [leadId, isPreviewMode]);
   useEffect(() => { setFind(null); setLoaded(false); void load(); }, [load]);
   useFactFindAutoRefresh(load, !isPreviewMode);
+  useEffect(() => {
+    const keys: Record<number, string[]> = {};
+    for (const person of find?.fact_find_applicants ?? []) { const documents = applicantDocuments(person, find!.doc_purpose); if (documents) keys[person.display_order] = documents.lines.filter(line => !line.item.placeholder).map(line => line.item.key); }
+    onChecklist?.(keys);
+  }, [find, onChecklist]);
   if (!loaded) return null;
   const people = find ? [...find.fact_find_applicants].sort((a, b) => a.display_order - b.display_order) : [];
   return <section aria-label="Requested documents" data-testid="deal-document-checklist" className="rounded-lg border border-border bg-card p-4 space-y-4">

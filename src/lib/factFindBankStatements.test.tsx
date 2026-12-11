@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { BANKSTATEMENTS_BUTTON, bankStatementsHref, documentChecklist, documentProgress, isBankStatementItem, itemState, type DocItem } from '../../supabase/functions/_shared/factFindDocuments';
+import { BANKSTATEMENTS_BUTTON, isBankStatementRequest, requestOnChecklist, requestUntouched, bankStatementsHref, documentChecklist, documentProgress, isBankStatementItem, itemState, type DocItem } from '../../supabase/functions/_shared/factFindDocuments';
 import { applicantDocuments, auditTrail, type FactFindApplicantRow } from './factFindBroker';
 
 const saved: { find: unknown } = { find: null };
@@ -12,6 +12,8 @@ vi.mock('@/lib/factFindApi', () => ({ factFindCall: async (body: unknown) => { c
 import { ItemCard } from '@/components/standalone-fact-find/FactFindDocuments';
 import { WaitingOn } from '@/components/standalone-fact-find/FactFindWaitingOn';
 import { DealDocumentChecklist } from '@/components/standalone-fact-find/DealDocumentChecklist';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import ClientPortal from '@/pages/ClientPortal';
 
 const LINK = 'https://scv.bankstatements.com.au/YBAY-DAME';
 const everything = { jobs: [{ type: 'full_time', also_other: 'yes', structure: 'sole_trader', bas_registered: 'yes' }], addresses: [{ living: 'rent' }], properties: [{ rented: 'yes' }] };
@@ -129,5 +131,78 @@ describe('deal Documents tab', () => {
     expect(within(section).getByTestId('id-received')).toBeInTheDocument();
     expect(within(within(section).getByTestId('broker-doc-bank_statements')).getByTestId('doc-state')).toHaveAttribute('data-state', 'received');
     expect(within(section).getAllByTestId('bank-chip').length).toBe(4);
+  });
+});
+
+describe('deal documents next to the fact-find checklist', () => {
+  it('treats a deal document in the Bank Statements section, or worded as a bank statement, as a bank-statement item', () => {
+    expect(isBankStatementRequest({ section: 'Bank Statements', name: '3 months — everyday spending account' })).toBe(true);
+    expect(isBankStatementRequest({ section: null, name: 'Savings account statements' })).toBe(true);
+    expect(isBankStatementRequest({ section: null, name: 'Offset', description: 'Use https://bankstatements.com.au' })).toBe(true);
+    expect(isBankStatementRequest({ section: 'Income', name: '2025 income statement' })).toBe(false);
+    expect(isBankStatementRequest({ section: 'Tax Returns', name: 'BAS statements' })).toBe(false);
+    expect(isBankStatementRequest({ section: null, name: 'Most recent payslip' })).toBe(false);
+  });
+  it('matches a deal document to the checklist item asking for the same thing, only when that item is on the checklist', () => {
+    const keys = list.map(i => i.key);
+    expect(requestOnChecklist('3 months — everyday spending account (must be dated within 30 days)', keys)).toBe('bank_statements');
+    expect(requestOnChecklist('3 months — savings account (must be dated within 30 days)', keys)).toBe('bank_savings');
+    expect(requestOnChecklist("Driver's licence (front)", keys)).toBe('licence_front');
+    expect(requestOnChecklist('Previous payslip', keys)).toBe('payslip_previous');
+    expect(requestOnChecklist('Most recent payslip', keys)).toBe('payslip_recent');
+    expect(requestOnChecklist('Most recent ATO NOA (Notice of Assessment)', keys)).toBe('noa');
+    expect(requestOnChecklist('Most recent ATO NOA (Notice of Assessment)', ['tax_returns'])).toBe('tax_returns');
+    expect(requestOnChecklist('Passport (current) or Birth Certificate', keys)).toBeNull();
+    expect(requestOnChecklist('Signed credit guide', keys)).toBeNull();
+    expect(requestOnChecklist('Rental income — lease agreements + last 2 years tax returns', keys)).toBe('rental_income');
+    expect(requestOnChecklist('Rental income — lease agreements + last 2 years tax returns', ['tax_returns'])).toBeNull();
+    expect(requestOnChecklist('Most recent payslip', [])).toBeNull();
+  });
+  it('only ever hides a duplicate nobody has acted on', () => {
+    expect(requestUntouched({ status: 'pending', requested_at: null, files: [] })).toBe(true);
+    expect(requestUntouched({ status: 'pending', requested_at: '2026-12-01T00:00:00Z' })).toBe(false);
+    expect(requestUntouched({ status: 'uploaded', files: [{}] })).toBe(false);
+    expect(requestUntouched({ status: 'pending', files: [{}] })).toBe(false);
+    expect(requestUntouched({ status: 'pending', is_mir: true })).toBe(false);
+  });
+  it('tells an unsigned applicant’s deal that the checklist starts once they sign, and reports no checklist items', async () => {
+    const seen: Record<number, string[]>[] = [];
+    saved.find = { id: 'f1', deal_id: 'd1', status: '', progress_pct: 0, doc_purpose: null, fact_find_applicants: [{ ...applicant(), signed_at: null }] };
+    render(<DealDocumentChecklist leadId="d1" isPreviewMode={false} onChecklist={keys => seen.push(keys)} />);
+    const section = await screen.findByTestId('deal-document-checklist');
+    expect(await within(section).findByText('The document checklist starts once this applicant has signed.')).toBeInTheDocument();
+    expect(within(section).queryByTestId('deal-documents-empty')).toBeNull();
+    expect(seen.at(-1)).toEqual({});
+  });
+  it('reports the signed applicant’s checklist items so the deal list can drop duplicates', async () => {
+    const seen: Record<number, string[]>[] = [];
+    saved.find = { id: 'f1', deal_id: 'd1', status: '', progress_pct: 0, doc_purpose: 'refinancing', fact_find_applicants: [applicant()] };
+    render(<DealDocumentChecklist leadId="d1" isPreviewMode={false} onChecklist={keys => seen.push(keys)} />);
+    await screen.findByTestId('document-checklist');
+    expect(seen.at(-1)).toEqual({ 0: list.map(i => i.key) });
+  });
+});
+
+describe('client upload page (deal document requests)', () => {
+  const portal = async (documents: unknown[], bank_link: string | null = LINK) => {
+    vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ lead_id: 'd1', lead_name: 'Damian Test', documents, bank_link }) }));
+    render(<MemoryRouter initialEntries={['/portal/t']}><Routes><Route path="/portal/:token" element={<ClientPortal />} /></Routes></MemoryRouter>);
+    await screen.findByText('Welcome, Damian Test');
+  };
+  const doc = (extra: object) => ({ id: 'x', name: 'Most recent payslip', description: null, status: 'pending', file_name: null, rejection_reason: null, section: 'Income', files: [], ...extra });
+  it('makes the BankStatements link the main action on bank statement requests, with upload as the fallback', async () => {
+    await portal([doc({ id: 'b', name: '3 months — everyday spending account', section: 'Bank Statements', description: 'Use https://bankstatements.com.au' }), doc({})]);
+    const links = screen.getAllByRole('link', { name: BANKSTATEMENTS_BUTTON });
+    expect(links.length).toBe(1);
+    expect(links[0]).toHaveAttribute('href', LINK); expect(links[0]).toHaveAttribute('target', '_blank'); expect(links[0]).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.getAllByRole('button', { name: 'Upload File(s)' }).length).toBe(1);
+    expect(document.body.textContent).not.toMatch(/password/i);
+    fireEvent.click(screen.getByRole('button', { name: 'or upload a PDF instead' }));
+    expect(screen.getAllByRole('button', { name: 'Upload File(s)' }).length).toBe(2);
+  });
+  it('falls back to a plain upload when the brokerage has no valid link', async () => {
+    await portal([doc({ id: 'b', name: 'Savings statements', section: 'Bank Statements' })], 'http://example.com/x');
+    expect(screen.queryByRole('link', { name: BANKSTATEMENTS_BUTTON })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Upload File(s)' })).toBeInTheDocument();
   });
 });

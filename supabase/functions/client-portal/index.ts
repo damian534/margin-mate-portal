@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { bankStatementsHref } from "../_shared/factFindDocuments.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -57,9 +58,16 @@ serve(async (req) => {
       // Get lead info
       const { data: lead } = await supabase
         .from("leads")
-        .select("first_name, last_name, email, phone")
+        .select("first_name, last_name, email, phone, broker_id")
         .eq("id", tokenData.lead_id)
         .single();
+
+      // The brokerage's own BankStatements link, so bank statement requests can send the client straight to it.
+      let bankLink: string | null = null;
+      if (lead?.broker_id) {
+        const { data: broker } = await supabase.from("profiles").select("bankstatements_url").eq("user_id", lead.broker_id).maybeSingle();
+        bankLink = bankStatementsHref(broker?.bankstatements_url);
+      }
 
       // Get fact find data
       const { data: factFind } = await supabase
@@ -119,6 +127,7 @@ serve(async (req) => {
         fact_find: factFind || [],
         documents: documentsWithFiles,
         applicant_name: applicantName,
+        bank_link: bankLink,
       }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });

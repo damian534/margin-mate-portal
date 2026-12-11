@@ -267,6 +267,8 @@ export function LeadDetailSheet({
   const wipStatusList = wipStatusesDynamic.length > 0 ? wipStatusesDynamic : (WIP_STATUSES as unknown as { name: string; label: string; color: string }[]);
   const isSuperAdmin = role === 'super_admin';
   const [notes, setNotes] = useState<Note[]>([]);
+  /** Items on the deal's fact-find checklist, so the deal's own document list does not repeat them. */
+  const [checklistKeys, setChecklistKeys] = useState<Record<number, string[]>>({});
   const [brokerOptions, setBrokerOptions] = useState<{ id: string; name: string; email: string | null }[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [taskTemplates, setTaskTemplates] = useState<{ id: string; name: string; task_title: string; due_in_days: number | null; checklist_items: { text: string }[] }[]>([]);
@@ -2532,9 +2534,10 @@ export function LeadDetailSheet({
                   }}
                 />
               </div>
-              <DealDocumentChecklist key={`documents-${lead.id}`} leadId={lead.id} isPreviewMode={isPreviewMode} />
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground pt-2">Other requests and files</p>
+              <DealDocumentChecklist key={`documents-${lead.id}`} leadId={lead.id} isPreviewMode={isPreviewMode} onChecklist={setChecklistKeys} />
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground pt-2">Deal documents, requests and other files</p>
               <DocumentCollectionPanel
+                checklistKeys={checklistKeys}
                 leadId={lead.id}
                 isPreviewMode={isPreviewMode}
                 primaryApplicantName={`${lead.first_name ?? ''} ${lead.last_name ?? ''}`.trim() || 'Primary Applicant'}
