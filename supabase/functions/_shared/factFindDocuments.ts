@@ -10,10 +10,30 @@ export const MAX_FILES_PER_ITEM = 10;
 export const purposeLabel = (value?: string | null) => PURPOSES.find(p => p[0] === value)?.[1] ?? '';
 
 export type DocItem = { key: string; group: 'id' | 'docs'; name: string; hint: string; section: string; multiple: boolean; placeholder?: boolean; /** Asked for only if it applies; never counted as missing. */ optional?: boolean };
-export type DocUpload = { item: string | null; status?: string | null; rejection_reason?: string | null; files: { id: string; file_name?: string; uploaded_at?: string; test?: boolean }[] };
-export type DocState = { purpose: string | null; id_type: string | null; uploads: DocUpload[]; /** Items the broker has said are not needed. */ waived?: string[] };
+export type DocUpload = { item: string | null; status?: string | null; rejection_reason?: string | null; /** The broker marked it received through the BankStatements link: no file is held. */ external?: boolean; files: { id: string; file_name?: string; uploaded_at?: string; test?: boolean }[] };
+export type DocState = { purpose: string | null; id_type: string | null; /** The brokerage's own BankStatements link, when it has one. */ bank_link?: string | null; uploads: DocUpload[]; /** Items the broker has said are not needed. */ waived?: string[] };
 type Job = { type?: string; also_other?: string; structure?: string; bas_registered?: string };
 type Answers = { addresses?: { living?: string }[]; jobs?: Job[]; properties?: { rented?: string }[] };
+/**
+ * Bank statements are requested through the brokerage's BankStatements link rather than uploaded. Every item in this
+ * section gets that treatment (everyday, savings, business account and existing loan statements); BAS, the income
+ * statement and rental statements are not bank statements and stay as uploads.
+ */
+export const BANK_STATEMENTS_SECTION = 'Bank Statements';
+export const isBankStatementItem = (item: { section?: string | null }) => item.section === BANK_STATEMENTS_SECTION;
+export const BANKSTATEMENTS_BUTTON = 'Send statements via BankStatements';
+export const BANKSTATEMENTS_CHIP = 'Via BankStatements link';
+/** Browser event: a document status changed, so every open fact-find view of the deal reloads at once. */
+export const FACT_FIND_CHANGED = 'fact-find-changed';
+/** Saved on the request when the broker marks statements received through BankStatements (there is no file). */
+export const BANKSTATEMENTS_RECEIVED = 'Received via BankStatements';
+/** The brokerage's saved link, only if it is a secure bankstatements.com.au address; otherwise clients just upload. */
+export function bankStatementsHref(saved: string | null | undefined): string | null {
+  try {
+    const url = new URL((saved ?? '').trim());
+    return url.protocol === 'https:' && /(^|\.)bankstatements\.com\.au$/i.test(url.hostname) && !url.username && !url.password ? url.toString() : null;
+  } catch { return null; }
+}
 /** The financial year of the income statement the brokerage's own document templates ask employees for. */
 export const INCOME_STATEMENT_YEAR = 2025;
 
@@ -71,10 +91,11 @@ export function documentChecklist(purpose: string | null | undefined, idType: st
   return list;
 }
 
-/** An item is complete once it has at least one file that the broker has not sent back. */
+const held = (upload?: DocUpload) => !!upload && (upload.files.length > 0 || !!upload.external);
+/** An item is complete once it has a file (or was marked received through BankStatements) that the broker has not sent back. */
 export function itemComplete(key: string, uploads: DocUpload[]) {
   const upload = uploads.find(u => u.item === key);
-  return !!upload && upload.files.length > 0 && upload.status !== 'rejected';
+  return held(upload) && upload!.status !== 'rejected';
 }
 
 /** What the broker sees for each checklist item, from the real upload and review records. */
@@ -91,7 +112,7 @@ export function itemState(key: string, uploads: DocUpload[], options: { waived?:
   if (isWaived(key, options.waived)) return 'waived';
   const upload = uploads.find(u => u.item === key);
   if (upload?.status === 'rejected') return 'flagged';
-  if (upload && upload.files.length > 0) return upload.status === 'approved' ? 'checked' : 'received';
+  if (held(upload)) return upload!.status === 'approved' ? 'checked' : 'received';
   return options.requested ? 'requested' : 'needed';
 }
 /** States that still need something from the client. */

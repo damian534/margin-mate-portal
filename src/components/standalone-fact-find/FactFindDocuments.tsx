@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react';
-import { Check, CircleDashed, FileText, Loader2, Trash2, Upload } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { supabase } from '@/integrations/supabase/client';
+import { Check, CircleDashed, ExternalLink, FileText, Loader2, Trash2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { factFindCall, type FactFindAnswers, type FactFindTeamMember } from '@/lib/factFindApi';
 import { TeamStatus } from './FactFindJoint';
-import { ID_TYPES, MAX_FILES_PER_ITEM, PURPOSES, documentChecklist, documentProgress, groupedChecklist, itemComplete, purposeLabel, supersededId, type DocItem, type DocState, type DocUpload } from '../../../supabase/functions/_shared/factFindDocuments';
+import { BANKSTATEMENTS_BUTTON, ID_TYPES, MAX_FILES_PER_ITEM, PURPOSES, bankStatementsHref, isBankStatementItem, documentChecklist, documentProgress, groupedChecklist, itemComplete, purposeLabel, supersededId, type DocItem, type DocState, type DocUpload } from '../../../supabase/functions/_shared/factFindDocuments';
 import { Heading } from './FactFindSteps';
 import { Pipeline } from './FactFindLook';
 const JOURNEY = ['Consent', 'About you', 'Address', 'Income', 'Dependants', 'Position', 'Sign', 'Documents'] as const;
@@ -20,6 +21,14 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
   const [view, setView] = useState<'purpose' | 'id' | 'list'>(!initial.purpose ? 'purpose' : !initial.id_type ? 'id' : 'list');
   const [busy, setBusy] = useState(''); const [error, setError] = useState(''); const [errorAt, setErrorAt] = useState('');
   const latest = useRef(docs);
+  // The test preview has no client or brokerage behind it, so it shows the signed-in broker's own BankStatements link, if any.
+  const [demoBankLink, setDemoBankLink] = useState<string | null>(null);
+  useEffect(() => {
+    if (!demo) return; let live = true;
+    void (async () => { const { data: auth } = await supabase.auth.getUser(); if (!auth.user) return; const { data } = await supabase.from('profiles').select('bankstatements_url').eq('user_id', auth.user.id).maybeSingle(); if (live) setDemoBankLink(bankStatementsHref((data as { bankstatements_url?: string | null } | null)?.bankstatements_url)); })().catch(() => undefined);
+    return () => { live = false; };
+  }, [demo]);
+  const bankLink = demo ? demoBankLink : bankStatementsHref(docs.bank_link);
   const apply = (next: DocState) => { latest.current = next; setDocs(next); if (demo) onDemoChange(next); };
   const run = async (key: string, work: () => Promise<void>) => { setBusy(key); setError(''); try { await work(); } catch (e) { setError((e as Error).message); setErrorAt(key); } finally { setBusy(''); } };
 
@@ -61,7 +70,7 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
   const waived = Object.fromEntries((docs.waived ?? []).map(key => [key, true])); const isIn = (key: string) => key in waived || itemComplete(key, docs.uploads);
   const progress = documentProgress(items, docs.uploads, waived); const oldId = supersededId(docs.id_type, docs.uploads);
   const oldIdNote = oldId && <p className="text-sm text-muted-foreground" data-testid="superseded-id-note">Your earlier {oldId.label.toLowerCase()} photo{oldId.files === 1 ? ' is' : 's are'} kept on file but no longer count{oldId.files === 1 ? 's' : ''} as your ID.</p>;
-  const card = (item: DocItem) => <ItemCard key={item.key} item={item} upload={docs.uploads.find(u => u.item === item.key)} done={itemComplete(item.key, docs.uploads)} waived={item.key in waived} busy={busy === item.key} disabled={!!busy} error={errorAt === item.key ? error : ''} onUpload={files => void upload(item, files)} onRemove={id => void remove(item, id)} />;
+  const card = (item: DocItem) => <ItemCard key={item.key} item={item} business={business} bankLink={isBankStatementItem(item) ? bankLink : null} upload={docs.uploads.find(u => u.item === item.key)} done={itemComplete(item.key, docs.uploads)} waived={item.key in waived} busy={busy === item.key} disabled={!!busy} error={errorAt === item.key ? error : ''} onUpload={files => void upload(item, files)} onRemove={id => void remove(item, id)} />;
   const option = 'w-full min-h-16 px-5 rounded-xl border border-border bg-card text-left text-base font-medium transition-colors hover:bg-muted disabled:opacity-60 flex items-center justify-between gap-3';
 
   return <main className="ff-paper min-h-dvh font-[Poppins,sans-serif] pb-16">
@@ -106,8 +115,11 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
   </main>;
 }
 
-function ItemCard({ item, upload, done, waived, busy, disabled, error, onUpload, onRemove }: { item: DocItem; upload?: DocUpload; done: boolean; waived?: boolean; busy: boolean; disabled: boolean; error: string; onUpload: (files: File[]) => void; onRemove: (fileId: string) => void }) {
+export function ItemCard({ item, upload, done, waived, busy, disabled, error, business, bankLink, onUpload, onRemove }: { item: DocItem; /** The brokerage's name, for the instructions. */ business: string; /** Set on bank-statement items when the brokerage has a BankStatements link: that link becomes the main action and uploading the fallback. */ bankLink?: string | null; upload?: DocUpload; done: boolean; waived?: boolean; busy: boolean; disabled: boolean; error: string; onUpload: (files: File[]) => void; onRemove: (fileId: string) => void }) {
   const input = useRef<HTMLInputElement>(null); const files = upload?.files ?? []; const locked = upload?.status === 'approved';
+  // The upload control stays in view once it has been used, so files already added are never hidden.
+  const [showUpload, setShowUpload] = useState(false); const uploadOpen = !bankLink || showUpload || files.length > 0;
+  const arrived = !!upload?.external && !files.length && upload.status !== 'rejected';
   return <div className={`rounded-xl border p-5 space-y-4 ${done ? 'border-success/30 bg-success/5' : 'border-border bg-card'}`} data-testid={`doc-item-${item.key}`} data-complete={done}>
     <div className="flex items-start gap-3">{done ? <Check className="w-5 h-5 text-success shrink-0 mt-0.5" aria-label="Complete" /> : <CircleDashed className="w-5 h-5 text-muted-foreground shrink-0 mt-0.5" aria-label={item.optional ? 'Only if it applies' : 'Still needed'} />}<div className="min-w-0"><h3 className="text-base font-semibold">{item.name}</h3><p className="text-sm text-muted-foreground leading-6">{item.hint}</p></div></div>
     {waived && !done && <p className="text-sm text-muted-foreground" data-testid="doc-waived">Not needed — your broker has waived this one.</p>}
@@ -116,7 +128,13 @@ function ItemCard({ item, upload, done, waived, busy, disabled, error, onUpload,
     <input ref={input} type="file" multiple={item.multiple} className="hidden" aria-label={`Upload ${item.name}`} onChange={e => { const list = Array.from(e.target.files ?? []); e.target.value = ''; if (list.length) onUpload(list); }} />
     {/* A problem with this document is shown on its own card, next to the button it relates to. */}
     {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
+    {arrived && <p className="text-sm text-success" data-testid="bank-received">Received — your statements arrived through BankStatements.</p>}
+    {bankLink && !locked && !arrived && <div className="space-y-3" data-testid="bank-link">
+      <Button asChild className="w-full min-h-12 h-auto py-3 text-base gap-2 whitespace-normal text-center"><a href={bankLink} target="_blank" rel="noopener noreferrer"><ExternalLink className="w-4 h-4 shrink-0" />{BANKSTATEMENTS_BUTTON}</a></Button>
+      <p className="text-sm text-muted-foreground leading-6">Use this secure link so we get the right statements first time. You’ll sign in to your bank on BankStatements’ secure site and pick the accounts — your statements come straight to {business}. Once you’ve sent them, we’ll mark this received when they arrive.</p>
+      {!uploadOpen && <button type="button" className="min-h-11 text-sm text-muted-foreground underline underline-offset-4" disabled={disabled} onClick={() => setShowUpload(true)}>or upload a PDF instead</button>}
+    </div>}
     {locked ? <p className="text-sm text-success">Accepted by your broker.</p>
-      : <Button type="button" variant="outline" className="w-full h-12 text-base gap-2" disabled={disabled} onClick={() => input.current?.click()}>{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}{busy ? 'Working…' : !files.length ? 'Upload' : item.multiple ? 'Add another file' : 'Replace'}</Button>}
+      : uploadOpen && !arrived && <>{bankLink && <p className="text-xs text-muted-foreground">Or upload a PDF instead:</p>}<Button type="button" variant="outline" className="w-full h-12 text-base gap-2" disabled={disabled} onClick={() => input.current?.click()}>{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}{busy ? 'Working…' : !files.length ? 'Upload' : item.multiple ? 'Add another file' : 'Replace'}</Button></>}
   </div>;
 }

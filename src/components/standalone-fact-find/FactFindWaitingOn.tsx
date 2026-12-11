@@ -1,12 +1,15 @@
 import { useState } from 'react';
-import { BadgeCheck, Ban, CircleCheck, FileText, Flag, IdCard, Undo2 } from 'lucide-react';
+import { BadgeCheck, Ban, CircleCheck, FileText, Flag, IdCard, Inbox, Landmark, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { factFindCall } from '@/lib/factFindApi';
 import { applicantDocuments, type DocLine, type FactFindApplicantRow, type FactFindFileRow } from '@/lib/factFindBroker';
-import { groupedChecklist, purposeLabel } from '../../../supabase/functions/_shared/factFindDocuments';
+import { BANKSTATEMENTS_CHIP, FACT_FIND_CHANGED, groupedChecklist, isBankStatementItem, purposeLabel } from '../../../supabase/functions/_shared/factFindDocuments';
 import { StateChip } from './FactFindLook';
 import { toast } from 'sonner';
+
+/** Shown on bank-statement items: these are requested through the brokerage's BankStatements link, and the broker records their arrival. */
+export const BankStatementsChip = () => <span data-testid="bank-chip" className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/5 text-primary px-2 py-0.5 text-[11px] font-semibold"><Landmark className="w-3 h-3" aria-hidden />{BANKSTATEMENTS_CHIP}</span>;
 
 /** ID received, from the real upload records. */
 export const IdIndicator = ({ received }: { received: boolean }) => <span data-testid="id-received" data-received={received} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${received ? 'bg-success/10 text-success border-success/30' : 'bg-muted text-foreground border-border'}`}><IdCard className="w-3 h-3" aria-hidden />ID {received ? 'received' : 'not received'}</span>;
@@ -31,11 +34,11 @@ export function WaitingOn({ applicant, purpose, review = false, limit, dense = f
     <div className="flex flex-wrap items-center gap-2"><span className="font-medium">Documents</span><IdIndicator received={false} /></div>
     <p className="text-muted-foreground">{applicant.signed_at ? 'Waiting on the client to choose what they’re looking to do and their ID type — their checklist appears then.' : 'The document checklist starts once this applicant has signed.'}</p>
   </div>;
-  const mark = async (line: DocLine, state: 'checked' | 'flagged' | 'waived' | 'clear') => {
+  const mark = async (line: DocLine, state: 'received' | 'checked' | 'flagged' | 'waived' | 'clear') => {
     let reason: string | undefined;
     if (state === 'flagged') { const typed = window.prompt(`What’s wrong with “${line.item.name}”? The client sees this and is asked to send it again.`, ''); if (typed === null) return; reason = typed.trim() || undefined; }
     setBusy(line.item.key);
-    try { await factFindCall({ action: 'doc_review', applicant_id: applicant.id, item: line.item.key, state, reason }); await onChanged?.(); }
+    try { await factFindCall({ action: 'doc_review', applicant_id: applicant.id, item: line.item.key, state, reason }); await onChanged?.(); window.dispatchEvent(new Event(FACT_FIND_CHANGED)); }
     catch (e) { toast.error((e as Error).message); } finally { setBusy(''); }
   };
   const open = async (file: FactFindFileRow) => {
@@ -59,13 +62,16 @@ export function WaitingOn({ applicant, purpose, review = false, limit, dense = f
         <div className="flex items-baseline justify-between gap-3 border-b-2 border-foreground pb-2"><h3 className="ff-eyebrow !text-foreground">{group.title}</h3><span className="text-xs text-muted-foreground">{counted.filter(line => ['received', 'checked', 'waived'].includes(line.state)).length} of {counted.length} in</span></div>
         <ul>{lines.map(line => <li key={line.item.key} data-testid={`broker-doc-${line.item.key}`} className="border-b border-border py-3 space-y-2">
           <div className="flex items-start justify-between gap-3"><p className="font-medium min-w-0 break-words">{line.item.name}{line.item.optional && <span className="font-normal text-muted-foreground"> · only if it applies</span>}</p><StateChip state={line.state} /></div>
+          {isBankStatementItem(line.item) && <BankStatementsChip />}
+          {line.external && !line.files.length && <p className="text-xs text-muted-foreground" data-testid="bank-received-note">Marked received through BankStatements — no file is held in Connect.</p>}
           {line.state === 'flagged' && <p className="text-xs text-destructive">Sent back to the client{line.reason ? `: ${line.reason}` : '.'}</p>}
           {line.files.length > 0 && <ul className="space-y-1">{line.files.map(file => <li key={file.id}><button type="button" className="inline-flex items-center gap-2 min-h-11 sm:min-h-8 text-left text-primary underline underline-offset-4 break-all" onClick={() => void open(file)}><FileText className="w-4 h-4 shrink-0" />{file.file_name}<span className="text-xs text-muted-foreground no-underline shrink-0">{new Date(file.uploaded_at).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}</span></button></li>)}</ul>}
           {!line.item.placeholder && <div className="flex flex-wrap gap-2">
-            {line.files.length > 0 && line.state !== 'checked' && line.state !== 'waived' && <Button size="sm" variant="outline" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'checked')}><BadgeCheck className="w-3.5 h-3.5" />Checked OK</Button>}
-            {line.files.length > 0 && line.state !== 'flagged' && line.state !== 'waived' && <Button size="sm" variant="outline" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'flagged')}><Flag className="w-3.5 h-3.5" />Flag</Button>}
+            {isBankStatementItem(line.item) && (line.state === 'needed' || line.state === 'requested') && <Button size="sm" variant="outline" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} title="Statements arrived through the BankStatements link" onClick={() => void mark(line, 'received')}><Inbox className="w-3.5 h-3.5" />Mark received</Button>}
+            {(line.files.length > 0 || line.external) && line.state !== 'checked' && line.state !== 'waived' && <Button size="sm" variant="outline" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'checked')}><BadgeCheck className="w-3.5 h-3.5" />Checked OK</Button>}
+            {(line.files.length > 0 || line.external) && line.state !== 'flagged' && line.state !== 'waived' && <Button size="sm" variant="outline" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'flagged')}><Flag className="w-3.5 h-3.5" />Flag</Button>}
             {line.state !== 'waived' && <Button size="sm" variant="ghost" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'waived')}><Ban className="w-3.5 h-3.5" />Waive</Button>}
-            {['checked', 'flagged', 'waived'].includes(line.state) && <Button size="sm" variant="ghost" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} aria-label={`Undo ${line.item.name}`} onClick={() => void mark(line, 'clear')}><Undo2 className="w-3.5 h-3.5" />Undo</Button>}
+            {(['checked', 'flagged', 'waived'].includes(line.state) || (line.state === 'received' && line.external && !line.files.length)) && <Button size="sm" variant="ghost" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} aria-label={`Undo ${line.item.name}`} onClick={() => void mark(line, 'clear')}><Undo2 className="w-3.5 h-3.5" />Undo</Button>}
           </div>}
         </li>)}</ul>
       </section>; })}</div>}

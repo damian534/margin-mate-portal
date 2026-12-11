@@ -47,6 +47,7 @@ import { FormAnswersCard } from '@/components/lead/FormAnswersCard';
 import { SimpleLeadCard } from '@/components/lead/SimpleLeadCard';
 import { DealRevenueSummary } from '@/components/lead/DealRevenueSummary';
 import { DealFactFindCard } from '@/components/standalone-fact-find/DealFactFindCard';
+import { DealDocumentChecklist } from '@/components/standalone-fact-find/DealDocumentChecklist';
 import { buildStageChoices, currentStageChoice } from '@/lib/crmDashboardGroups';
 import { ClientFileTabs, type ClientFileTab } from '@/components/lead/tabs/ClientFileTabs';
 import { FundingPositionTab } from '@/components/lead/tabs/FundingPositionTab';
@@ -2531,6 +2532,8 @@ export function LeadDetailSheet({
                   }}
                 />
               </div>
+              <DealDocumentChecklist key={`documents-${lead.id}`} leadId={lead.id} isPreviewMode={isPreviewMode} />
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground pt-2">Other requests and files</p>
               <DocumentCollectionPanel
                 leadId={lead.id}
                 isPreviewMode={isPreviewMode}

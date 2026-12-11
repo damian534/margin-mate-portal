@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { factFindCall } from '@/lib/factFindApi';
 import { STATUS_LABEL, STEP_TITLES, applicantStatus, combinedTotals, dealProgress, type FactFindAnswers } from '../../../supabase/functions/_shared/factFindAnswers';
-import { supersededId } from '../../../supabase/functions/_shared/factFindDocuments';
+import { FACT_FIND_CHANGED, supersededId } from '../../../supabase/functions/_shared/factFindDocuments';
 import { applicantDocuments, applicantUploads, consentsOf, linkState, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
 import { WaitingOn } from './FactFindWaitingOn';
 import { FactFindSummary, money } from './FactFindSummary';
@@ -18,8 +18,8 @@ export function useFactFindAutoRefresh(load: () => void | Promise<void>, enabled
     if (!enabled) return;
     const refresh = () => { if (document.visibilityState === 'visible') void latest.current(); };
     const every = window.setInterval(refresh, 20_000);
-    window.addEventListener('focus', refresh); document.addEventListener('visibilitychange', refresh);
-    return () => { window.clearInterval(every); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
+    window.addEventListener('focus', refresh); document.addEventListener('visibilitychange', refresh); window.addEventListener(FACT_FIND_CHANGED, refresh);
+    return () => { window.clearInterval(every); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); window.removeEventListener(FACT_FIND_CHANGED, refresh); };
   }, [enabled]);
 }
 export { FACT_FIND_SELECT, applicantDocuments, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';

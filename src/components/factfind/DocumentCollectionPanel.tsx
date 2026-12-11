@@ -27,6 +27,8 @@ interface DocumentRequest {
   applicant_id: string | null;
   section: string | null;
   requested_at: string | null;
+  fact_find_applicant_id?: string | null;
+  superseded_at?: string | null;
   is_mir?: boolean;
   mir_batch_id?: string | null;
   mir_requested_at?: string | null;
@@ -115,6 +117,8 @@ const applicantSchema = z.object({
 
 export function DocumentCollectionPanel({ leadId, isPreviewMode, primaryApplicantName, primaryApplicantEmail, primaryApplicantPhone, actionsSlot, coApplicantContact, onCoApplicantAdded, onCoApplicantRemoved }: DocumentCollectionPanelProps) {
   const [documents, setDocuments] = useState<DocumentRequest[]>([]);
+  /** Fact-find checklist items: shown in the checklist above, kept here only so Download all still includes their files. */
+  const [checklistDocuments, setChecklistDocuments] = useState<DocumentRequest[]>([]);
   const [applicants, setApplicants] = useState<Applicant[]>([]);
   const [templates, setTemplates] = useState<Template[]>(FALLBACK_TEMPLATES);
   const [isLoading, setIsLoading] = useState(true);
@@ -247,7 +251,10 @@ export function DocumentCollectionPanel({ leadId, isPreviewMode, primaryApplican
       setActiveApplicantId(current => appList.some(app => app.id === current) ? current : appList[0].id);
     }
     // Fetch all uploaded files for these document requests
+    // Fact-find checklist items are listed, with their files, in the requested-documents checklist above this panel;
+    // only superseded ID files stay here so they remain viewable.
     const docList = (docs as DocumentRequest[]) || [];
+    const onChecklist = (d: DocumentRequest) => !!d.fact_find_applicant_id && !d.superseded_at;
     const docIds = docList.map(d => d.id);
     let filesByDoc: Record<string, DocumentRequestFile[]> = {};
     if (docIds.length > 0) {
@@ -260,7 +267,9 @@ export function DocumentCollectionPanel({ leadId, isPreviewMode, primaryApplican
         (filesByDoc[f.document_request_id] ||= []).push(f);
       }
     }
-    setDocuments(docList.map(d => ({ ...d, files: filesByDoc[d.id] || [] })));
+    const withFiles = docList.map(d => ({ ...d, files: filesByDoc[d.id] || [] }));
+    setDocuments(withFiles.filter(d => !onChecklist(d)));
+    setChecklistDocuments(withFiles.filter(onChecklist));
     setIsLoading(false);
   };
 
@@ -551,7 +560,7 @@ export function DocumentCollectionPanel({ leadId, isPreviewMode, primaryApplican
   };
 
   /** Every uploaded file across all document requests. */
-  const allUploadedFiles = documents.flatMap(d => {
+  const allUploadedFiles = [...documents, ...checklistDocuments].flatMap(d => {
     const files = (d.files || []).map(f => ({ path: f.file_path, name: f.file_name, label: d.name }));
     if (!files.length && d.file_path) files.push({ path: d.file_path, name: d.file_name || 'document', label: d.name });
     return files;

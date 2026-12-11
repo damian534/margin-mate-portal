@@ -3,7 +3,7 @@ import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { CONSENT_VERSION, consentIntro, consentText, validConsent } from '../_shared/factFindRules.ts';
 import { DECLARATION, LAST_STEP, PARTNER_FIELDS, firstIncompleteStep, sydneyToday } from '../_shared/factFindAnswers.ts';
-import { ID_ITEMS, MAX_FILES_PER_ITEM, SUPERSEDED_SUFFIX, documentChecklist } from '../_shared/factFindDocuments.ts';
+import { BANKSTATEMENTS_RECEIVED, ID_ITEMS, MAX_FILES_PER_ITEM, SUPERSEDED_SUFFIX, bankStatementsHref, documentChecklist, isBankStatementItem } from '../_shared/factFindDocuments.ts';
 import { factFindPack, sydneyDateTime } from '../_shared/factFindPack.ts';
 import { PENDING_FACT_FIND_STAGE, movesToPendingFactFind } from '../_shared/factFindStage.ts';
 import { sendTemplateEmail } from '../_shared/transactional-email-templates/send-email.ts';
@@ -51,7 +51,7 @@ const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('link'), applicant_id: z.string().uuid(), replace: z.boolean().optional() }),
   z.object({ action: z.literal('invite'), applicant_id: z.string().uuid() }),
   z.object({ action: z.literal('pack'), applicant_id: z.string().uuid() }),
-  z.object({ action: z.literal('doc_review'), applicant_id: z.string().uuid(), item: z.string().min(1).max(40), state: z.enum(['checked', 'flagged', 'waived', 'clear']), reason: z.string().trim().max(500).optional() }),
+  z.object({ action: z.literal('doc_review'), applicant_id: z.string().uuid(), item: z.string().min(1).max(40), state: z.enum(['received', 'checked', 'flagged', 'waived', 'clear']), reason: z.string().trim().max(500).optional() }),
 ]);
 const hash = async (token: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))).map(b => b.toString(16).padStart(2, '0')).join('');
 const randomToken = () => Array.from(crypto.getRandomValues(new Uint8Array(32))).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -69,11 +69,36 @@ async function openLink(db: Db, token: string) {
 const BAD_LINK = 'This link is invalid or has expired. Please ask your broker for a new link.';
 /** The applicant's document stage: purpose, ID choice and what they have uploaded per checklist item. */
 async function documentsState(db: Db, applicantId: string, purpose: string | null, idType: string | null) {
-  const { data: who } = await db.from('fact_find_applicants').select('doc_waived').eq('id', applicantId).maybeSingle();
-  const { data } = await db.from('document_requests').select('fact_find_item,status,rejection_reason,document_request_files(id,file_name,uploaded_at)').eq('fact_find_applicant_id', applicantId);
+  const { data: who } = await db.from('fact_find_applicants').select('doc_waived,fact_finds(broker_id)').eq('id', applicantId).maybeSingle();
+  const brokerId = one(who?.fact_finds)?.broker_id;
+  const { data: broker } = brokerId ? await db.from('profiles').select('bankstatements_url').eq('user_id', brokerId).maybeSingle() : { data: null };
+  const { data } = await db.from('document_requests').select('fact_find_item,status,rejection_reason,file_name,document_request_files(id,file_name,uploaded_at)').eq('fact_find_applicant_id', applicantId);
   // deno-lint-ignore no-explicit-any
-  const uploads = (data ?? []).map((row: any) => ({ item: row.fact_find_item, status: row.status, rejection_reason: row.rejection_reason, files: [...(row.document_request_files ?? [])].sort((x, y) => String(x.uploaded_at).localeCompare(String(y.uploaded_at))) }));
-  return { purpose, id_type: idType, uploads, waived: Object.keys(who?.doc_waived ?? {}) };
+  const uploads = (data ?? []).map((row: any) => ({ item: row.fact_find_item, status: row.status, rejection_reason: row.rejection_reason, external: row.file_name === BANKSTATEMENTS_RECEIVED, files: [...(row.document_request_files ?? [])].sort((x, y) => String(x.uploaded_at).localeCompare(String(y.uploaded_at))) }));
+  return { purpose, id_type: idType, bank_link: bankStatementsHref(broker?.bankstatements_url), uploads, waived: Object.keys(who?.doc_waived ?? {}) };
+}
+/** The document request for one checklist item, created the first time it is needed (an upload, or the broker marking it received). */
+// deno-lint-ignore no-explicit-any
+async function ensureRequest(db: Db, find: { deal_id: string }, applicant: { id: string; name: string; display_order: number; source_applicant_id?: string | null }, item: { key: string; name: string; hint: string; section: string }): Promise<any> {
+  const findRequest = () => db.from('document_requests').select('id,status,file_name').eq('fact_find_applicant_id', applicant.id).eq('fact_find_item', item.key).maybeSingle();
+  let { data: request } = await findRequest();
+  if (!request) {
+    let leadApplicantId = applicant.source_applicant_id;
+    if (!leadApplicantId && applicant.display_order === 0) {
+      // Same as the Documents panel: the main applicant is saved from the contact card the first time a document needs them.
+      const primary = () => db.from('lead_applicants').select('id').eq('lead_id', find.deal_id).eq('display_order', 0).limit(1).maybeSingle();
+      leadApplicantId = (await primary()).data?.id ?? null;
+      if (!leadApplicantId) {
+        const { data: lead } = await db.from('leads').select('first_name,last_name,email,phone').eq('id', find.deal_id).maybeSingle();
+        const name = `${lead?.first_name ?? ''} ${lead?.last_name ?? ''}`.trim() || applicant.name;
+        leadApplicantId = (await db.from('lead_applicants').insert({ lead_id: find.deal_id, name, employment_type: 'PAYG', display_order: 0, email: lead?.email ?? null, phone: lead?.phone ?? null }).select('id').single()).data?.id ?? (await primary()).data?.id ?? null;
+      }
+    }
+    // Never created as pending: an upload cut off half-way must not leave a request that reminder emails would chase.
+    const created = await db.from('document_requests').insert({ lead_id: find.deal_id, name: item.name, description: item.hint, section: item.section, applicant_id: leadApplicantId, requested_at: new Date().toISOString(), fact_find_applicant_id: applicant.id, fact_find_item: item.key, status: 'uploaded' }).select('id,status,file_name').single();
+    if (created.error?.code === '23505') request = (await findRequest()).data; else { if (created.error) throw new Error('Could not save your information. Please try again.'); request = created.data; }
+  }
+  return request;
 }
 /** Deletes stored files and their records; removes the request itself once it holds no files. */
 async function removeFiles(db: Db, requestId: string, files: { id: string; file_path: string }[]) {
@@ -81,7 +106,8 @@ async function removeFiles(db: Db, requestId: string, files: { id: string; file_
   await db.storage.from('client-documents').remove(files.map(f => f.file_path));
   await db.from('document_request_files').delete().in('id', files.map(f => f.id));
   const { data: left } = await db.from('document_request_files').select('file_path,file_name,file_size,uploaded_at').eq('document_request_id', requestId).order('uploaded_at', { ascending: false }).limit(1);
-  if (!left?.length) await db.from('document_requests').delete().eq('id', requestId);
+  // A request the broker marked received through BankStatements stays even with no files.
+  if (!left?.length) await db.from('document_requests').delete().eq('id', requestId).or(`file_name.is.null,file_name.neq."${BANKSTATEMENTS_RECEIVED}"`);
   else await db.from('document_requests').update({ file_path: left[0].file_path, file_name: left[0].file_name, file_size: left[0].file_size, uploaded_at: left[0].uploaded_at }).eq('id', requestId);
 }
 // deno-lint-ignore no-explicit-any
@@ -229,29 +255,13 @@ Deno.serve(async req => {
       if (!applicant.signed_at) return reply({ error: 'Please sign your fact find before uploading documents.' }, 409);
       const item = documentChecklist(find.doc_purpose, applicant.doc_id_type, applicant.answers)?.find(entry => entry.key === itemKey && !entry.placeholder);
       if (!item) return reply({ error: 'This document is not on your checklist.' }, 400);
-      const findRequest = () => db.from('document_requests').select('id,status').eq('fact_find_applicant_id', applicant.id).eq('fact_find_item', item.key).maybeSingle();
-      let { data: request } = await findRequest();
-      if (!request) {
-        let leadApplicantId = applicant.source_applicant_id;
-        if (!leadApplicantId && applicant.display_order === 0) {
-          // Same as the Documents panel: the main applicant is saved from the contact card the first time a document needs them.
-          const primary = () => db.from('lead_applicants').select('id').eq('lead_id', find.deal_id).eq('display_order', 0).limit(1).maybeSingle();
-          leadApplicantId = (await primary()).data?.id ?? null;
-          if (!leadApplicantId) {
-            const { data: lead } = await db.from('leads').select('first_name,last_name,email,phone').eq('id', find.deal_id).maybeSingle();
-            const name = `${lead?.first_name ?? ''} ${lead?.last_name ?? ''}`.trim() || applicant.name;
-            leadApplicantId = (await db.from('lead_applicants').insert({ lead_id: find.deal_id, name, employment_type: 'PAYG', display_order: 0, email: lead?.email ?? null, phone: lead?.phone ?? null }).select('id').single()).data?.id ?? (await primary()).data?.id ?? null;
-          }
-        }
-        const created = await db.from('document_requests').insert({ lead_id: find.deal_id, name: item.name, description: item.hint, section: item.section, applicant_id: leadApplicantId, requested_at: new Date().toISOString(), fact_find_applicant_id: applicant.id, fact_find_item: item.key }).select('id,status').single();
-        if (created.error?.code === '23505') request = (await findRequest()).data; else { check(created); request = created.data; }
-      }
+      const request = await ensureRequest(db, find, applicant, item);
       if (!request) throw new Error('Could not save your document. Please try again.');
       if (request.status === 'approved') return reply({ error: 'Your broker has already accepted this document.' }, 409);
       const { data: existing } = await db.from('document_request_files').select('id,file_path').eq('document_request_id', request.id);
       if (item.multiple && (existing?.length ?? 0) >= MAX_FILES_PER_ITEM) return reply({ error: `You can add up to ${MAX_FILES_PER_ITEM} files here. Remove one first.` }, 400);
       const stored = await storeClientDocument(db, { leadId: find.deal_id, documentId: request.id, file });
-      if (stored.error) { if (!existing?.length) await db.from('document_requests').delete().eq('id', request.id); return reply({ error: 'Upload failed. Please try again.' }, 500); }
+      if (stored.error) { if (!existing?.length && request.file_name !== BANKSTATEMENTS_RECEIVED) await db.from('document_requests').delete().eq('id', request.id); return reply({ error: 'Upload failed. Please try again.' }, 500); }
       // A single-file item is replaced only after the new file is safely stored.
       if (!item.multiple && existing?.length) await removeFiles(db, request.id, existing);
       return reply({ ok: true, documents: await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) });
@@ -374,19 +384,30 @@ Deno.serve(async req => {
     }
     if (body.action === 'doc_review') {
       // Read through the caller's own access, so a broker can only review documents on their own deals.
-      const { data: row } = await caller.from('fact_find_applicants').select('id,answers,doc_id_type,doc_waived,signed_at,fact_finds(id,deal_id,doc_purpose)').eq('id', body.applicant_id).maybeSingle();
+      const { data: row } = await caller.from('fact_find_applicants').select('id,name,display_order,source_applicant_id,answers,doc_id_type,doc_waived,signed_at,fact_finds(id,deal_id,doc_purpose)').eq('id', body.applicant_id).maybeSingle();
       const find = one(row?.fact_finds);
       if (!row || !find) return reply({ error: 'You cannot access this applicant.' }, 403);
       const item = documentChecklist(find.doc_purpose, row.doc_id_type, row.answers)?.find(entry => entry.key === body.item && !entry.placeholder);
       if (!item) return reply({ error: 'This document is not on their checklist.' }, 400);
       const waived = { ...(row.doc_waived ?? {}) } as Record<string, unknown>;
-      const { data: request } = await db.from('document_requests').select('id,document_request_files(id)').eq('fact_find_applicant_id', row.id).eq('fact_find_item', item.key).maybeSingle();
-      const hasFiles = (request?.document_request_files ?? []).length > 0;
+      const { data: request } = await db.from('document_requests').select('id,status,file_name,document_request_files(id)').eq('fact_find_applicant_id', row.id).eq('fact_find_item', item.key).maybeSingle();
+      const hasFiles = (request?.document_request_files ?? []).length > 0; const external = request?.file_name === BANKSTATEMENTS_RECEIVED;
       if (body.state === 'waived') waived[item.key] = { at: new Date().toISOString(), by: user.id };
-      else {
+      else if (body.state === 'received') {
+        // Statements sent through the brokerage's BankStatements link never reach Connect, so the broker records their arrival by hand.
+        if (!isBankStatementItem(item)) return reply({ error: 'Only bank statements can be marked received without a file.' }, 400);
         delete waived[item.key];
-        if (body.state !== 'clear' && !hasFiles) return reply({ error: 'There is no file to review yet. You can waive this item instead.' }, 409);
-        if (request && hasFiles) check(await db.from('document_requests').update(body.state === 'clear'
+        if (!hasFiles && !external) {
+          const made = await ensureRequest(db, find, row, item);
+          if (!made) throw new Error('Could not save this. Please try again.');
+          check(await db.from('document_requests').update({ status: 'uploaded', file_name: BANKSTATEMENTS_RECEIVED, uploaded_at: new Date().toISOString(), reviewed_by: null, reviewed_at: null, rejection_reason: null }).eq('id', made.id));
+        }
+      } else {
+        delete waived[item.key];
+        if (body.state !== 'clear' && !hasFiles && !external) return reply({ error: 'There is no file to review yet. You can waive this item instead.' }, 409);
+        // Undo steps back one state: Checked OK or Flagged returns to Received; a received mark that holds no file is removed, so the item is waited on again.
+        if (request && body.state === 'clear' && external && !hasFiles && request.status === 'uploaded') check(await db.from('document_requests').delete().eq('id', request.id));
+        else if (request && (hasFiles || external)) check(await db.from('document_requests').update(body.state === 'clear'
           ? { status: 'uploaded', reviewed_by: null, reviewed_at: null, rejection_reason: null }
           : { status: body.state === 'checked' ? 'approved' : 'rejected', reviewed_by: user.id, reviewed_at: new Date().toISOString(), rejection_reason: body.state === 'flagged' ? (body.reason || null) : null }).eq('id', request.id));
       }

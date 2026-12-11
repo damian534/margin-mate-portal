@@ -1,11 +1,11 @@
 // Pure helpers behind the broker Fact Finds list, detail and deal card: link state, document states,
 // overall progress and the audit trail are all derived from saved records, never stored separately.
 import { LAST_STEP, dealProgress, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
-import { documentChecklist, documentProgress, itemState, stateWaiting, type DocItem, type DocStateKey, type DocUpload } from '../../supabase/functions/_shared/factFindDocuments';
+import { BANKSTATEMENTS_RECEIVED, documentChecklist, documentProgress, itemState, stateWaiting, type DocItem, type DocStateKey, type DocUpload } from '../../supabase/functions/_shared/factFindDocuments';
 
 export type FactFindLinkRow = { id: string; created_at: string; expires_at: string; revoked_at: string | null; sent_to: string | null };
 export type FactFindFileRow = { id: string; file_name: string; file_path?: string; uploaded_at: string };
-export type FactFindRequestRow = { id?: string; name?: string; fact_find_item: string | null; status: string; rejection_reason?: string | null; reviewed_at?: string | null; superseded_at?: string | null; document_request_files: FactFindFileRow[] };
+export type FactFindRequestRow = { id?: string; name?: string; fact_find_item: string | null; status: string; rejection_reason?: string | null; reviewed_at?: string | null; superseded_at?: string | null; file_name?: string | null; uploaded_at?: string | null; document_request_files: FactFindFileRow[] };
 export type FactFindApplicantRow = {
   id: string; name: string; display_order: number; current_step: number; revision: number; answers: FactFindAnswers; updated_at?: string | null;
   signed_at: string | null; signature_name: string | null; declaration_text: string | null; signature_ip: string | null;
@@ -16,14 +16,14 @@ export type FactFindApplicantRow = {
   fact_find_consents: { typed_name: string; accepted_at: string; ip: string | null; privacy_version: string; privacy_text: string; user_agent: string }[];
 };
 export type FactFindRow = { id: string; deal_id: string; status: string; progress_pct: number; created_at?: string; doc_purpose?: string | null; leads?: { first_name: string | null; last_name: string | null; opportunity_name?: string | null } | null; fact_find_applicants: FactFindApplicantRow[] };
-export const FACT_FIND_SELECT = '*,leads(first_name,last_name,opportunity_name),fact_find_applicants(*,fact_find_consents(*),fact_find_links(id,created_at,expires_at,revoked_at,sent_to),document_requests(id,name,fact_find_item,status,rejection_reason,reviewed_at,superseded_at,document_request_files(id,file_name,file_path,uploaded_at)))';
+export const FACT_FIND_SELECT = '*,leads(first_name,last_name,opportunity_name),fact_find_applicants(*,fact_find_consents(*),fact_find_links(id,created_at,expires_at,revoked_at,sent_to),document_requests(id,name,fact_find_item,status,rejection_reason,reviewed_at,superseded_at,file_name,uploaded_at,document_request_files(id,file_name,file_path,uploaded_at)))';
 
 export const consentsOf = (applicant: FactFindApplicantRow) => Array.isArray(applicant.fact_find_consents) ? applicant.fact_find_consents : applicant.fact_find_consents ? [applicant.fact_find_consents as never] : [];
-export const applicantUploads = (applicant: FactFindApplicantRow): DocUpload[] => (applicant.document_requests ?? []).map(row => ({ item: row.fact_find_item, status: row.status, rejection_reason: row.rejection_reason, files: row.document_request_files ?? [] }));
+export const applicantUploads = (applicant: FactFindApplicantRow): DocUpload[] => (applicant.document_requests ?? []).map(row => ({ item: row.fact_find_item, status: row.status, rejection_reason: row.rejection_reason, external: row.file_name === BANKSTATEMENTS_RECEIVED, files: row.document_request_files ?? [] }));
 /** The client counts as asked once a link has been issued for them or an invitation emailed. */
 export const applicantRequested = (applicant: FactFindApplicantRow) => !!applicant.invited_at || (applicant.fact_find_links ?? []).length > 0;
 
-export type DocLine = { item: DocItem; state: DocStateKey; files: FactFindFileRow[]; reason?: string | null };
+export type DocLine = { item: DocItem; state: DocStateKey; files: FactFindFileRow[]; reason?: string | null; /** Marked received through BankStatements, with no file. */ external?: boolean };
 /** One applicant's checklist with a state per item, or null until they have signed and a purpose is chosen. */
 export function applicantDocuments(applicant: FactFindApplicantRow, purpose?: string | null) {
   if (!applicant.signed_at) return null;
@@ -32,7 +32,7 @@ export function applicantDocuments(applicant: FactFindApplicantRow, purpose?: st
   const uploads = applicantUploads(applicant); const requested = applicantRequested(applicant);
   const lines: DocLine[] = items.map(item => {
     const upload = uploads.find(u => u.item === item.key);
-    return { item, state: item.placeholder ? (requested ? 'requested' : 'needed') : itemState(item.key, uploads, { waived: applicant.doc_waived, requested }), files: (upload?.files ?? []) as FactFindFileRow[], reason: upload?.rejection_reason };
+    return { item, state: item.placeholder ? (requested ? 'requested' : 'needed') : itemState(item.key, uploads, { waived: applicant.doc_waived, requested }), files: (upload?.files ?? []) as FactFindFileRow[], reason: upload?.rejection_reason, external: !!upload?.external };
   });
   // Optional items (asked only if they apply) are never waited on.
   return { ...documentProgress(items, uploads, applicant.doc_waived), lines, waiting: lines.filter(line => !line.item.optional && stateWaiting(line.state)) };
@@ -95,6 +95,7 @@ export function auditTrail(find: FactFindRow): AuditEvent[] {
     if (applicant.pack_generated_at) events.push({ at: applicant.pack_generated_at, kind: 'signed', text: `Answer pack (PDF) created${who}` });
     for (const request of applicant.document_requests ?? []) {
       const name = (request.name ?? 'Document').trim();
+      if (request.file_name === BANKSTATEMENTS_RECEIVED && request.uploaded_at) events.push({ at: request.uploaded_at, kind: 'upload', text: `Marked received via BankStatements: ${name}${who}` });
       for (const file of request.document_request_files ?? []) events.push({ at: file.uploaded_at, kind: 'upload', text: `Document uploaded: ${name} (${file.file_name})${who}` });
       if (request.reviewed_at && (request.status === 'approved' || request.status === 'rejected')) events.push({ at: request.reviewed_at, kind: 'review', text: `${request.status === 'approved' ? 'Checked OK' : 'Flagged'}: ${name}${request.status === 'rejected' && request.rejection_reason ? ` — ${request.rejection_reason}` : ''}${who}` });
     }
