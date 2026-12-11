@@ -24,6 +24,8 @@ export function factFindPack(a: FactFindAnswers, meta: PackMeta): PackSection[] 
         if (job.type === 'not_working') return [row(name, join(['Not working', `${monthLabel(job.from)} – ${i === 0 ? 'now' : monthLabel(job.to)}`]))];
         return [
           row(name, join([labelOf(JOB_TYPES, job.type), job.employer, job.role, `${monthLabel(job.from)} – ${i === 0 ? 'now' : monthLabel(job.to)}`])),
+          ...(job.employer_address?.trim() ? [row(self ? 'Business address' : 'Employer address', job.employer_address.trim())] : []),
+          ...(job.employer_phone?.trim() ? [row(self ? 'Business phone' : 'Employer phone', job.employer_phone.trim())] : []),
           ...(self ? [row('ABN and trading', join([`ABN ${job.abn}`, `${job.years_trading ?? 0} years trading`]))] : []),
           ...(self && i === 0 ? [row('Accountant', join([job.accountant_firm, job.accountant_contact, job.accountant_details]))] : []),
           ...(i === 0 && runsBusiness(job) ? [row('Business', join([self ? '' : 'Also runs a business', labelOf(BUSINESS_STRUCTURES, job.structure), job.bas_registered === 'yes' ? 'Registered for GST' : job.bas_registered === 'no' ? 'Not registered for GST' : '']))] : []),

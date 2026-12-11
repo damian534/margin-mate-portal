@@ -32,6 +32,8 @@ export function FactFindSummary({ answers: a, onEdit, flag }: { answers: FactFin
     <Section title="Employment & income" step={3} onEdit={onEdit} flag={flag}>
       {(a.jobs ?? []).map((job, i) => <Item key={job.id} title={job.type === 'not_working' ? 'Not working' : [job.role, job.employer].filter(Boolean).join(' · ')} lines={[
         `${labelOf(JOB_TYPES, job.type)} · ${monthLabel(job.from)} – ${i === 0 ? 'now' : monthLabel(job.to)}`,
+        job.type !== 'not_working' && !!job.employer_address?.trim() && `${job.type === 'self_employed' ? 'Business' : 'Employer'} address: ${job.employer_address.trim()}`,
+        job.type !== 'not_working' && !!job.employer_phone?.trim() && `${job.type === 'self_employed' ? 'Business' : 'Employer'} phone: ${job.employer_phone.trim()}`,
         job.type === 'self_employed' && `ABN ${job.abn} · ${job.years_trading ?? 0} years trading`,
         job.type === 'self_employed' && !!job.accountant_firm?.trim() && `Accountant: ${[job.accountant_firm, job.accountant_contact, job.accountant_details].map(x => x?.trim()).filter(Boolean).join(' · ')}`,
         i === 0 && runsBusiness(job) && [job.type !== 'self_employed' && 'Also runs a business', labelOf(BUSINESS_STRUCTURES, job.structure), job.bas_registered === 'yes' ? 'Registered for GST' : job.bas_registered === 'no' && 'Not registered for GST'].filter(Boolean).join(' · '),

@@ -205,4 +205,9 @@ describe('business set-up questions', () => {
     expect(stepIssues(3, { jobs: [{ ...base, type: 'full_time' }] }, today)).toEqual([]);
     expect(stepIssues(3, { jobs: [{ ...base, type: 'full_time', also_other: 'yes' }] }, today)).toEqual(asked);
   });
+  it('never asks for the optional employer address or phone', () => {
+    const job = { id: 'current', type: 'full_time', employer: 'Acme', role: 'Analyst', abn: '', years_trading: null, from: '2020-01', to: '', base_income: 90000, other_income: null, also_other: 'no' };
+    expect(stepProblems(3, { jobs: [job] }, '2026-12-11')).toEqual([]);
+    expect(stepProblems(3, { jobs: [{ ...job, employer_address: '1 Test Street, Carlton VIC 3053', employer_phone: '03 9000 0000' }] }, '2026-12-11')).toEqual([]);
+  });
 });

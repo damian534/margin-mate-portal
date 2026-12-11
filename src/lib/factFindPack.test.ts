@@ -25,4 +25,12 @@ describe('signed answer pack', () => {
     expect('Super' in all).toBe(false);
     expect(all['Net position']).toBe('-$3,000');
   });
+  it('shows the optional employer address and phone only when they were given', () => {
+    const job = { id: 'j', type: 'full_time', employer: 'Acme', role: 'Analyst', abn: '', years_trading: null, from: '2020-01', to: '', base_income: 90000, other_income: null };
+    const options = { consent: null, signature: { name: 'T', at: '2026-12-10T23:30:00Z', declaration: '' } };
+    const employment = (extra: object) => Object.fromEntries(factFindPack({ jobs: [{ ...job, ...extra }] }, options).find(s => s.title === 'Employment and income')!.rows);
+    expect(employment({ employer_address: '1 Test Street, Carlton VIC 3053', employer_phone: '03 9000 0000' })).toMatchObject({ 'Employer address': '1 Test Street, Carlton VIC 3053', 'Employer phone': '03 9000 0000' });
+    const blank = employment({ employer_address: ' ' });
+    expect('Employer address' in blank || 'Employer phone' in blank).toBe(false);
+  });
 });

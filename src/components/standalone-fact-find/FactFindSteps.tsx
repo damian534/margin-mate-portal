@@ -152,6 +152,8 @@ export function EmploymentStep({ answers: a, change, today, forName }: StepProps
         <Chips field={`job-type-${job.id}`} label="Employment type" options={JOB_TYPES} value={job.type} onChange={v => set(job.id, { type: v, also_other: '' })} />
         {working && <Text id={`employer-${job.id}`} label={self ? 'Business name' : 'Employer'} autoComplete="organization" value={job.employer} onChange={v => set(job.id, { employer: v })} />}
         {working && <Text id={`role-${job.id}`} label={self ? 'Your role (optional)' : 'Role'} autoComplete="organization-title" value={job.role} onChange={v => set(job.id, { role: v })} />}
+        {working && !!job.type && <AddressField id={`employer-address-${job.id}`} label={self ? 'Business address (optional)' : 'Employer address (optional)'} value={job.employer_address} onChange={v => set(job.id, { employer_address: v })} />}
+        {working && !!job.type && <Text id={`employer-phone-${job.id}`} label={self ? 'Business phone (optional)' : 'Employer phone (optional)'} type="tel" inputMode="tel" autoComplete="off" maxLength={30} value={job.employer_phone} onChange={v => set(job.id, { employer_phone: v })} />}
         {self && <Text id={`abn-${job.id}`} label="ABN" inputMode="numeric" maxLength={14} placeholder="11 digits" value={job.abn} onChange={v => set(job.id, { abn: v.replace(/[^\d ]/g, '') })} />}
         {self && <Whole id={`years-${job.id}`} label="Years trading" max={99} value={job.years_trading} onChange={v => set(job.id, { years_trading: v })} />}
         {self && i === 0 && <>

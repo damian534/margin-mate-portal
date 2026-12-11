@@ -6,6 +6,8 @@ export type FactFindAddress = { id: string; address: string; living: string; fro
 export type FactFindJob = { id: string; type: string; employer: string; role: string; abn: string; years_trading: number | null; from: string; to: string; base_income: number | null; other_income: number | null;
   /** Self-employed only: the firm is asked; the contact person and their details are optional. */
   accountant_firm?: string; accountant_contact?: string; accountant_details?: string;
+  /** Optional on every job: where the employer (or the person's own business) is and its phone number. Never required. */
+  employer_address?: string; employer_phone?: string;
   /** Current job only. `also_other`: 'yes' when they have the other kind of income too (a wage beside their business, or a business beside their wage). */
   also_other?: string; structure?: string; bas_registered?: string };
 /** A loan held against an asset lives on the asset itself (`loan` is the balance), so it can never also be a separate debt. */
