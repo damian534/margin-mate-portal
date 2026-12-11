@@ -19,4 +19,10 @@ describe('signed answer pack', () => {
     expect(rows('Consent')['Consent given by']).toBe('Alex Smith');
     expect(rows('Declaration and signature')).toMatchObject({ 'Signed name': 'Alex Smith', Declaration: 'I declare this is true.', Signed: '11 Dec 2026, 10:30 am (Sydney time)' });
   });
+  it('leaves out super when none was entered and writes a negative net position as -$', () => {
+    const small = factFindPack({ accounts: [{ id: 'a', institution: 'Test', balance: 5000 }], liabilities: [{ id: 'l', type: 'personal_loan', lender: 'Test', balance: 8000, limit: null, repayment: 300 }] }, { consent: null, signature: { name: 'T', at: '2026-12-10T23:30:00Z', declaration: '' } });
+    const all = Object.fromEntries(small.flatMap(section => section.rows));
+    expect('Super' in all).toBe(false);
+    expect(all['Net position']).toBe('-$3,000');
+  });
 });

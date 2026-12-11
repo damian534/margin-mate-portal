@@ -37,7 +37,7 @@ const Ruled = ({ title, rows, empty }: { title: string; rows: { label: string; s
 export function PositionStatement({ answers: a, ids = false }: { answers: FactFindAnswers; /** Adds the test ids used on the client entry screen. */ ids?: boolean }) {
   const totals = positionTotals(a);
   const assets = [
-    ...(a.properties ?? []).map(p => ({ label: p.address || 'Property', sub: 'Property', value: p.value })),
+    ...(a.properties ?? []).map(p => ({ label: p.address || 'Property', sub: p.rented === 'yes' ? 'Property · rented out' : 'Property', value: p.value })),
     ...(a.vehicles ?? []).map(v => ({ label: v.description || 'Vehicle', sub: 'Vehicle', value: v.value })),
     ...bankAccounts(a).map((x, i) => ({ label: x.institution || `Bank account ${i + 1}`, sub: 'Savings / bank account', value: x.balance })),
     ...((a.super_balance ?? null) !== null ? [{ label: 'Superannuation', value: a.super_balance }] : []),

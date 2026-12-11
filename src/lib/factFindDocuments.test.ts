@@ -124,3 +124,19 @@ describe('fact find document states (Waiting on)', () => {
     expect(groupedChecklist(documentChecklist('buying', 'licence', payg)!).map(g => g.title)).toEqual(['Identity', 'Income', 'Bank Statements', 'Additional']);
   });
 });
+
+describe('rental income evidence', () => {
+  const rented = { properties: [{ rented: 'yes' }, { rented: 'yes' }] };
+  it('is asked for once when a property is rented out, next to the other scenario items', () => {
+    const list = keys('buying', 'passport', { ...payg, ...rented, addresses: [{ living: 'rent' }] })!;
+    expect(list.filter(k => k === 'rental_income')).toHaveLength(1);
+    expect(list.slice(-4)).toEqual(['rates_notice', 'rental_income', 'rental_ledger', 'contract_of_sale']);
+  });
+  it('is not asked for when no property is rented out', () => {
+    expect(keys('buying', 'passport', { ...payg, properties: [{ rented: 'no' }, {}] })).not.toContain('rental_income');
+  });
+  it('appears once for someone with both a wage and a business', () => {
+    const mixed = { ...rented, jobs: [{ type: 'full_time', also_other: 'yes', structure: 'sole_trader', bas_registered: 'yes' }] };
+    expect(keys('other', 'passport', mixed)!.filter(k => k === 'rental_income')).toHaveLength(1);
+  });
+});

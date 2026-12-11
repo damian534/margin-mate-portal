@@ -10,7 +10,10 @@ export type FactFindJob = { id: string; type: string; employer: string; role: st
   also_other?: string; structure?: string; bas_registered?: string };
 /** A loan held against an asset lives on the asset itself (`loan` is the balance), so it can never also be a separate debt. */
 type AssetLoan = { has_loan?: string; loan_repayment?: number | null; loan_lender?: string };
-export type FactFindProperty = { id: string; address: string; value: number | null; loan: number | null } & AssetLoan;
+/** `rented`: 'yes' when the property is rented out (rental income is declared), which adds rental income evidence to the documents. */
+export type FactFindProperty = { id: string; address: string; value: number | null; loan: number | null; rented?: string } & AssetLoan;
+/** True when any property is declared as rented out. */
+export const hasRentalIncome = (a: { properties?: { rented?: string }[] } | null | undefined) => (a?.properties ?? []).some(p => p.rented === 'yes');
 export type FactFindVehicle = { id: string; description: string; value: number | null; loan?: number | null } & AssetLoan;
 export type FactFindAccount = { id: string; institution: string; balance: number | null };
 export type FactFindValued = { id: string; description: string; value: number | null };

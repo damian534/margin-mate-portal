@@ -53,10 +53,10 @@ export function WaitingOn({ applicant, purpose, review = false, limit, onChanged
           {line.state === 'flagged' && <p className="text-xs text-destructive">Sent back to the client{line.reason ? `: ${line.reason}` : '.'}</p>}
           {line.files.length > 0 && <ul className="space-y-1">{line.files.map(file => <li key={file.id}><button type="button" className="inline-flex items-center gap-2 min-h-11 sm:min-h-8 text-left text-primary underline underline-offset-4 break-all" onClick={() => void open(file)}><FileText className="w-4 h-4 shrink-0" />{file.file_name}<span className="text-xs text-muted-foreground no-underline shrink-0">{new Date(file.uploaded_at).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}</span></button></li>)}</ul>}
           {!line.item.placeholder && <div className="flex flex-wrap gap-2">
-            {line.files.length > 0 && line.state !== 'checked' && line.state !== 'waived' && <Button size="sm" variant="outline" className="h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'checked')}><BadgeCheck className="w-3.5 h-3.5" />Checked OK</Button>}
-            {line.files.length > 0 && line.state !== 'flagged' && line.state !== 'waived' && <Button size="sm" variant="outline" className="h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'flagged')}><Flag className="w-3.5 h-3.5" />Flag</Button>}
-            {line.state !== 'waived' && <Button size="sm" variant="ghost" className="h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'waived')}><Ban className="w-3.5 h-3.5" />Waive</Button>}
-            {['checked', 'flagged', 'waived'].includes(line.state) && <Button size="sm" variant="ghost" className="h-9 gap-1.5" disabled={!!busy} aria-label={`Undo ${line.item.name}`} onClick={() => void mark(line, 'clear')}><Undo2 className="w-3.5 h-3.5" />Undo</Button>}
+            {line.files.length > 0 && line.state !== 'checked' && line.state !== 'waived' && <Button size="sm" variant="outline" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'checked')}><BadgeCheck className="w-3.5 h-3.5" />Checked OK</Button>}
+            {line.files.length > 0 && line.state !== 'flagged' && line.state !== 'waived' && <Button size="sm" variant="outline" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'flagged')}><Flag className="w-3.5 h-3.5" />Flag</Button>}
+            {line.state !== 'waived' && <Button size="sm" variant="ghost" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'waived')}><Ban className="w-3.5 h-3.5" />Waive</Button>}
+            {['checked', 'flagged', 'waived'].includes(line.state) && <Button size="sm" variant="ghost" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} aria-label={`Undo ${line.item.name}`} onClick={() => void mark(line, 'clear')}><Undo2 className="w-3.5 h-3.5" />Undo</Button>}
           </div>}
         </li>)}</ul>
       </section>; })}</div>}

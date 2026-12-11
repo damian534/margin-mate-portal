@@ -108,7 +108,7 @@ export default function FactFind() {
             return <article key={item.id} data-testid="fact-find-row" className="p-4 sm:p-5 space-y-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-semibold break-words min-w-0"><button type="button" className="text-left hover:underline underline-offset-4" onClick={() => open(item.id)}>{findName(item)}</button></h2><FactFindStatusBadge status={overview.status} />{signedAt && <span className="text-xs text-muted-foreground">Signed {shortDate(signedAt)}</span>}{overview.label && <span className="text-xs text-muted-foreground">{overview.label}</span>}</div>
+                  <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-semibold break-words min-w-0"><button type="button" className="inline-flex items-center min-h-11 sm:min-h-0 text-left hover:underline underline-offset-4" onClick={() => open(item.id)}>{findName(item)}</button></h2><FactFindStatusBadge status={overview.status} />{signedAt && <span className="text-xs text-muted-foreground">Signed {shortDate(signedAt)}</span>}{overview.label && <span className="text-xs text-muted-foreground">{overview.label}</span>}</div>
                   <p className="text-xs text-muted-foreground" data-testid="row-meta">{[purposeLabel(item.doc_purpose), `${pct}% complete`, daysSince(lastActivity(item)), `Created ${shortDate(item.created_at)}`].filter(Boolean).join(' · ')}</p>
                 </div>
                 <Button variant="outline" size="sm" className="h-11 sm:h-9 shrink-0 gap-1" onClick={() => open(item.id)}>Open<ChevronRight className="w-4 h-4" /></Button>

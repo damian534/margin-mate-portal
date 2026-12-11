@@ -22,7 +22,7 @@ const answerSchema = z.object({
   addresses: z.array(z.object({ id: rowId, address: short(300), living: short(10), from: month, to: month }).strict()).max(15).optional(),
   jobs: z.array(z.object({ id: rowId, type: short(20), employer: short(200), role: short(200), abn: short(20), years_trading: z.number().min(0).max(100).nullable(), from: month, to: month, base_income: money, other_income: money, accountant_firm: short(200).optional(), accountant_contact: short(200).optional(), accountant_details: short(254).optional(), also_other: short(20).optional(), structure: short(20).optional(), bas_registered: short(20).optional() }).strict()).max(15).optional(),
   dependants: z.number().int().min(0).max(15).nullable().optional(), dependant_ages: z.array(z.number().int().min(0).max(99).nullable()).max(15).optional(),
-  properties: z.array(z.object({ id: rowId, address: short(300), value: money, loan: money, ...assetLoan }).strict()).max(15).optional(),
+  properties: z.array(z.object({ id: rowId, address: short(300), value: money, loan: money, rented: z.enum(['', 'yes', 'no']).optional(), ...assetLoan }).strict()).max(15).optional(),
   super_balance: money.optional(), savings: money.optional(), home_contents: money.optional(),
   accounts: z.array(z.object({ id: rowId, institution: short(200), balance: money }).strict()).max(20).optional(),
   shares: z.array(valued).max(20).optional(), other_assets: z.array(valued).max(20).optional(),

@@ -7,7 +7,7 @@ export type PackMeta = {
   consent?: { typed_name?: string | null; accepted_at?: string | null; privacy_version?: string | null; privacy_text?: string | null } | null;
   signature: { name?: string | null; at?: string | null; declaration?: string | null };
 };
-const money = (value?: number | null) => `$${Math.round(value ?? 0).toLocaleString('en-AU')}`;
+const money = (value?: number | null) => { const n = Math.round(value ?? 0); return `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-AU')}`; };
 const date = (value?: string) => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? value!.split('-').reverse().join('/') : '';
 export const sydneyDateTime = (iso?: string | null) => iso ? new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Sydney', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso)) + ' (Sydney time)' : '';
 const join = (parts: (string | false | null | undefined)[]) => parts.map(p => (p || '').toString().trim()).filter(Boolean).join(' · ');
@@ -35,8 +35,9 @@ export function factFindPack(a: FactFindAnswers, meta: PackMeta): PackSection[] 
     { title: 'Dependants', rows: [row('Number of dependants', a.dependants === null || a.dependants === undefined ? '' : String(a.dependants)), ...(a.dependants ? [row('Ages', (a.dependant_ages ?? []).map(age => age ?? '?').join(', '))] : [])] },
     {
       title: 'Assets', rows: [
-        ...(a.properties ?? []).map((p, i) => row(`Property ${i + 1}`, join([p.address, `Value ${money(p.value)}`, loanAnswer(p) === 'yes' ? 'Has a loan' : 'No loan']))),
-        row('Super', money(a.super_balance)),
+        ...(a.properties ?? []).map((p, i) => row(`Property ${i + 1}`, join([p.address, `Value ${money(p.value)}`, loanAnswer(p) === 'yes' ? 'Has a loan' : 'No loan', p.rented === 'yes' && 'Rented out']))),
+        // Listed only when the client entered a super balance, like every other asset type.
+        ...((a.super_balance ?? null) !== null ? [row('Super', money(a.super_balance))] : []),
         ...bankAccounts(a).map((x, i) => row(`Bank account ${i + 1}`, join([x.institution, money(x.balance)]))),
         ...(a.shares ?? []).map((x, i) => row(`Shares / investments ${i + 1}`, join([x.description, money(x.value)]))),
         ...((a.home_contents ?? null) !== null ? [row('Home contents', money(a.home_contents))] : []),

@@ -37,6 +37,7 @@ function AddressField({ id, label, value, onChange }: { id: string; label: strin
   // Follow an address that changed elsewhere (a re-sync from the server), but never fight what is being typed.
   useEffect(() => { if (joined(parts) !== (value ?? '')) setParts(parseAddress(value ?? '')); }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = (patch: Partial<{ street: string; area: string }>) => { const next = { ...parts, ...patch }; setParts(next); onChange(joined(next)); };
+  // Leaving the box closes the list a moment later: closing at once would move the page under the finger and a tap on the next control could miss.
   // On a phone the suggestions would sit under the keyboard and footer, so bring the box to the top of the screen.
   const showing = open && items.length > 0;
   useEffect(() => { if (showing) box.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, [showing]);
@@ -61,7 +62,7 @@ function AddressField({ id, label, value, onChange }: { id: string; label: strin
       <Input id={id} className={`h-14 text-base ${bad}`} maxLength={200} placeholder="Unit / number and street name" autoComplete="off" value={parts.street} onChange={e => set({ street: e.target.value })} />
     </Field>
     <Field id={`${id}-area`} label="Suburb, state and postcode" hint="Start typing your suburb or postcode and choose it, or type it in yourself.">
-      <Input ref={box} id={`${id}-area`} className="h-14 text-base scroll-mt-24" maxLength={100} placeholder="Suburb or postcode" autoComplete="off" autoCorrect="off" spellCheck={false} role="combobox" aria-expanded={open} aria-controls={`${id}-suggestions`} aria-autocomplete="list" value={parts.area} onChange={e => void type(e.target.value)} onKeyDown={keys} onBlur={() => setOpen(false)} />
+      <Input ref={box} id={`${id}-area`} className="h-14 text-base scroll-mt-24" maxLength={100} placeholder="Suburb or postcode" autoComplete="off" autoCorrect="off" spellCheck={false} role="combobox" aria-expanded={open} aria-controls={`${id}-suggestions`} aria-autocomplete="list" value={parts.area} onChange={e => void type(e.target.value)} onKeyDown={keys} onBlur={() => window.setTimeout(() => { if (document.activeElement !== box.current) setOpen(false); }, 250)} />
       {open && <div id={`${id}-suggestions`} role="listbox" aria-label="Suburb suggestions" data-testid="address-suggestions" className="rounded-xl border border-input bg-card overflow-hidden divide-y divide-border" onPointerDown={e => e.preventDefault()}>
         {items.map((item, i) => <button key={item.text} type="button" role="option" aria-selected={i === active} onClick={() => pick(item)} className={`w-full min-h-14 px-4 py-3 flex items-center gap-3 text-left text-sm touch-manipulation ${i === active ? 'bg-muted' : 'hover:bg-muted'}`}><MapPin className="w-4 h-4 shrink-0 text-muted-foreground" /><span className="min-w-0 break-words">{item.text}</span></button>)}
         {!items.length && <p className="px-4 py-3 text-sm text-muted-foreground">No match found — just type your suburb, state and postcode.</p>}
@@ -263,6 +264,7 @@ export function PositionStep({ answers: a, change }: StepProps) {
       {properties.map((p, i) => <Card key={p.id} title={`Property ${i + 1}`} onRemove={() => change({ properties: properties.filter(x => x.id !== p.id) })}>
         <AddressField id={`property-address-${p.id}`} label="Address" value={p.address} onChange={v => setProperty(p.id, { address: v })} />
         <Money id={`property-value-${p.id}`} label="Estimated value" hint="Your home or an investment property." value={p.value} onChange={v => setProperty(p.id, { value: v })} />
+        <Chips field={`property-rented-${p.id}`} label="Is this property rented out?" options={YES_NO} value={p.rented} onChange={v => setProperty(p.id, { rented: v })} />
         <LoanFields kind="property" asset={p} set={patch => setProperty(p.id, patch)} />
       </Card>)}
       {properties.length > 0 && <AddMore onClick={() => change({ properties: [...properties, newProperty()] })}>Add another property</AddMore>}

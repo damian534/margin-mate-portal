@@ -2,7 +2,7 @@
 // client Fact Find. Imported by both the browser app and the fact-find function
 // so the client, the server and the broker views agree on the checklist.
 
-import { earnsWage, runsBusiness } from './factFindAnswers.ts';
+import { earnsWage, hasRentalIncome, runsBusiness } from './factFindAnswers.ts';
 
 export const PURPOSES = [['buying', 'Buying'], ['refinancing', 'Refinancing'], ['building', 'Building'], ['investing', 'Investing'], ['other', 'Other']] as const;
 export const ID_TYPES = [['licence', 'Driver licence'], ['passport', 'Passport']] as const;
@@ -13,7 +13,7 @@ export type DocItem = { key: string; group: 'id' | 'docs'; name: string; hint: s
 export type DocUpload = { item: string | null; status?: string | null; rejection_reason?: string | null; files: { id: string; file_name?: string; uploaded_at?: string; test?: boolean }[] };
 export type DocState = { purpose: string | null; id_type: string | null; uploads: DocUpload[]; /** Items the broker has said are not needed. */ waived?: string[] };
 type Job = { type?: string; also_other?: string; structure?: string; bas_registered?: string };
-type Answers = { addresses?: { living?: string }[]; jobs?: Job[]; properties?: unknown[] };
+type Answers = { addresses?: { living?: string }[]; jobs?: Job[]; properties?: { rented?: string }[] };
 /** The financial year of the income statement the brokerage's own document templates ask employees for. */
 export const INCOME_STATEMENT_YEAR = 2025;
 
@@ -64,6 +64,8 @@ export function documentChecklist(purpose: string | null | undefined, idType: st
   }
   if (purpose === 'refinancing') list.push(item('loan_statements', 'docs', 'Existing loan statements', 'Recent statements for each loan you want to refinance.', 'Bank Statements', true));
   if ((a.properties ?? []).length > 0) list.push(item('rates_notice', 'docs', 'Council rates notice', 'The latest rates notice for each property you own.', 'Additional', true));
+  // Asked once per person whatever their income mix, and only when they say a property is rented out.
+  if (hasRentalIncome(a)) list.push(item('rental_income', 'docs', 'Rental income evidence', 'A current lease agreement or a recent rental statement from your agent for each property you rent out.', 'Additional', true));
   if (a.addresses?.[0]?.living === 'rent') list.push(item('rental_ledger', 'docs', 'Rental ledger', 'A ledger from your agent or landlord showing your rent payments.', 'Additional', true));
   if (purpose === 'buying') list.push(item('contract_of_sale', 'docs', 'Contract of sale', 'The signed contract for the property you are buying, if you have it.', 'Additional', true));
   return list;

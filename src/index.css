@@ -2,7 +2,7 @@
 @tailwind components;
 @tailwind utilities;
 
-@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&family=Poppins:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&family=Poppins:wght@300;400;500;600;700&display=swap');
 
 @layer base {
   :root {
@@ -124,7 +124,7 @@
   color: hsl(var(--foreground));
   overflow-x: clip;
 }
-.ff-paper h1, .ff-paper h2, .ff-paper h3, .ff-paper .ff-head { font-family: 'Archivo', 'Poppins', system-ui, sans-serif; letter-spacing: -0.01em; }
+.ff-paper h1, .ff-paper h2, .ff-paper h3, .ff-paper .ff-head { font-family: 'Archivo Variable', 'Archivo', 'Poppins', system-ui, sans-serif; letter-spacing: -0.01em; }
 .ff-paper h1 { font-weight: 700; }
 .ff-paper .rounded-xl, .ff-paper .rounded-2xl, .ff-paper .rounded-lg { border-radius: 0.5rem; }
 .ff-paper input:not([type='file']), .ff-paper select, .ff-paper textarea { background-color: hsl(var(--card)); }
