@@ -12,3 +12,4 @@
 - "Open client view" is a real anchor; personal links are never stored, so without a link on screen it points at the broker-only /fact-find/open/:applicantId page, which issues a link and redirects to the client page.
 - The deal Documents checklist section renders a loading placeholder until its fact-find read returns, so the tab never looks as if nothing was requested.
 - Request Documents' button count, footer count and send all come from one shared pure helper that leaves out deal documents duplicating a checklist item while they hold no file and no review, shown or hidden, so the words and the send cannot disagree.
+- A deal document that duplicates a checklist item and holds nothing (no file, no review, not an MIR) is decided by one shared rule and loader (_shared/dealChecklist.ts) used by the client upload page, reminder emails and board progress, so none of them asks, chases or counts it even if it was once requested; a failed read drops nothing.

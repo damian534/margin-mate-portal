@@ -50,6 +50,7 @@ import { EDMPlatform } from '@/components/EDMPlatform';
 import { Mail as MailIcon } from 'lucide-react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { isPast, isToday, isTomorrow } from 'date-fns';
+import { loadChecklistDuplicates } from '../../supabase/functions/_shared/dealChecklist';
 
 type TaskDueFilter = 'all_leads' | 'overdue' | 'today' | 'tomorrow' | 'later' | 'no_tasks';
 
@@ -471,7 +472,7 @@ export default function AdminCRM() {
     for (let from = 0; ; from += PAGE) {
       const { data, error } = await supabase
         .from('document_requests')
-        .select('id, lead_id, name, status, requested_at, file_path, file_name')
+        .select('id, lead_id, name, status, requested_at, file_path, file_name, applicant_id, is_mir, fact_find_item')
         .not('requested_at', 'is', null)
         .order('id')
         .range(from, from + PAGE - 1);
@@ -509,7 +510,10 @@ export default function AdminCRM() {
 
 
     const map = new Map<string, { requested: number; completed: number; files: { path: string; name: string; label: string }[] }>();
+    // A deal document that duplicates a fact-find checklist item and holds nothing is asked for through the checklist, so it is not counted.
+    const isDuplicate = await loadChecklistDuplicates(supabase);
     for (const d of requests) {
+      if (isDuplicate({ ...d, files: filesByRequest.get(d.id) })) continue;
       const entry = map.get(d.lead_id) || { requested: 0, completed: 0, files: [] };
       entry.requested += 1;
       if (d.status === 'uploaded' || d.status === 'approved') entry.completed += 1;

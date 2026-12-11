@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { bankStatementsHref } from "../_shared/factFindDocuments.ts";
+import { loadChecklistDuplicates } from "../_shared/dealChecklist.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -78,7 +79,7 @@ serve(async (req) => {
       // Get document requests
       let docsQuery = supabase
         .from("document_requests")
-        .select("id, name, description, status, file_name, rejection_reason, section, applicant_id")
+        .select("id, name, description, status, file_name, rejection_reason, section, applicant_id, is_mir, fact_find_item")
         .eq("lead_id", tokenData.lead_id)
         .not("requested_at", "is", null)
         .order("created_at", { ascending: true });
@@ -102,10 +103,15 @@ serve(async (req) => {
           });
         }
       }
-      const documentsWithFiles = (documents || []).map((d: { id: string }) => ({
+      // A document that duplicates a fact-find checklist item and holds nothing is asked for through the
+      // checklist, so it is not listed here as a second ask.
+      const isDuplicate = await loadChecklistDuplicates(supabase, [tokenData.lead_id]);
+      // deno-lint-ignore no-explicit-any
+      const documentsWithFiles = (documents || []).map((d: any) => ({
         ...d,
         files: filesByDoc[d.id] || [],
-      }));
+      })).filter((d: any) => !isDuplicate({ ...d, lead_id: tokenData.lead_id }))
+        .map(({ is_mir: _mir, fact_find_item: _item, ...d }: any) => d);
 
       // Get applicant info to display the recipient's name when scoped
       let applicantName: string | null = null;

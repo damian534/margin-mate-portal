@@ -1,5 +1,6 @@
 import { corsHeaders } from "../_shared/cors.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { loadChecklistDuplicates } from "../_shared/dealChecklist.ts";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -99,13 +100,18 @@ Deno.serve(async (req) => {
 
   try {
     // Pull all pending document requests grouped by lead
-    const { data: pending, error: pendingErr } = await admin
+    const { data: pendingRows, error: pendingErr } = await admin
       .from("document_requests")
-      .select("lead_id, name, status, requested_at, section, applicant_id")
+      .select("lead_id, name, status, requested_at, section, applicant_id, file_name, is_mir, fact_find_item")
       .eq("status", "pending")
       .not("requested_at", "is", null);
 
     if (pendingErr) throw pendingErr;
+
+    // A document that duplicates a fact-find checklist item and holds nothing is asked for through the
+    // checklist, so it is not chased here as well.
+    const isDuplicate = await loadChecklistDuplicates(admin, Array.from(new Set((pendingRows || []).map((r: any) => r.lead_id).filter(Boolean))));
+    const pending = (pendingRows || []).filter((r: any) => !isDuplicate(r));
 
     type PendingDoc = { name: string; section: string | null; applicant_id: string | null };
     const byLead = new Map<string, { earliest: Date; docs: PendingDoc[] }>();

@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { RequestMirDialog } from './RequestMirDialog';
 import { logAudit } from '@/lib/leadAudit';
 import { isValidEmail } from '@/lib/email';
-import { isBankStatementRequest, requestOnChecklist, requestUntouched, requestsToSend } from '../../../supabase/functions/_shared/factFindDocuments';
+import { askedThroughChecklist, isBankStatementRequest, requestChecklistItem, requestUntouched, requestsToSend } from '../../../supabase/functions/_shared/factFindDocuments';
 import { BankStatementsChip } from '@/components/standalone-fact-find/FactFindWaitingOn';
 
 interface DocumentRequest {
@@ -693,13 +693,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
 
   // A deal document that asks for something already on the fact-find checklist above: the checklist item is the one
   // shown. Only documents nobody has acted on are hidden, so files, sent requests and reminders always stay in view.
-  const checklistItemFor = (d: DocumentRequest) => {
-    if (!checklistKeys) return null;
-    const order = applicants.find(a => a.id === d.applicant_id)?.display_order;
-    const pools = d.applicant_id ? (order === undefined ? [] : [checklistKeys[order] ?? []]) : Object.values(checklistKeys);
-    for (const keys of pools) { const key = requestOnChecklist(d.name, keys); if (key) return key; }
-    return null;
-  };
+  const checklistItemFor = (d: DocumentRequest) => requestChecklistItem(d, id => applicants.find(a => a.id === id)?.display_order, checklistKeys);
   const duplicateDocs = documents.filter(d => requestUntouched(d) && !!checklistItemFor(d));
   const hiddenIds = new Set(showDuplicates ? [] : duplicateDocs.map(d => d.id));
   const listedDocs = documents.filter(d => !hiddenIds.has(d.id));
@@ -1249,7 +1243,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
                             {cfg.icon} {cfg.label}
                           </Badge>
                           {checklistItemFor(doc) && (
-                            <Badge variant="outline" data-testid="also-on-checklist" className="shrink-0 text-[10px] bg-muted text-muted-foreground border-muted">Also on checklist above</Badge>
+                            <Badge variant="outline" data-testid="also-on-checklist" className="shrink-0 text-[10px] bg-muted text-muted-foreground border-muted">{doc.requested_at && askedThroughChecklist(doc, true) ? 'Asked for on the checklist above — not chased here' : 'Also on checklist above'}</Badge>
                           )}
                           {doc.is_mir && (
                             <Badge variant="outline" className="shrink-0 text-[10px] gap-1 bg-amber-50 text-amber-800 border-amber-200 font-semibold uppercase tracking-wide">

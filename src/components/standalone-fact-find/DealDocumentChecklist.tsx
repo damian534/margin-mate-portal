@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ClipboardList, Loader2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
-import { FACT_FIND_SELECT, applicantDocuments, applicantUploads, type FactFindRow } from '@/lib/factFindBroker';
-import { supersededId } from '../../../supabase/functions/_shared/factFindDocuments';
+import { FACT_FIND_SELECT, applicantUploads, type FactFindRow } from '@/lib/factFindBroker';
+import { dealChecklistKeys, supersededId } from '../../../supabase/functions/_shared/factFindDocuments';
 import { factFindDocumentsLine, useFactFindAutoRefresh } from './FactFindApplicantPanel';
 import { WaitingOn } from './FactFindWaitingOn';
 
@@ -21,9 +21,7 @@ export function DealDocumentChecklist({ leadId, isPreviewMode, onChecklist }: { 
   useEffect(() => { setFind(null); setLoaded(false); void load(); }, [load]);
   useFactFindAutoRefresh(load, !isPreviewMode);
   useEffect(() => {
-    const keys: Record<number, string[]> = {};
-    for (const person of find?.fact_find_applicants ?? []) { const documents = applicantDocuments(person, find!.doc_purpose); if (documents) keys[person.display_order] = documents.lines.filter(line => !line.item.placeholder).map(line => line.item.key); }
-    onChecklist?.(keys);
+    onChecklist?.(find ? dealChecklistKeys(find.doc_purpose, find.fact_find_applicants) : {});
   }, [find, onChecklist]);
   // The checklist arrives after the rest of the tab, so say so rather than look as if nothing was requested.
   if (!loaded) return <section aria-label="Requested documents" aria-busy="true" data-testid="deal-documents-loading" className="rounded-lg border border-border bg-card p-4 space-y-3">

@@ -181,6 +181,27 @@ export function requestOnChecklist(name: string | null | undefined, keys: string
   if (keys.includes(key)) return key;
   return key === 'noa' && keys.includes('tax_returns') ? 'tax_returns' : null;
 }
+/** Each signed applicant's checklist item keys, by applicant order: the one list every view uses to spot duplicate deal documents. */
+export type ChecklistKeys = Record<number, string[]>;
+export function dealChecklistKeys(purpose: string | null | undefined, applicants: { display_order: number; signed_at?: string | null; doc_id_type?: string | null; answers?: unknown }[]): ChecklistKeys {
+  const keys: ChecklistKeys = {};
+  for (const person of applicants) {
+    const items = person.signed_at ? documentChecklist(purpose, person.doc_id_type, person.answers as Answers) : null;
+    if (items) keys[person.display_order] = items.filter(i => !i.placeholder).map(i => i.key);
+  }
+  return keys;
+}
+/**
+ * The checklist item a deal document duplicates for its own applicant (matched by applicant order); a document
+ * assigned to nobody is checked against every applicant's checklist.
+ */
+export function requestChecklistItem(doc: { name?: string | null; applicant_id?: string | null }, orderOf: (applicantId: string) => number | undefined, keys: ChecklistKeys | null | undefined): string | null {
+  if (!keys) return null;
+  const order = doc.applicant_id ? orderOf(doc.applicant_id) : undefined;
+  const pools = doc.applicant_id ? (order === undefined ? [] : [keys[order] ?? []]) : Object.values(keys);
+  for (const pool of pools) { const key = requestOnChecklist(doc.name, pool); if (key) return key; }
+  return null;
+}
 /** A deal document nobody has acted on: not sent to the client, no file, no review. Only these are hidden as duplicates. */
 type RequestLike = { status?: string | null; requested_at?: string | null; is_mir?: boolean | null; file_name?: string | null; files?: unknown[] | null };
 /** A deal document with nothing from the client and no broker review: no file, not sent back, not an MIR. */
@@ -191,7 +212,13 @@ export const requestUntouched = (doc: RequestLike) => requestUnanswered(doc) && 
  * duplicate a fact-find checklist item and hold nothing yet — the client is asked for those through the checklist.
  * `fresh` have never been requested; `again` were requested before and are still outstanding.
  */
+/**
+ * A deal document the client is asked for through the fact-find checklist instead: it duplicates a checklist item and
+ * holds nothing (no file, no broker review, not an MIR), whether or not it was once requested. It is never sent, never
+ * listed on the client upload page, never chased by reminders and never counted on the boards.
+ */
+export const askedThroughChecklist = (doc: RequestLike & { fact_find_item?: string | null }, onChecklist: boolean) => onChecklist && !doc.fact_find_item && requestUnanswered(doc);
 export function requestsToSend<T extends RequestLike>(docs: T[], onChecklist: (doc: T) => boolean) {
-  const all = docs.filter(doc => (doc.status === 'pending' || doc.status === 'rejected') && !(requestUnanswered(doc) && onChecklist(doc)));
+  const all = docs.filter(doc => (doc.status === 'pending' || doc.status === 'rejected') && !askedThroughChecklist(doc, onChecklist(doc)));
   return { all, fresh: all.filter(doc => !doc.requested_at && doc.status === 'pending'), again: all.filter(doc => !!doc.requested_at || doc.status === 'rejected') };
 }

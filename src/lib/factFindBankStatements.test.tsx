@@ -310,3 +310,40 @@ describe('Request Documents next to the fact-find checklist', () => {
     expect(requestsToSend(docs, () => false).all.map(d => d.id)).toEqual(['dup-new', 'dup-asked', 'dup-flagged', 'own-new', 'own-asked']);
   });
 });
+
+import { checklistDuplicates, loadChecklistDuplicates } from '../../supabase/functions/_shared/dealChecklist';
+describe('duplicates of a checklist item on the client upload page, in reminders and on the boards', () => {
+  const signed = { display_order: 0, signed_at: '2026-12-10T00:00:00Z', doc_id_type: 'licence', answers: { jobs: [{ type: 'payg' }] } };
+  const finds = [{ deal_id: 'deal', doc_purpose: 'buying', fact_find_applicants: [signed] }, { deal_id: 'unsigned', doc_purpose: 'buying', fact_find_applicants: [{ ...signed, signed_at: null }] }];
+  const people = [{ id: 'main', lead_id: 'deal', display_order: 0 }, { id: 'partner', lead_id: 'deal', display_order: 1 }, { id: 'u', lead_id: 'unsigned', display_order: 0 }];
+  const isDuplicate = checklistDuplicates(finds, people);
+  const asked = { lead_id: 'deal', applicant_id: 'main', name: 'Medicare card (current)', status: 'pending', requested_at: '2026-12-11T06:22:25Z', file_name: null, files: [] };
+  it('leaves out a duplicate that holds nothing, even one requested before the fix, assigned or unassigned', () => {
+    expect(isDuplicate(asked)).toBe(true);
+    expect(isDuplicate({ ...asked, applicant_id: null })).toBe(true);
+    expect(isDuplicate({ ...asked, requested_at: null })).toBe(true);
+  });
+  it('keeps a duplicate with a file or a broker action: uploaded, provided another way, flagged, approved or an MIR', () => {
+    expect(isDuplicate({ ...asked, files: [{}] })).toBe(false);
+    expect(isDuplicate({ ...asked, status: 'uploaded', file_name: 'Provided another way' })).toBe(false);
+    expect(isDuplicate({ ...asked, status: 'rejected' })).toBe(false);
+    expect(isDuplicate({ ...asked, status: 'approved' })).toBe(false);
+    expect(isDuplicate({ ...asked, is_mir: true })).toBe(false);
+  });
+  it('keeps documents the checklist does not ask that person for', () => {
+    expect(isDuplicate({ ...asked, name: 'Gift letter' })).toBe(false);
+    expect(isDuplicate({ ...asked, applicant_id: 'partner' })).toBe(false);
+    expect(isDuplicate({ ...asked, lead_id: 'unsigned', applicant_id: 'u' })).toBe(false);
+    expect(isDuplicate({ ...asked, lead_id: 'no-fact-find' })).toBe(false);
+    expect(isDuplicate({ ...asked, fact_find_item: 'medicare' })).toBe(false);
+  });
+  it('reads the deal fact finds and applicants, and drops nothing if that read fails', async () => {
+    const table = (rows: unknown[]) => { const q: any = { select: () => q, in: () => Promise.resolve({ data: rows, error: null }) }; return q; };
+    const ok = await loadChecklistDuplicates({ from: (name: string) => table(name === 'fact_finds' ? finds : people) }, ['deal']);
+    expect(ok(asked)).toBe(true);
+    const failing = { from: () => ({ select: () => ({ in: () => Promise.resolve({ data: null, error: new Error('down') }) }) }) };
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await loadChecklistDuplicates(failing, ['deal']))(asked)).toBe(false);
+    spy.mockRestore();
+  });
+});
