@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ClipboardList } from 'lucide-react';
+import { ClipboardList, Loader2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { FACT_FIND_SELECT, applicantDocuments, applicantUploads, type FactFindRow } from '@/lib/factFindBroker';
 import { supersededId } from '../../../supabase/functions/_shared/factFindDocuments';
@@ -25,7 +25,11 @@ export function DealDocumentChecklist({ leadId, isPreviewMode, onChecklist }: { 
     for (const person of find?.fact_find_applicants ?? []) { const documents = applicantDocuments(person, find!.doc_purpose); if (documents) keys[person.display_order] = documents.lines.filter(line => !line.item.placeholder).map(line => line.item.key); }
     onChecklist?.(keys);
   }, [find, onChecklist]);
-  if (!loaded) return null;
+  // The checklist arrives after the rest of the tab, so say so rather than look as if nothing was requested.
+  if (!loaded) return <section aria-label="Requested documents" aria-busy="true" data-testid="deal-documents-loading" className="rounded-lg border border-border bg-card p-4 space-y-3">
+    <div className="flex items-center gap-x-3"><ClipboardList className="h-4 w-4 text-primary" /><h3 className="text-sm font-semibold">Requested documents</h3></div>
+    <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Loading requested documents…</p>
+  </section>;
   const people = find ? [...find.fact_find_applicants].sort((a, b) => a.display_order - b.display_order) : [];
   return <section aria-label="Requested documents" data-testid="deal-document-checklist" className="rounded-lg border border-border bg-card p-4 space-y-4">
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

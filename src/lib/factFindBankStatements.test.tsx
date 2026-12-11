@@ -206,3 +206,75 @@ describe('client upload page (deal document requests)', () => {
     expect(screen.getByRole('button', { name: 'Upload File(s)' })).toBeInTheDocument();
   });
 });
+
+import { FactFindApplicantPanel } from '@/components/standalone-fact-find/FactFindApplicantPanel';
+const savingsFile = { id: 'r2', name: 'Savings account statements — last 3 months', fact_find_item: 'bank_savings', status: 'uploaded', file_name: 's.pdf', uploaded_at: '2026-12-11T01:00:00Z', document_request_files: [{ id: 'f2', file_name: 's.pdf', file_path: 'd/r2/s.pdf', uploaded_at: '2026-12-11T01:00:00Z' }] };
+describe('flagging a checklist item', () => {
+  it('asks for an optional note in the app’s own dialog and sends nothing until the broker confirms', async () => {
+    const ask = vi.spyOn(window, 'prompt'); let reloaded = 0; calls.length = 0;
+    render(<WaitingOn applicant={applicant([savingsFile])} purpose="refinancing" review onChanged={() => { reloaded++; }} />);
+    fireEvent.click(within(screen.getByTestId('broker-doc-bank_savings')).getByRole('button', { name: 'Flag' }));
+    expect(ask).not.toHaveBeenCalled(); expect(calls).toEqual([]);
+    const dialog = await screen.findByTestId('flag-dialog');
+    fireEvent.change(within(dialog).getByLabelText('Note for the client (optional)'), { target: { value: ' Please re-send — pages missing ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Flag and send back' }));
+    await vi.waitFor(() => expect(reloaded).toBe(1));
+    expect(calls).toEqual([{ action: 'doc_review', applicant_id: 'a1', item: 'bank_savings', state: 'flagged', reason: 'Please re-send — pages missing' }]);
+  });
+  it('flags without a note, and cancelling sends nothing', async () => {
+    calls.length = 0;
+    render(<WaitingOn applicant={applicant([savingsFile])} purpose="refinancing" review />);
+    const flag = () => fireEvent.click(within(screen.getByTestId('broker-doc-bank_savings')).getByRole('button', { name: 'Flag' }));
+    flag(); fireEvent.click(within(await screen.findByTestId('flag-dialog')).getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByTestId('flag-dialog')).toBeNull()); expect(calls).toEqual([]);
+    flag(); fireEvent.click(within(await screen.findByTestId('flag-dialog')).getByRole('button', { name: 'Flag and send back' }));
+    await vi.waitFor(() => expect(calls).toEqual([{ action: 'doc_review', applicant_id: 'a1', item: 'bank_savings', state: 'flagged', reason: undefined }]));
+  });
+  it('shows a flagged item as Flagged, waited on and out of the count, with the note and an audit entry', () => {
+    const before = applicantDocuments(applicant([savingsFile]), 'refinancing')!;
+    const person = applicant([{ ...savingsFile, status: 'rejected', rejection_reason: 'Pages missing', reviewed_at: '2026-12-11T02:00:00Z' }]);
+    const after = applicantDocuments(person, 'refinancing')!;
+    expect(after.complete).toBe(before.complete - 1); expect(after.waiting.map(l => l.item.key)).toContain('bank_savings');
+    render(<WaitingOn applicant={person} purpose="refinancing" review />);
+    const row = screen.getByTestId('broker-doc-bank_savings');
+    expect(within(row).getByTestId('doc-state')).toHaveAttribute('data-state', 'flagged');
+    expect(within(row).getByText('Sent back to the client: Pages missing')).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: /Undo/ })).toBeInTheDocument();
+    expect(auditTrail({ id: 'f', deal_id: 'd', status: '', progress_pct: 0, doc_purpose: 'refinancing', fact_find_applicants: [person] }).map(e => e.text)).toContain('Flagged: Savings account statements — last 3 months — Pages missing');
+  });
+  it('gives the client the BankStatements button and the upload back on a flagged bank item', () => {
+    card(bank('bank_savings'), { upload: { item: 'bank_savings', status: 'rejected', rejection_reason: 'Pages missing', files: [{ id: 'f', file_name: 's.pdf' }] } });
+    const item = screen.getByTestId('doc-item-bank_savings');
+    expect(item).toHaveAttribute('data-attention', 'true'); expect(within(item).getByLabelText('Needs attention')).toBeInTheDocument();
+    expect(within(item).getByTestId('doc-flagged').textContent).toBe('Please send this again: Pages missing');
+    expect(within(item).getByRole('link', { name: BANKSTATEMENTS_BUTTON })).toHaveAttribute('href', LINK);
+    expect(within(item).getByRole('button', { name: 'Add another file' })).toBeInTheDocument();
+  });
+  it('does the same when the flagged statements had been marked received without a file', () => {
+    card(bank('loan_statements'), { upload: { item: 'loan_statements', status: 'rejected', external: true, files: [] } });
+    expect(screen.queryByTestId('bank-received')).toBeNull();
+    expect(screen.getByRole('link', { name: BANKSTATEMENTS_BUTTON })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'or upload a PDF instead' }));
+    expect(screen.getByRole('button', { name: 'Upload' })).toBeInTheDocument();
+  });
+  it('counts a flagged item as Received again once the client’s new upload returns it to uploaded', () => {
+    expect(itemState('bank_savings', [{ item: 'bank_savings', status: 'rejected', files: [{ id: 'f' }] }])).toBe('flagged');
+    expect(itemState('bank_savings', [{ item: 'bank_savings', status: 'uploaded', files: [{ id: 'f' }, { id: 'g' }] }])).toBe('received');
+  });
+});
+
+describe('broker conveniences', () => {
+  it('offers Open client view as a real link in a new tab beside Copy personal link', () => {
+    render(<FactFindApplicantPanel applicant={applicant()} purpose="refinancing" compact />);
+    expect(screen.getByRole('button', { name: 'Copy personal link' })).toBeInTheDocument();
+    const link = screen.getByRole('link', { name: 'Open client view' });
+    expect(link).toHaveAttribute('href', '/fact-find/open/a1'); expect(link).toHaveAttribute('target', '_blank');
+  });
+  it('says the requested documents are loading until the checklist arrives', async () => {
+    saved.find = null;
+    render(<DealDocumentChecklist leadId="d9" isPreviewMode={false} />);
+    expect(screen.getByTestId('deal-documents-loading').textContent).toContain('Loading requested documents…');
+    await screen.findByTestId('deal-documents-empty');
+    expect(screen.queryByTestId('deal-documents-loading')).toBeNull();
+  });
+});

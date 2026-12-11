@@ -38,6 +38,7 @@ import Newsfeed from "./pages/Newsfeed";
 import Workflows from "./pages/Workflows";
 import FactFind from "./pages/FactFind";
 import FactFindClient from "./pages/FactFindClient";
+import FactFindOpen from "./pages/FactFindOpen";
 const queryClient = new QueryClient();
 
 function ProtectedRoute({ children, requiredRole }: { children: React.ReactNode; requiredRole?: 'broker' | 'referral_partner' | 'super_admin' | 'broker_or_admin' | 'broker_staff' }) {
@@ -170,6 +171,7 @@ const App = () => (
             <Route path="/preview" element={<Preview />} />
             <Route path="/client-portal/:token" element={<ClientPortal />} />
             <Route path="/fact-find" element={<ProtectedRoute requiredRole="broker_or_admin"><FactFind /></ProtectedRoute>} />
+            <Route path="/fact-find/open/:applicantId" element={<ProtectedRoute requiredRole="broker_or_admin"><FactFindOpen /></ProtectedRoute>} />
             <Route path="/fact-find/:token" element={<FactFindClient />} />
             <Route path="/sign/:token" element={<SignDocument />} />
             <Route path="/.lovable/oauth/consent" element={<OAuthConsent />} />

@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { BadgeCheck, Ban, CircleCheck, FileText, Flag, IdCard, Inbox, Landmark, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Textarea } from '@/components/ui/textarea';
 import { supabase } from '@/integrations/supabase/client';
 import { factFindCall } from '@/lib/factFindApi';
 import { applicantDocuments, type DocLine, type FactFindApplicantRow, type FactFindFileRow } from '@/lib/factFindBroker';
@@ -20,6 +22,8 @@ export const IdIndicator = ({ received }: { received: boolean }) => <span data-t
  */
 export function WaitingOn({ applicant, purpose, review = false, limit, dense = false, onChanged }: { applicant: FactFindApplicantRow; purpose?: string | null; review?: boolean; /** One wrapped line for the compact list. */ dense?: boolean; /** Most outstanding items to name before "+ n more". */ limit?: number; onChanged?: () => void | Promise<void> }) {
   const [busy, setBusy] = useState('');
+  // Flagging asks for an optional note in the app's own dialog: a browser pop-up can be suppressed, which silently cancelled the flag.
+  const [flagging, setFlagging] = useState<DocLine | null>(null); const [note, setNote] = useState('');
   const documents = applicantDocuments(applicant, purpose);
   if (dense) {
     const waiting = documents?.waiting ?? []; const first = limit ? waiting.slice(0, limit) : waiting; const rest = waiting.length - first.length;
@@ -34,9 +38,7 @@ export function WaitingOn({ applicant, purpose, review = false, limit, dense = f
     <div className="flex flex-wrap items-center gap-2"><span className="font-medium">Documents</span><IdIndicator received={false} /></div>
     <p className="text-muted-foreground">{applicant.signed_at ? 'Waiting on the client to choose what they’re looking to do and their ID type — their checklist appears then.' : 'The document checklist starts once this applicant has signed.'}</p>
   </div>;
-  const mark = async (line: DocLine, state: 'received' | 'checked' | 'flagged' | 'waived' | 'clear') => {
-    let reason: string | undefined;
-    if (state === 'flagged') { const typed = window.prompt(`What’s wrong with “${line.item.name}”? The client sees this and is asked to send it again.`, ''); if (typed === null) return; reason = typed.trim() || undefined; }
+  const mark = async (line: DocLine, state: 'received' | 'checked' | 'flagged' | 'waived' | 'clear', reason?: string) => {
     setBusy(line.item.key);
     try { await factFindCall({ action: 'doc_review', applicant_id: applicant.id, item: line.item.key, state, reason }); await onChanged?.(); window.dispatchEvent(new Event(FACT_FIND_CHANGED)); }
     catch (e) { toast.error((e as Error).message); } finally { setBusy(''); }
@@ -69,11 +71,18 @@ export function WaitingOn({ applicant, purpose, review = false, limit, dense = f
           {!line.item.placeholder && <div className="flex flex-wrap gap-2">
             {isBankStatementItem(line.item) && (line.state === 'needed' || line.state === 'requested') && <Button size="sm" variant="outline" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} title="Statements arrived through the BankStatements link" onClick={() => void mark(line, 'received')}><Inbox className="w-3.5 h-3.5" />Mark received</Button>}
             {(line.files.length > 0 || line.external) && line.state !== 'checked' && line.state !== 'waived' && <Button size="sm" variant="outline" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'checked')}><BadgeCheck className="w-3.5 h-3.5" />Checked OK</Button>}
-            {(line.files.length > 0 || line.external) && line.state !== 'flagged' && line.state !== 'waived' && <Button size="sm" variant="outline" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'flagged')}><Flag className="w-3.5 h-3.5" />Flag</Button>}
+            {(line.files.length > 0 || line.external) && line.state !== 'flagged' && line.state !== 'waived' && <Button size="sm" variant="outline" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} onClick={() => { setNote(''); setFlagging(line); }}><Flag className="w-3.5 h-3.5" />Flag</Button>}
             {line.state !== 'waived' && <Button size="sm" variant="ghost" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'waived')}><Ban className="w-3.5 h-3.5" />Waive</Button>}
             {(['checked', 'flagged', 'waived'].includes(line.state) || (line.state === 'received' && line.external && !line.files.length)) && <Button size="sm" variant="ghost" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} aria-label={`Undo ${line.item.name}`} onClick={() => void mark(line, 'clear')}><Undo2 className="w-3.5 h-3.5" />Undo</Button>}
           </div>}
         </li>)}</ul>
       </section>; })}</div>}
+    <Dialog open={!!flagging} onOpenChange={next => { if (!next) setFlagging(null); }}>
+      <DialogContent className="ff-paper sm:max-w-md" data-testid="flag-dialog">
+        <DialogHeader><DialogTitle>Flag “{flagging?.item.name}”</DialogTitle><DialogDescription>The client is asked to send this again, and it stops counting as in until they do.</DialogDescription></DialogHeader>
+        <div className="space-y-1.5"><label htmlFor="flag-note" className="text-sm font-medium">Note for the client (optional)</label><Textarea id="flag-note" rows={3} maxLength={500} placeholder="e.g. Please re-send — pages missing" value={note} onChange={e => setNote(e.target.value)} /><p className="text-xs text-muted-foreground">The client sees this note on their checklist.</p></div>
+        <DialogFooter className="gap-2"><Button variant="ghost" onClick={() => setFlagging(null)}>Cancel</Button><Button onClick={() => { const line = flagging; setFlagging(null); if (line) void mark(line, 'flagged', note.trim() || undefined); }}>Flag and send back</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>;
 }
