@@ -6,7 +6,7 @@ const today = '2026-12-10';
 const complete: FactFindAnswers = {
   first_name: 'Sam', last_name: 'Taylor', dob: '1988-04-02', email: 'sam@example.com', phone: '0400 000 000', marital_status: 'married',
   addresses: [{ id: 'a', address: '1 King Street, Sydney NSW', living: 'rent', from: '2023-12', to: '' }],
-  jobs: [{ id: 'j', type: 'full_time', employer: 'Acme', role: 'Analyst', abn: '', years_trading: null, from: '2020-01', to: '', base_income: 120000, other_income: null }],
+  jobs: [{ id: 'j', type: 'full_time', employer: 'Acme', role: 'Analyst', abn: '', years_trading: null, from: '2020-01', to: '', base_income: 120000, other_income: null, employer_address: '1 Test Street, Carlton VIC 3053', employer_phone: '03 9000 0000' }],
   dependants: 0, dependant_ages: [], declaration: true, signature_name: 'Sam Taylor',
 };
 
@@ -139,7 +139,7 @@ describe('loans held against assets', () => {
 
 describe('self-employed accountant details', () => {
   const today = '2026-12-11';
-  const job = { id: 'current', type: 'self_employed', employer: 'Smith Building', role: '', abn: '12345678901', years_trading: 5, from: '2015-01', to: '', base_income: 120000, other_income: null, structure: 'sole_trader', bas_registered: 'no' };
+  const job = { id: 'current', type: 'self_employed', employer: 'Smith Building', role: '', abn: '12345678901', years_trading: 5, from: '2015-01', to: '', base_income: 120000, other_income: null, employer_address: '1 Test Street, Carlton VIC 3053', employer_phone: '03 9000 0000', structure: 'sole_trader', bas_registered: 'no' };
   it('asks for the accounting firm', () => {
     expect(stepIssues(3, { jobs: [job] }, today)).toEqual([{ field: 'accountant-firm-current', text: 'Enter your accounting firm’s name (type “None” if you don’t use one).' }]);
   });
@@ -195,7 +195,7 @@ describe('assets and liabilities by type', () => {
 
 describe('business set-up questions', () => {
   const today = '2026-12-11';
-  const base = { id: 'current', employer: 'Smith Building', role: 'Builder', abn: '12345678901', years_trading: 5, from: '2015-01', to: '', base_income: 120000, other_income: null, accountant_firm: 'Ledger & Co' };
+  const base = { id: 'current', employer: 'Smith Building', role: 'Builder', abn: '12345678901', years_trading: 5, from: '2015-01', to: '', base_income: 120000, other_income: null, employer_address: '1 Test Street, Carlton VIC 3053', employer_phone: '03 9000 0000', accountant_firm: 'Ledger & Co' };
   const asked = [{ field: 'structure-current', text: 'Choose how the business is set up.' }, { field: 'bas-current', text: 'Tell us whether the business is registered for GST.' }];
   it('asks a self-employed applicant how the business is set up and whether it is registered for GST', () => {
     expect(stepIssues(3, { jobs: [{ ...base, type: 'self_employed' }] }, today)).toEqual(asked);
@@ -205,9 +205,15 @@ describe('business set-up questions', () => {
     expect(stepIssues(3, { jobs: [{ ...base, type: 'full_time' }] }, today)).toEqual([]);
     expect(stepIssues(3, { jobs: [{ ...base, type: 'full_time', also_other: 'yes' }] }, today)).toEqual(asked);
   });
-  it('never asks for the optional employer address or phone', () => {
+  it('requires the employer address and phone on every job worked, naming what is missing', () => {
     const job = { id: 'current', type: 'full_time', employer: 'Acme', role: 'Analyst', abn: '', years_trading: null, from: '2020-01', to: '', base_income: 90000, other_income: null, also_other: 'no' };
-    expect(stepProblems(3, { jobs: [job] }, '2026-12-11')).toEqual([]);
-    expect(stepProblems(3, { jobs: [{ ...job, employer_address: '1 Test Street, Carlton VIC 3053', employer_phone: '03 9000 0000' }] }, '2026-12-11')).toEqual([]);
+    const given = { employer_address: '1 Test Street, Carlton VIC 3053', employer_phone: '03 9000 0000' };
+    expect(stepIssues(3, { jobs: [job] }, '2026-12-11')).toEqual([{ field: 'employer-address-current', text: 'Enter the employer address for your current employment.' }, { field: 'employer-phone-current', text: 'Enter the employer phone number for your current employment.' }]);
+    expect(stepProblems(3, { jobs: [{ ...job, ...given, employer_phone: '12' }] }, '2026-12-11')).toEqual(['Enter the employer phone number for your current employment.']);
+    expect(stepProblems(3, { jobs: [{ ...job, ...given }] }, '2026-12-11')).toEqual([]);
+    const previous = { ...job, id: 'p1', from: '2020-01', to: '2024-01' };
+    expect(stepProblems(3, { jobs: [{ ...job, ...given, from: '2024-01' }, previous] }, '2026-12-11')).toEqual(['Enter the employer address for previous employment 1.', 'Enter the employer phone number for previous employment 1.']);
+    expect(stepProblems(3, { jobs: [{ ...job, ...given, type: 'self_employed', abn: '12345678901', years_trading: 5, accountant_firm: 'None', structure: 'sole_trader', bas_registered: 'no', employer_address: '' }] }, '2026-12-11')).toEqual(['Enter the business address for your current employment.']);
+    expect(stepProblems(3, { jobs: [{ ...job, type: 'not_working' }] }, '2026-12-11')).toEqual([]);
   });
 });

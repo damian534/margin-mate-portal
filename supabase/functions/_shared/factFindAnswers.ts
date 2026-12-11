@@ -6,7 +6,7 @@ export type FactFindAddress = { id: string; address: string; living: string; fro
 export type FactFindJob = { id: string; type: string; employer: string; role: string; abn: string; years_trading: number | null; from: string; to: string; base_income: number | null; other_income: number | null;
   /** Self-employed only: the firm is asked; the contact person and their details are optional. */
   accountant_firm?: string; accountant_contact?: string; accountant_details?: string;
-  /** Optional on every job: where the employer (or the person's own business) is and its phone number. Never required. */
+  /** Required on every job they worked: where the employer (or the person's own business) is and its phone number. */
   employer_address?: string; employer_phone?: string;
   /** Current job only. `also_other`: 'yes' when they have the other kind of income too (a wage beside their business, or a business beside their wage). */
   also_other?: string; structure?: string; bas_registered?: string };
@@ -201,6 +201,9 @@ export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday
       if (!labelOf(JOB_TYPES, job.type)) { add(`job-type-${job.id}`, `Choose the employment type for ${name}.`); return; }
       if (job.type === 'not_working') return;
       if (!filled(job.employer)) add(`employer-${job.id}`, `Enter the ${job.type === 'self_employed' ? 'business name' : 'employer'} for ${name}.`);
+      const firm = job.type === 'self_employed' ? 'business' : 'employer';
+      if (!filled(job.employer_address, 5)) add(`employer-address-${job.id}`, `Enter the ${firm} address for ${name}.`);
+      if ((job.employer_phone ?? '').replace(/\D/g, '').length < 8) add(`employer-phone-${job.id}`, `Enter the ${firm} phone number for ${name}.`);
       if (job.type === 'self_employed') {
         if ((job.abn ?? '').replace(/\D/g, '').length !== 11) add(`abn-${job.id}`, `Enter the 11-digit ABN for ${name}.`);
         if (job.years_trading === null) add(`years-${job.id}`, `Enter the years trading for ${name}.`);
