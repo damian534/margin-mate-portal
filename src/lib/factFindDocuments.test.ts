@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { documentChecklist, documentProgress, supersededId } from '../../supabase/functions/_shared/factFindDocuments';
+import { documentChecklist, documentProgress, groupedChecklist, itemState, supersededId } from '../../supabase/functions/_shared/factFindDocuments';
 
 const keys = (purpose: string | null, idType: string | null, answers = {}) => documentChecklist(purpose, idType, answers)?.map(i => i.key);
 const payg = { jobs: [{ type: 'full_time' }], addresses: [{ living: 'board' }], properties: [] };
@@ -91,5 +91,36 @@ describe('switching photo ID type', () => {
   it('has nothing superseded when the client never switched', () => {
     expect(supersededId('licence', [{ item: 'licence_front', files: file }])).toBeNull();
     expect(supersededId(null, [{ item: 'licence_front', files: file }])).toBeNull();
+  });
+});
+
+describe('fact find document states (Waiting on)', () => {
+  const file = [{ id: 'f1' }];
+  it('is Needed before the client has been sent a link and Requested after', () => {
+    expect(itemState('medicare', [])).toBe('needed');
+    expect(itemState('medicare', [], { requested: true })).toBe('requested');
+  });
+  it('is Received once a file is in, Checked OK once approved and Flagged once sent back', () => {
+    expect(itemState('medicare', [{ item: 'medicare', status: 'uploaded', files: file }], { requested: true })).toBe('received');
+    expect(itemState('medicare', [{ item: 'medicare', status: 'approved', files: file }])).toBe('checked');
+    expect(itemState('medicare', [{ item: 'medicare', status: 'rejected', files: file }])).toBe('flagged');
+  });
+  it('Waived wins over everything else', () => {
+    expect(itemState('medicare', [{ item: 'medicare', status: 'rejected', files: file }], { waived: { medicare: {} } })).toBe('waived');
+  });
+  it('a waived item is no longer waited on, but never makes ID received', () => {
+    const items = documentChecklist('other', 'passport', payg)!;
+    const progress = documentProgress(items, [{ item: 'passport', status: 'uploaded', files: file }], { medicare: {}, bank_savings: {} });
+    expect(progress.complete).toBe(3);
+    expect(progress.missing).not.toContain('Medicare card');
+    expect(progress.missing).not.toContain('Savings account statements — last 3 months');
+    expect(progress.idReceived).toBe(false);
+  });
+  it('a flagged item goes back to waiting', () => {
+    const items = documentChecklist('other', 'passport', payg)!;
+    expect(documentProgress(items, [{ item: 'medicare', status: 'rejected', files: file }]).missing).toContain('Medicare card');
+  });
+  it('groups the checklist with ID first', () => {
+    expect(groupedChecklist(documentChecklist('buying', 'licence', payg)!).map(g => g.title)).toEqual(['Identity', 'Income', 'Bank Statements', 'Additional']);
   });
 });

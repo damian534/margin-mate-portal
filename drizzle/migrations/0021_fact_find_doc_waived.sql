@@ -1,0 +1,2 @@
+ALTER TABLE public.fact_find_applicants ADD COLUMN IF NOT EXISTS doc_waived jsonb NOT NULL DEFAULT '{}'::jsonb;
+COMMENT ON COLUMN public.fact_find_applicants.doc_waived IS 'Checklist items the broker waived: { item_key: { at, by } }';

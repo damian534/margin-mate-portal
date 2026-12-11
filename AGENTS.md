@@ -34,3 +34,6 @@
 - Fact Find invitations resolve the recipient server-side (deal email, or a co-applicant's saved email), never from the browser; each send mints its own link, whose id is the idempotency key.
 - Switching photo ID type marks the other type's document requests superseded (kept, restorable); ID received counts only the current type.
 - Fact Find asset/liability types live in the shared answers module; Mortgage and Car Loan toggle the asset's own loan, so nothing is counted twice.
+- Fact-find document states (Needed / Requested / Received / Checked OK / Flagged / Waived), link state, overall percent and the audit trail are derived by pure helpers (shared factFindDocuments + src/lib/factFindBroker.ts) from saved records; only waivers and the invitation recipient on a link are stored, so list, detail and deal card can never disagree.
+- Broker document review goes through the fact-find function's doc_review action (caller-access check, then service write); brokers read link metadata through column-limited grants that never expose the token hash.
+- The fact-find look is a scoped `.ff-paper` class that overrides design tokens for the Fact Finds page and client fact-find screens only, leaving the rest of Connect's styling untouched.

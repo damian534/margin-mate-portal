@@ -4,7 +4,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { factFindCall } from '@/lib/factFindApi';
 import { STATUS_LABEL, STEP_TITLES, applicantStatus, combinedTotals, dealProgress, type FactFindAnswers } from '../../../supabase/functions/_shared/factFindAnswers';
-import { documentChecklist, documentProgress, purposeLabel, supersededId, type DocUpload } from '../../../supabase/functions/_shared/factFindDocuments';
+import { supersededId } from '../../../supabase/functions/_shared/factFindDocuments';
+import { applicantDocuments, applicantUploads, consentsOf, linkState, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
+import { WaitingOn } from './FactFindWaitingOn';
 import { FactFindSummary, money } from './FactFindSummary';
 import { PartnerFlag } from './FactFindJoint';
 import { toast } from 'sonner';
@@ -20,26 +22,7 @@ export function useFactFindAutoRefresh(load: () => void | Promise<void>, enabled
     return () => { window.clearInterval(every); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
   }, [enabled]);
 }
-export type FactFindApplicantRow = {
-  id: string; name: string; display_order: number; current_step: number; revision: number; answers: FactFindAnswers;
-  signed_at: string | null; signature_name: string | null; declaration_text: string | null; signature_ip: string | null;
-  added_by_applicant_id?: string | null; entered_by_applicant_id?: string | null; partner_entered_at?: string | null;
-  email?: string | null; invited_at?: string | null; invited_to?: string | null; pack_path?: string | null;
-  doc_id_type?: string | null; document_requests?: { fact_find_item: string | null; status: string; document_request_files: { id: string }[] }[];
-  fact_find_consents: { typed_name: string; accepted_at: string; ip: string | null; privacy_version: string; privacy_text: string; user_agent: string }[];
-};
-export type FactFindRow = { id: string; deal_id: string; status: string; progress_pct: number; doc_purpose?: string | null; fact_find_applicants: FactFindApplicantRow[] };
-export const FACT_FIND_SELECT = '*,fact_find_applicants(*,fact_find_consents(*),document_requests(fact_find_item,status,document_request_files(id)))';
-
-const applicantUploads = (applicant: FactFindApplicantRow): DocUpload[] => (applicant.document_requests ?? []).map(row => ({ item: row.fact_find_item, status: row.status, files: row.document_request_files ?? [] }));
-/** Document completion for one applicant, or null until they have signed and said what they are looking to do. */
-export function applicantDocuments(applicant: FactFindApplicantRow, purpose?: string | null) {
-  if (!applicant.signed_at) return null;
-  const items = documentChecklist(purpose, applicant.doc_id_type, applicant.answers);
-  if (!items) return null;
-  return documentProgress(items, applicantUploads(applicant));
-}
-const consentsOf = (applicant: FactFindApplicantRow) => Array.isArray(applicant.fact_find_consents) ? applicant.fact_find_consents : applicant.fact_find_consents ? [applicant.fact_find_consents as never] : [];
+export { FACT_FIND_SELECT, applicantDocuments, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
 /** Overall status for the deal: Signed only when every applicant has personally signed. */
 export function factFindOverview(find: FactFindRow) {
   return dealProgress(find.fact_find_applicants.map(applicant => ({ ...applicant, consented: consentsOf(applicant).length > 0 })));
@@ -82,19 +65,30 @@ export function FactFindStatusBadge({ status }: { status: string }) {
   return <span data-testid="fact-find-status" className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${tone}`}>{STATUS_LABEL[status] ?? status}</span>;
 }
 
+/** Emails the applicant their personal link. The address is resolved on the server from the deal or the co-applicant's saved email. */
+export async function sendInvitation(applicant: FactFindApplicantRow, onChanged?: () => void | Promise<void>) {
+  if (!window.confirm(`Email ${applicant.name} their personal fact-find link? It goes to the email saved ${applicant.display_order === 0 ? 'on the deal' : 'for this co-applicant'}.`)) return;
+  try { const result = await factFindCall({ action: 'invite', applicant_id: applicant.id }); toast.success(`Invitation sent to ${result.sent_to}`); await onChanged?.(); }
+  catch (e) { toast.error((e as Error).message); }
+}
+/** Creates a personal link and copies it; `replace` cancels every earlier link first. Returns the link, or null if nothing was made. */
+export async function mintLink(applicant: FactFindApplicantRow, replace: boolean) {
+  if (replace && !window.confirm(`Create a new link for ${applicant.name}? Any link you sent them before will stop working.`)) return null;
+  try {
+    const result = await factFindCall({ action: 'link', applicant_id: applicant.id, replace });
+    const url = `${window.location.origin}/fact-find/${result.token}`;
+    try { await navigator.clipboard.writeText(url); toast.success(replace ? 'New link copied. Old links no longer work.' : 'Link copied'); }
+    catch { toast.success('Link ready — copy it below'); }
+    return url;
+  } catch (e) { toast.error((e as Error).message); return null; }
+}
 /** One applicant's status, personal link controls and (in full mode) their consent, signature and answers. */
 export function FactFindApplicantPanel({ applicant, purpose, enteredByName, onChanged, compact = false, disabled = false }: { applicant: FactFindApplicantRow; purpose?: string | null; enteredByName?: string; onChanged?: () => void | Promise<void>; compact?: boolean; disabled?: boolean }) {
   const [link, setLink] = useState(''); const [sms, setSms] = useState(''); const [busy, setBusy] = useState(false);
   const consents = consentsOf(applicant); const entered = !!applicant.entered_by_applicant_id && !!applicant.partner_entered_at;
   const status = applicantStatus({ ...applicant, consented: consents.length > 0 });
-  const documents = applicantDocuments(applicant, purpose);
   const oldId = supersededId(applicant.doc_id_type, applicantUploads(applicant));
-  const invite = async () => {
-    if (!window.confirm(`Email ${applicant.name} their personal fact-find link? It goes to the email saved ${applicant.display_order === 0 ? 'on the deal' : 'for this co-applicant'}.`)) return;
-    setBusy(true);
-    try { const result = await factFindCall({ action: 'invite', applicant_id: applicant.id }); toast.success(`Invitation sent to ${result.sent_to}`); await onChanged?.(); }
-    catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
-  };
+  const invite = async () => { setBusy(true); await sendInvitation(applicant, onChanged); setBusy(false); };
   const copySms = async () => {
     setBusy(true);
     try {
@@ -116,17 +110,8 @@ export function FactFindApplicantPanel({ applicant, purpose, enteredByName, onCh
     try { await factFindCall({ action: 'remove_applicant', applicant_id: applicant.id }); toast.success('Co-applicant removed'); await onChanged?.(); }
     catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   };
-  const mint = async (replace: boolean) => {
-    if (replace && !window.confirm(`Create a new link for ${applicant.name}? Any link you sent them before will stop working.`)) return;
-    setBusy(true);
-    try {
-      const result = await factFindCall({ action: 'link', applicant_id: applicant.id, replace });
-      const url = `${window.location.origin}/fact-find/${result.token}`; setLink(url);
-      try { await navigator.clipboard.writeText(url); toast.success(replace ? 'New link copied. Old links no longer work.' : 'Link copied'); }
-      catch { toast.success('Link ready — copy it below'); }
-    } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
-  };
-  return <article data-testid="applicant-row" className={compact ? 'space-y-3 border-t border-border pt-3 first:border-t-0 first:pt-0' : 'border-b border-border pb-6 space-y-4'}>
+  const mint = async (replace: boolean) => { setBusy(true); const url = await mintLink(applicant, replace); if (url) { setLink(url); await onChanged?.(); } setBusy(false); };
+  return <article data-testid="applicant-row" className={compact ? 'space-y-3 border-t border-border pt-3 first:border-t-0 first:pt-0' : 'ff-card p-5 space-y-4'}>
     <div className="flex justify-between gap-3 items-center flex-wrap">
       <div className="min-w-0"><p className="text-xs text-muted-foreground">{applicant.display_order === 0 ? 'Primary applicant' : 'Co-applicant'}</p><div className="flex items-center gap-2 flex-wrap"><h2 className={compact ? 'text-sm font-semibold' : 'text-lg font-semibold'}>{applicant.name}</h2><FactFindStatusBadge status={status} />{applicant.signed_at && <span className="text-xs text-muted-foreground">{new Date(applicant.signed_at).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}</span>}{(status === 'in_progress' || (status === 'awaiting_review' && consents.length > 0)) && <span className="text-xs text-muted-foreground">Up to: {STEP_TITLES[applicant.current_step] ?? ''}</span>}</div></div>
       <div className="flex gap-2 flex-wrap">
@@ -143,12 +128,11 @@ export function FactFindApplicantPanel({ applicant, purpose, enteredByName, onCh
     {applicant.signed_at && <Button variant="outline" size="sm" className="gap-2" disabled={busy} onClick={() => void downloadPack()}><Download className="w-4 h-4"/>Download answers (PDF)</Button>}
     {applicant.signed_at && <div className="space-y-2 text-sm bg-success/5 border-l-2 border-success p-4" data-testid="signature-evidence"><p className="font-medium flex gap-2 items-center"><PenLine className="w-4 h-4 text-success"/>Signed — answers locked</p><dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-2"><dt className="text-muted-foreground">Signed name</dt><dd className="break-words">{applicant.signature_name}</dd><dt className="text-muted-foreground">Date and time</dt><dd>{new Date(applicant.signed_at).toLocaleString('en-AU')}</dd><dt className="text-muted-foreground">Declaration</dt><dd>Accepted{!compact && applicant.declaration_text ? ` — “${applicant.declaration_text}”` : ''}</dd>{!compact && <><dt className="text-muted-foreground">IP address</dt><dd>{applicant.signature_ip || 'Not available'}</dd></>}</dl></div>}
     {entered && (applicant.signed_at ? <p className="text-xs text-muted-foreground">Details were first entered by {enteredByName ?? 'their partner'}, then personally reviewed and signed by {applicant.name}.</p> : <div className="space-y-1"><PartnerFlag by={enteredByName} /><p className="text-xs text-muted-foreground">{consents.length ? `${applicant.name} has opened their link and is reviewing.` : `${applicant.name} hasn’t opened their link yet. Not signed — only they can sign.`}</p></div>)}
-    <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-2 gap-y-1.5 text-sm" data-testid="document-status">
-      <dt className="text-muted-foreground">Documents</dt><dd>{documents ? <><span className={documents.complete === documents.total ? 'font-medium text-success' : 'font-medium'}>{documents.complete} of {documents.total} complete</span>{purpose ? <span className="text-muted-foreground"> · {purposeLabel(purpose)}</span> : null}</> : <span className="text-muted-foreground">{applicant.signed_at ? 'Not started' : 'Starts after signing'}</span>}</dd>
-      <dt className="text-muted-foreground">ID received</dt><dd className={documents?.idReceived ? 'font-medium text-success' : ''}>{documents?.idReceived ? 'Yes' : 'No'}</dd>
-      {oldId && <><dt className="text-muted-foreground">Superseded ID</dt><dd data-testid="superseded-id">{oldId.label} — {oldId.files} file{oldId.files === 1 ? '' : 's'} kept, not counted</dd></>}
-      {documents && documents.missing.length > 0 && <><dt className="text-muted-foreground">Missing</dt><dd className="break-words">{documents.missing.join(', ')}</dd></>}
-    </dl>
+    <p className="text-xs text-muted-foreground" data-testid="link-state">Personal link: {linkState(applicant.fact_find_links).label}</p>
+    <div data-testid="document-status" className="space-y-2">
+      <WaitingOn applicant={applicant} purpose={purpose} review={!compact} onChanged={onChanged} />
+      {oldId && <p className="text-xs text-muted-foreground" data-testid="superseded-id">Superseded ID: {oldId.label} — {oldId.files} file{oldId.files === 1 ? '' : 's'} kept, not counted</p>}
+    </div>
     {!compact && (consents.length ? consents.map(consent => <div key={consent.accepted_at} className="space-y-2 text-sm bg-success/5 border-l-2 border-success p-4"><p className="font-medium flex gap-2 items-center"><ShieldCheck className="w-4 h-4 text-success"/>Consent recorded</p><dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-2"><dt className="text-muted-foreground">Signed name</dt><dd className="break-words">{consent.typed_name}</dd><dt className="text-muted-foreground">Accepted</dt><dd>{new Date(consent.accepted_at).toLocaleString('en-AU')}</dd><dt className="text-muted-foreground">IP address</dt><dd>{consent.ip || 'Not available'}</dd><dt className="text-muted-foreground">Version</dt><dd>{consent.privacy_version}</dd></dl><details><summary className="cursor-pointer py-2">Accepted wording & device</summary><p className="whitespace-pre-wrap leading-6">{consent.privacy_text}</p><p className="text-xs text-muted-foreground break-words mt-3">{consent.user_agent}</p></details></div>) : <p className="text-sm text-muted-foreground">Consent not yet recorded. Each applicant must accept using their own name.</p>)}
     {!compact && status !== 'not_started' && <details open={status === 'signed'}><summary className="cursor-pointer py-2 text-sm font-medium">{status === 'signed' ? 'Signed answers' : status === 'awaiting_review' ? 'Answers entered by partner (not reviewed or signed)' : 'Answers so far (not yet signed)'}</summary><div className="max-w-xl pt-2"><FactFindSummary answers={applicant.answers ?? {}} flag={entered && !applicant.signed_at ? <PartnerFlag by={enteredByName} /> : undefined} /></div></details>}
   </article>;

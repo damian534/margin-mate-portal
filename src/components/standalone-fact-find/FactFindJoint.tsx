@@ -19,7 +19,7 @@ export const PartnerFlag = ({ by }: { by?: string | null }) => <p data-testid="p
 export function TeamStatus({ team }: { team: FactFindTeamMember[] }) {
   if (team.length < 2) return null;
   const signed = team.filter(member => member.signed_at).length;
-  return <div className="rounded-xl border border-border p-4 space-y-2 text-sm" data-testid="team-status">
+  return <div className="rounded-xl border border-border bg-card p-4 space-y-2 text-sm" data-testid="team-status">
     <p className="font-medium flex items-center gap-2"><Users className="w-4 h-4 text-muted-foreground" />{signed === team.length ? `All ${team.length} applicants have signed — fact find complete` : `${signed} of ${team.length} applicants signed — not complete yet`}</p>
     <ul className="space-y-1">{team.map(member => <li key={member.name + member.primary} className="flex justify-between gap-3"><span className="min-w-0 break-words">{member.name}{member.self ? ' (you)' : ''}</span><span className={member.signed_at ? 'text-success shrink-0' : 'text-muted-foreground shrink-0 text-right'}>{member.signed_at ? 'Signed' : member.awaiting_review ? 'Awaiting their review and signature' : 'Yet to sign'}</span></li>)}</ul>
   </div>;
@@ -72,7 +72,7 @@ export function SharedPosition({ shared, own }: { shared: FactFindShared[]; own:
   ].filter(Boolean) })).filter(entry => entry.lines.length);
   if (!shared.length) return null;
   const totals = combinedTotals([own, ...shared]);
-  return <div className="rounded-xl border border-border bg-muted/40 p-5 space-y-3 text-sm" data-testid="shared-position">
+  return <div className="rounded-xl border border-border bg-card p-5 space-y-3 text-sm" data-testid="shared-position">
     <p className="font-medium">Shared with your co-applicant</p>
     {listed.length ? <>{listed.map(({ person, lines }) => <div key={person.name} className="space-y-1"><p className="text-muted-foreground">Already added by {person.name} — don’t add these again:</p><ul className="list-disc pl-5 space-y-1">{lines.map(line => <li key={line} className="break-words">{line}</li>)}</ul></div>)}<p className="text-muted-foreground">Only add what’s missing below, including anything in your name only.</p></>
       : <p className="text-muted-foreground">{shared.map(person => person.name).join(' and ')} hasn’t added any assets or debts yet. Add everything you know of, including joint items — they’ll see it and won’t need to repeat it.</p>}

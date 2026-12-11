@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label';
 import { ASSET_TYPES, BUSINESS_STRUCTURES, DECLARATION, JOB_TYPES, LIABILITY_GROUPS, LIVING, MARITAL, YES_NO, assetLoans, bankAccounts, historyCoverage, liabilityKind, liabilityType, loanAnswer, positionTotals, runsBusiness, type FactFindAccount, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle } from '../../../supabase/functions/_shared/factFindAnswers';
 import { MIN_LOCALITY_INPUT, composeAddress, loadLocalities, parseAddress, searchLocalities, type Locality } from '@/lib/auLocalities';
 import { FactFindSummary, money } from './FactFindSummary';
+import { PositionStatement } from './FactFindLook';
 
 type StepProps = { answers: FactFindAnswers; change: (patch: Partial<FactFindAnswers>) => void; today: string; /** Set when these details are being entered on behalf of this person. */ forName?: string };
 const newId = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`).slice(0, 36);
@@ -18,7 +19,7 @@ const badLabel = 'group-data-[invalid=true]:text-destructive';
 const selectClass = `h-14 w-full rounded-md border border-input bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring ${bad}`;
 
 export function Heading({ eyebrow, title, hint }: { eyebrow: string; title: string; hint?: string }) {
-  return <div className="space-y-3"><p className="text-sm text-muted-foreground">{eyebrow}</p><h1 className="text-3xl font-semibold leading-tight">{title}</h1>{hint && <p className="text-sm text-muted-foreground leading-6">{hint}</p>}</div>;
+  return <div className="space-y-3"><p className="ff-eyebrow !text-primary">{eyebrow}</p><h1 className="text-3xl font-semibold leading-tight">{title}</h1>{hint && <p className="text-sm text-muted-foreground leading-6">{hint}</p>}</div>;
 }
 function Field({ id, label, children, hint }: { id: string; label: string; children: ReactNode; hint?: string }) {
   const invalid = useInvalid(id);
@@ -61,7 +62,7 @@ function AddressField({ id, label, value, onChange }: { id: string; label: strin
     </Field>
     <Field id={`${id}-area`} label="Suburb, state and postcode" hint="Start typing your suburb or postcode and choose it, or type it in yourself.">
       <Input ref={box} id={`${id}-area`} className="h-14 text-base scroll-mt-24" maxLength={100} placeholder="Suburb or postcode" autoComplete="off" autoCorrect="off" spellCheck={false} role="combobox" aria-expanded={open} aria-controls={`${id}-suggestions`} aria-autocomplete="list" value={parts.area} onChange={e => void type(e.target.value)} onKeyDown={keys} onBlur={() => setOpen(false)} />
-      {open && <div id={`${id}-suggestions`} role="listbox" aria-label="Suburb suggestions" data-testid="address-suggestions" className="rounded-xl border border-input bg-background overflow-hidden divide-y divide-border" onPointerDown={e => e.preventDefault()}>
+      {open && <div id={`${id}-suggestions`} role="listbox" aria-label="Suburb suggestions" data-testid="address-suggestions" className="rounded-xl border border-input bg-card overflow-hidden divide-y divide-border" onPointerDown={e => e.preventDefault()}>
         {items.map((item, i) => <button key={item.text} type="button" role="option" aria-selected={i === active} onClick={() => pick(item)} className={`w-full min-h-14 px-4 py-3 flex items-center gap-3 text-left text-sm touch-manipulation ${i === active ? 'bg-muted' : 'hover:bg-muted'}`}><MapPin className="w-4 h-4 shrink-0 text-muted-foreground" /><span className="min-w-0 break-words">{item.text}</span></button>)}
         {!items.length && <p className="px-4 py-3 text-sm text-muted-foreground">No match found — just type your suburb, state and postcode.</p>}
       </div>}
@@ -76,7 +77,7 @@ function Whole({ id, label, value, onChange, max }: { id: string; label: string;
 }
 function Chips({ field, label, options, value, onChange }: { field: string; label: string; options: readonly (readonly [string, string])[]; value?: string; onChange: (value: string) => void }) {
   const invalid = useInvalid(field);
-  return <div className="space-y-2 group" role="radiogroup" aria-label={label} data-field={field} data-invalid={invalid}><p className={`text-sm font-medium ${badLabel}`}>{label}</p><div className="flex flex-wrap gap-2">{options.map(([key, text]) => <button key={key} type="button" role="radio" aria-checked={value === key} onClick={() => onChange(key)} className={`min-h-12 px-5 rounded-full border text-sm font-medium transition-colors ${value === key ? 'bg-primary text-primary-foreground border-primary' : `bg-background border-input hover:bg-muted ${bad}`}`}>{text}</button>)}</div></div>;
+  return <div className="space-y-2 group" role="radiogroup" aria-label={label} data-field={field} data-invalid={invalid}><p className={`text-sm font-medium ${badLabel}`}>{label}</p><div className="flex flex-wrap gap-2">{options.map(([key, text]) => <button key={key} type="button" role="radio" aria-checked={value === key} onClick={() => onChange(key)} className={`min-h-12 px-5 rounded-full border text-sm font-medium transition-colors ${value === key ? 'bg-primary text-primary-foreground border-primary' : `bg-card border-input hover:bg-muted ${bad}`}`}>{text}</button>)}</div></div>;
 }
 /** Month + year pickers using native selects, which are fastest on phones. */
 function MonthField({ id, label, value, onChange, today }: { id: string; label: string; value: string; onChange: (value: string) => void; today: string }) {
@@ -91,7 +92,7 @@ function MonthField({ id, label, value, onChange, today }: { id: string; label: 
   </div></div>;
 }
 function Card({ title, onRemove, children }: { title: string; onRemove?: () => void; children: ReactNode }) {
-  return <div className="rounded-xl border border-border p-5 space-y-5"><div className="flex items-center justify-between gap-3 min-h-11"><h2 className="text-base font-semibold">{title}</h2>{onRemove && <Button type="button" variant="ghost" size="icon" className="h-11 w-11 text-muted-foreground" aria-label={`Remove ${title}`} onClick={onRemove}><Trash2 className="w-4 h-4" /></Button>}</div>{children}</div>;
+  return <div className="rounded-xl border border-border bg-card p-5 space-y-5"><div className="flex items-center justify-between gap-3 min-h-11"><h2 className="text-base font-semibold">{title}</h2>{onRemove && <Button type="button" variant="ghost" size="icon" className="h-11 w-11 text-muted-foreground" aria-label={`Remove ${title}`} onClick={onRemove}><Trash2 className="w-4 h-4" /></Button>}</div>{children}</div>;
 }
 const AddButton = ({ children, onClick }: { children: ReactNode; onClick: () => void }) => <Button type="button" variant="outline" className="w-full h-14 text-base gap-2 border-dashed" onClick={onClick}><Plus className="w-4 h-4" />{children}</Button>;
 function Coverage({ periods, today }: { periods: { from: string; to: string }[]; today: string }) {
@@ -105,7 +106,7 @@ function Coverage({ periods, today }: { periods: { from: string; to: string }[];
 export function CheckRow({ field, label, checked, disabled, onChange, children }: { field: string; label?: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void; children: ReactNode }) {
   const invalid = useInvalid(field);
   return <button type="button" role="checkbox" aria-checked={checked} aria-label={label} aria-invalid={invalid || undefined} data-field={field} disabled={disabled} onClick={() => onChange(!checked)}
-    className={`w-full min-h-16 flex items-start gap-4 text-left rounded-xl border p-4 transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default ${invalid ? 'border-destructive bg-destructive/5' : checked ? 'border-primary bg-primary/5' : 'border-input hover:bg-muted'}`}>
+    className={`w-full min-h-16 flex items-start gap-4 text-left rounded-xl border p-4 transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default ${invalid ? 'border-destructive bg-destructive/5' : checked ? 'border-primary bg-primary/5' : 'border-input bg-card hover:bg-muted'}`}>
     <span aria-hidden className={`grid place-items-center h-7 w-7 shrink-0 rounded-md border-2 ${checked ? 'bg-primary border-primary text-primary-foreground' : invalid ? 'border-destructive bg-background' : 'border-primary bg-background'}`}>{checked && <Check className="w-5 h-5" />}</span>
     <span className="text-sm leading-6">{children}</span>
   </button>;
@@ -178,7 +179,7 @@ export function DependantsStep({ answers: a, change, forName }: StepProps) {
   const setCount = (next: number) => change({ dependants: next, dependant_ages: Array.from({ length: next }, (_, i) => ages[i] ?? null) });
   return <><Heading eyebrow={forName ? `${forName} · dependants` : 'Dependants'} title={forName ? `Does anyone depend on ${forName} financially?` : 'Does anyone depend on you financially?'} hint="Usually children under 18 who live with you." />
     <div className="space-y-6">
-      <div className="space-y-2 group" role="radiogroup" aria-label="Number of dependants" data-field="dependants" data-invalid={invalid}><p className={`text-sm font-medium ${badLabel}`}>How many dependants?</p><div className="grid grid-cols-4 gap-2">{[0, 1, 2, 3, 4, 5, 6, 7].map(n => <button key={n} type="button" role="radio" aria-checked={count === n} onClick={() => setCount(n)} className={`h-14 rounded-xl border text-base font-medium ${count === n ? 'bg-primary text-primary-foreground border-primary' : `bg-background border-input hover:bg-muted ${bad}`}`}>{n === 0 ? 'None' : n}</button>)}</div></div>
+      <div className="space-y-2 group" role="radiogroup" aria-label="Number of dependants" data-field="dependants" data-invalid={invalid}><p className={`text-sm font-medium ${badLabel}`}>How many dependants?</p><div className="grid grid-cols-4 gap-2">{[0, 1, 2, 3, 4, 5, 6, 7].map(n => <button key={n} type="button" role="radio" aria-checked={count === n} onClick={() => setCount(n)} className={`h-14 rounded-xl border text-base font-medium ${count === n ? 'bg-primary text-primary-foreground border-primary' : `bg-card border-input hover:bg-muted ${bad}`}`}>{n === 0 ? 'None' : n}</button>)}</div></div>
       {!!count && <div className="grid grid-cols-2 gap-4">{ages.map((age, i) => <Whole key={i} id={`dependant-age-${i}`} label={`Age of dependant ${i + 1}`} max={99} value={age} onChange={v => change({ dependant_ages: ages.map((x, j) => j === i ? v : x) })} />)}</div>}
     </div></>;
 }
@@ -198,7 +199,7 @@ function LoanFields<T extends { id: string; has_loan?: string; loan?: number | n
 }
 /** A tap-to-select bubble: selected types show their entry fields below. */
 function Bubble({ label, selected, onClick }: { label: string; selected: boolean; onClick: () => void }) {
-  return <button type="button" aria-pressed={selected} onClick={onClick} className={`min-h-12 px-4 rounded-full border text-sm font-medium inline-flex items-center gap-1.5 text-left transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? 'bg-primary text-primary-foreground border-primary' : 'bg-background border-input hover:bg-muted'}`}>{selected && <Check className="w-4 h-4 shrink-0" />}{label}</button>;
+  return <button type="button" aria-pressed={selected} onClick={onClick} className={`min-h-12 px-4 rounded-full border text-sm font-medium inline-flex items-center gap-1.5 text-left transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-input hover:bg-muted'}`}>{selected && <Check className="w-4 h-4 shrink-0" />}{label}</button>;
 }
 const AddMore = ({ children, onClick }: { children: ReactNode; onClick: () => void }) => <Button type="button" variant="ghost" className="h-11 gap-2 text-primary px-2" onClick={onClick}><Plus className="w-4 h-4" />{children}</Button>;
 /** True when nothing has been typed into an entry yet, so removing it loses nothing. */
@@ -294,7 +295,7 @@ export function PositionStep({ answers: a, change }: StepProps) {
         {groups.map(([name, types]) => <div key={name} className="space-y-2"><p className={groupLabel}>{name}</p><div className="flex flex-wrap gap-2">{types.map(([key, label]) => <Bubble key={key} label={label} selected={debtOn(key)} onClick={() => toggleDebt(key, label)} />)}</div></div>)}
         <div className="space-y-2"><p className={groupLabel}>Loans & maintenance</p><div className="flex flex-wrap gap-2">{singles.map(([key, label]) => <Bubble key={key} label={label} selected={debtOn(key)} onClick={() => toggleDebt(key, label)} />)}</div></div>
       </div>
-      {assetLoans(a).map(loan => <div key={loan.id} data-testid="linked-loan" className="rounded-xl border border-border bg-muted/40 p-5 space-y-1 text-sm">
+      {assetLoans(a).map(loan => <div key={loan.id} data-testid="linked-loan" className="rounded-xl border border-border bg-card p-5 space-y-1 text-sm">
         <div className="flex justify-between gap-4"><p className="font-medium">{[loan.kind, loan.lender].filter(Boolean).join(' · ')}</p><p className="font-medium tabular-nums shrink-0">{money(loan.balance)}</p></div>
         <p className="text-muted-foreground break-words">Linked to {loan.linkedTo}{loan.repayment !== null ? ` · ${money(loan.repayment)} a month` : ''}</p>
         <p className="text-xs text-muted-foreground">Already counted — change it on the {loan.asset} above.</p>
@@ -306,12 +307,7 @@ export function PositionStep({ answers: a, change }: StepProps) {
           {kind !== 'payment' && <Money id={`debt-balance-${l.id}`} label={kind === 'card' ? 'Balance owing' : 'Estimated balance'} value={l.balance} onChange={v => setDebt(l.id, { balance: v })} />}
           {kind !== 'card' && <Money id={`debt-repayment-${l.id}`} label={kind === 'payment' ? 'Monthly amount' : 'Monthly repayment (if any)'} value={l.repayment} onChange={v => setDebt(l.id, { repayment: v })} />}
         </Card>)}{type !== 'car_loan' && <AddMore onClick={() => { const added = newDebt(type); change({ liabilities: [...debts, added] }); showField(`debt-lender-${added.id}`); }}>Add another {label}</AddMore>}</div>; })}
-      <dl className="rounded-xl bg-muted/60 p-5 space-y-3 text-sm" aria-label="Totals">
-        <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Total assets</dt><dd className="font-medium text-success tabular-nums" data-testid="total-assets">{money(totals.assets)}</dd></div>
-        <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Total liabilities</dt><dd className="font-medium text-destructive tabular-nums" data-testid="total-liabilities">{money(totals.liabilities)}</dd></div>
-        <div className="flex justify-between gap-4 border-t border-border pt-3"><dt className="font-medium">Net position</dt><dd className="font-semibold tabular-nums" data-testid="net-position">{money(totals.net)}</dd></div>
-        <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Monthly repayments</dt><dd className="tabular-nums">{money(totals.repayments)}</dd></div>
-      </dl>
+      <div className="pt-4 space-y-4"><h2 className="text-lg font-semibold">Your statement of position</h2><PositionStatement answers={a} ids /></div>
     </div></>;
 }
 

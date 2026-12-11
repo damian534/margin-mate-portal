@@ -1,0 +1,64 @@
+import { useState } from 'react';
+import { BadgeCheck, Ban, CircleCheck, FileText, Flag, IdCard, Undo2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { supabase } from '@/integrations/supabase/client';
+import { factFindCall } from '@/lib/factFindApi';
+import { applicantDocuments, type DocLine, type FactFindApplicantRow, type FactFindFileRow } from '@/lib/factFindBroker';
+import { groupedChecklist, purposeLabel } from '../../../supabase/functions/_shared/factFindDocuments';
+import { StateChip } from './FactFindLook';
+import { toast } from 'sonner';
+
+/** ID received, from the real upload records. */
+export const IdIndicator = ({ received }: { received: boolean }) => <span data-testid="id-received" data-received={received} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${received ? 'bg-success/10 text-success border-success/30' : 'bg-muted text-foreground border-border'}`}><IdCard className="w-3 h-3" aria-hidden />ID {received ? 'received' : 'not received'}</span>;
+
+/**
+ * "Waiting on" for one applicant: documents collected x of y, ID received and every outstanding item by name with its
+ * state. `review` adds the full grouped checklist with files and the Checked OK / Flagged / Waived actions.
+ */
+export function WaitingOn({ applicant, purpose, review = false, limit, onChanged }: { applicant: FactFindApplicantRow; purpose?: string | null; review?: boolean; /** Most outstanding items to name before "+ n more". */ limit?: number; onChanged?: () => void | Promise<void> }) {
+  const [busy, setBusy] = useState('');
+  const documents = applicantDocuments(applicant, purpose);
+  if (!documents) return <div className="space-y-1.5 text-sm" data-testid="waiting-on">
+    <div className="flex flex-wrap items-center gap-2"><span className="font-medium">Documents</span><IdIndicator received={false} /></div>
+    <p className="text-muted-foreground">{applicant.signed_at ? 'Waiting on the client to choose what they’re looking to do and their ID type — their checklist appears then.' : 'The document checklist starts once this applicant has signed.'}</p>
+  </div>;
+  const mark = async (line: DocLine, state: 'checked' | 'flagged' | 'waived' | 'clear') => {
+    let reason: string | undefined;
+    if (state === 'flagged') { const typed = window.prompt(`What’s wrong with “${line.item.name}”? The client sees this and is asked to send it again.`, ''); if (typed === null) return; reason = typed.trim() || undefined; }
+    setBusy(line.item.key);
+    try { await factFindCall({ action: 'doc_review', applicant_id: applicant.id, item: line.item.key, state, reason }); await onChanged?.(); }
+    catch (e) { toast.error((e as Error).message); } finally { setBusy(''); }
+  };
+  const open = async (file: FactFindFileRow) => {
+    if (!file.file_path) return;
+    const { data, error } = await supabase.storage.from('client-documents').createSignedUrl(file.file_path, 60);
+    if (error || !data?.signedUrl) { toast.error('Could not open this file. Please try again.'); return; }
+    window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+  };
+  const shown = limit ? documents.waiting.slice(0, limit) : documents.waiting; const more = documents.waiting.length - shown.length;
+  const groups = groupedChecklist(documents.lines.map(line => line.item));
+  return <div className="space-y-3 text-sm" data-testid="waiting-on">
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="font-medium" data-testid="documents-count">Documents {documents.complete} of {documents.total} in</span>
+      <IdIndicator received={documents.idReceived} />
+      {purpose && <span className="text-xs text-muted-foreground">{purposeLabel(purpose)}</span>}
+    </div>
+    {documents.waiting.length ? <div className="space-y-1.5"><p className="ff-eyebrow">Waiting on</p><ul className="flex flex-wrap gap-x-4 gap-y-1.5" data-testid="waiting-items">{shown.map(line => <li key={line.item.key} className="inline-flex items-center gap-1.5 min-w-0"><span className="break-words">{line.item.name}</span><StateChip state={line.state} /></li>)}{more > 0 && <li className="text-muted-foreground">+ {more} more</li>}</ul></div>
+      : <p className="inline-flex items-center gap-1.5 text-success font-medium"><CircleCheck className="w-4 h-4" />Nothing outstanding — everything on the checklist is in or waived.</p>}
+    {review && <div className="space-y-5 pt-2" data-testid="document-checklist">{groups.map(group => { const lines = group.items.map(item => documents.lines.find(line => line.item.key === item.key)!); const counted = lines.filter(line => !line.item.optional);
+      return <section key={group.title}>
+        <div className="flex items-baseline justify-between gap-3 border-b-2 border-foreground pb-2"><h3 className="ff-eyebrow !text-foreground">{group.title}</h3><span className="text-xs text-muted-foreground">{counted.filter(line => ['received', 'checked', 'waived'].includes(line.state)).length} of {counted.length} in</span></div>
+        <ul>{lines.map(line => <li key={line.item.key} data-testid={`broker-doc-${line.item.key}`} className="border-b border-border py-3 space-y-2">
+          <div className="flex items-start justify-between gap-3"><p className="font-medium min-w-0 break-words">{line.item.name}{line.item.optional && <span className="font-normal text-muted-foreground"> · only if it applies</span>}</p><StateChip state={line.state} /></div>
+          {line.state === 'flagged' && <p className="text-xs text-destructive">Sent back to the client{line.reason ? `: ${line.reason}` : '.'}</p>}
+          {line.files.length > 0 && <ul className="space-y-1">{line.files.map(file => <li key={file.id}><button type="button" className="inline-flex items-center gap-2 min-h-11 sm:min-h-8 text-left text-primary underline underline-offset-4 break-all" onClick={() => void open(file)}><FileText className="w-4 h-4 shrink-0" />{file.file_name}<span className="text-xs text-muted-foreground no-underline shrink-0">{new Date(file.uploaded_at).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}</span></button></li>)}</ul>}
+          {!line.item.placeholder && <div className="flex flex-wrap gap-2">
+            {line.files.length > 0 && line.state !== 'checked' && line.state !== 'waived' && <Button size="sm" variant="outline" className="h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'checked')}><BadgeCheck className="w-3.5 h-3.5" />Checked OK</Button>}
+            {line.files.length > 0 && line.state !== 'flagged' && line.state !== 'waived' && <Button size="sm" variant="outline" className="h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'flagged')}><Flag className="w-3.5 h-3.5" />Flag</Button>}
+            {line.state !== 'waived' && <Button size="sm" variant="ghost" className="h-9 gap-1.5" disabled={!!busy} onClick={() => void mark(line, 'waived')}><Ban className="w-3.5 h-3.5" />Waive</Button>}
+            {['checked', 'flagged', 'waived'].includes(line.state) && <Button size="sm" variant="ghost" className="h-9 gap-1.5" disabled={!!busy} aria-label={`Undo ${line.item.name}`} onClick={() => void mark(line, 'clear')}><Undo2 className="w-3.5 h-3.5" />Undo</Button>}
+          </div>}
+        </li>)}</ul>
+      </section>; })}</div>}
+  </div>;
+}

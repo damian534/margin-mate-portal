@@ -50,6 +50,7 @@ const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('link'), applicant_id: z.string().uuid(), replace: z.boolean().optional() }),
   z.object({ action: z.literal('invite'), applicant_id: z.string().uuid() }),
   z.object({ action: z.literal('pack'), applicant_id: z.string().uuid() }),
+  z.object({ action: z.literal('doc_review'), applicant_id: z.string().uuid(), item: z.string().min(1).max(40), state: z.enum(['checked', 'flagged', 'waived', 'clear']), reason: z.string().trim().max(500).optional() }),
 ]);
 const hash = async (token: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))).map(b => b.toString(16).padStart(2, '0')).join('');
 const randomToken = () => Array.from(crypto.getRandomValues(new Uint8Array(32))).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -67,10 +68,11 @@ async function openLink(db: Db, token: string) {
 const BAD_LINK = 'This link is invalid or has expired. Please ask your broker for a new link.';
 /** The applicant's document stage: purpose, ID choice and what they have uploaded per checklist item. */
 async function documentsState(db: Db, applicantId: string, purpose: string | null, idType: string | null) {
+  const { data: who } = await db.from('fact_find_applicants').select('doc_waived').eq('id', applicantId).maybeSingle();
   const { data } = await db.from('document_requests').select('fact_find_item,status,rejection_reason,document_request_files(id,file_name,uploaded_at)').eq('fact_find_applicant_id', applicantId);
   // deno-lint-ignore no-explicit-any
   const uploads = (data ?? []).map((row: any) => ({ item: row.fact_find_item, status: row.status, rejection_reason: row.rejection_reason, files: [...(row.document_request_files ?? [])].sort((x, y) => String(x.uploaded_at).localeCompare(String(y.uploaded_at))) }));
-  return { purpose, id_type: idType, uploads };
+  return { purpose, id_type: idType, uploads, waived: Object.keys(who?.doc_waived ?? {}) };
 }
 /** Deletes stored files and their records; removes the request itself once it holds no files. */
 async function removeFiles(db: Db, requestId: string, files: { id: string; file_path: string }[]) {
@@ -359,6 +361,27 @@ Deno.serve(async req => {
       if (!(await removeCoApplicant(db, target.fact_find_id, target))) return reply({ error: 'This applicant has already started, signed or uploaded documents, so they can’t be removed here.' }, 409);
       return reply({ ok: true });
     }
+    if (body.action === 'doc_review') {
+      // Read through the caller's own access, so a broker can only review documents on their own deals.
+      const { data: row } = await caller.from('fact_find_applicants').select('id,answers,doc_id_type,doc_waived,signed_at,fact_finds(id,deal_id,doc_purpose)').eq('id', body.applicant_id).maybeSingle();
+      const find = one(row?.fact_finds);
+      if (!row || !find) return reply({ error: 'You cannot access this applicant.' }, 403);
+      const item = documentChecklist(find.doc_purpose, row.doc_id_type, row.answers)?.find(entry => entry.key === body.item && !entry.placeholder);
+      if (!item) return reply({ error: 'This document is not on their checklist.' }, 400);
+      const waived = { ...(row.doc_waived ?? {}) } as Record<string, unknown>;
+      const { data: request } = await db.from('document_requests').select('id,document_request_files(id)').eq('fact_find_applicant_id', row.id).eq('fact_find_item', item.key).maybeSingle();
+      const hasFiles = (request?.document_request_files ?? []).length > 0;
+      if (body.state === 'waived') waived[item.key] = { at: new Date().toISOString(), by: user.id };
+      else {
+        delete waived[item.key];
+        if (body.state !== 'clear' && !hasFiles) return reply({ error: 'There is no file to review yet. You can waive this item instead.' }, 409);
+        if (request && hasFiles) check(await db.from('document_requests').update(body.state === 'clear'
+          ? { status: 'uploaded', reviewed_by: null, reviewed_at: null, rejection_reason: null }
+          : { status: body.state === 'checked' ? 'approved' : 'rejected', reviewed_by: user.id, reviewed_at: new Date().toISOString(), rejection_reason: body.state === 'flagged' ? (body.reason || null) : null }).eq('id', request.id));
+      }
+      check(await db.from('fact_find_applicants').update({ doc_waived: waived }).eq('id', row.id));
+      return reply({ ok: true });
+    }
     if (body.action === 'invite' || body.action === 'pack') {
       // Read through the caller's own access, so a broker can only reach applicants on their own deals.
       const { data: row } = await caller.from('fact_find_applicants').select('id,name,email,display_order,signed_at,pack_path,fact_finds(id,deal_id,broker_id)').eq('id', body.applicant_id).maybeSingle();
@@ -393,6 +416,8 @@ Deno.serve(async req => {
       if (!result.sent) { await db.from('fact_find_links').delete().eq('id', link.data.id); return reply({ error: `${to} has unsubscribed from or bounced our emails, so the invitation was not sent. Copy the link or the SMS text instead.` }, 409); }
       const invitedAt = new Date().toISOString();
       check(await db.from('fact_find_applicants').update({ invited_at: invitedAt, invited_to: to }).eq('id', row.id));
+      // Kept on the link itself so every invitation, not just the latest, shows in the fact find's history.
+      await db.from('fact_find_links').update({ sent_to: to }).eq('id', link.data.id);
       return reply({ ok: true, sent_to: to, invited_at: invitedAt });
     }
     let applicantId: string;

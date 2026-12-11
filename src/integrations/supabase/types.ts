@@ -1437,6 +1437,7 @@ export type Database = {
           declaration_text: string | null
           display_order: number
           doc_id_type: string | null
+          doc_waived: NonNullable<Json>
           email: string
           entered_by_applicant_id: string | null
           fact_find_id: string
@@ -1464,6 +1465,7 @@ export type Database = {
           declaration_text?: string | null
           display_order?: number
           doc_id_type?: string | null
+          doc_waived?: NonNullable<Json>
           email?: string
           entered_by_applicant_id?: string | null
           fact_find_id: string
@@ -1490,6 +1492,7 @@ export type Database = {
           declaration_text?: string | null
           display_order?: number
           doc_id_type?: string | null
+          doc_waived?: NonNullable<Json>
           email?: string
           entered_by_applicant_id?: string | null
           fact_find_id?: string
@@ -1594,6 +1597,7 @@ export type Database = {
           expires_at: string
           id: string
           revoked_at: string | null
+          sent_to: string | null
           token_hash: string
         }
         ComputedFields: never
@@ -1603,6 +1607,7 @@ export type Database = {
           expires_at?: string
           id?: string
           revoked_at?: string | null
+          sent_to?: string | null
           token_hash: string
         }
         Update: {
@@ -1611,6 +1616,7 @@ export type Database = {
           expires_at?: string
           id?: string
           revoked_at?: string | null
+          sent_to?: string | null
           token_hash?: string
         }
         Relationships: [

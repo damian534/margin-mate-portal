@@ -11,7 +11,7 @@ export const purposeLabel = (value?: string | null) => PURPOSES.find(p => p[0] =
 
 export type DocItem = { key: string; group: 'id' | 'docs'; name: string; hint: string; section: string; multiple: boolean; placeholder?: boolean; /** Asked for only if it applies; never counted as missing. */ optional?: boolean };
 export type DocUpload = { item: string | null; status?: string | null; rejection_reason?: string | null; files: { id: string; file_name?: string; uploaded_at?: string; test?: boolean }[] };
-export type DocState = { purpose: string | null; id_type: string | null; uploads: DocUpload[] };
+export type DocState = { purpose: string | null; id_type: string | null; uploads: DocUpload[]; /** Items the broker has said are not needed. */ waived?: string[] };
 type Job = { type?: string; also_other?: string; structure?: string; bas_registered?: string };
 type Answers = { addresses?: { living?: string }[]; jobs?: Job[]; properties?: unknown[] };
 /** The financial year of the income statement the brokerage's own document templates ask employees for. */
@@ -75,10 +75,43 @@ export function itemComplete(key: string, uploads: DocUpload[]) {
   return !!upload && upload.files.length > 0 && upload.status !== 'rejected';
 }
 
-/** Overall completion: complete items out of all checklist items, photo ID included. */
-export function documentProgress(items: DocItem[], uploads: DocUpload[]) {
+/** What the broker sees for each checklist item, from the real upload and review records. */
+export const DOC_STATES = [['needed', 'Needed'], ['requested', 'Requested'], ['received', 'Received'], ['checked', 'Checked OK'], ['flagged', 'Flagged'], ['waived', 'Waived']] as const;
+export type DocStateKey = typeof DOC_STATES[number][0];
+export type DocWaived = Record<string, unknown> | null | undefined;
+export const docStateLabel = (state: string) => DOC_STATES.find(s => s[0] === state)?.[1] ?? state;
+const isWaived = (key: string, waived: DocWaived) => !!waived && Object.prototype.hasOwnProperty.call(waived, key);
+/**
+ * Waived wins; otherwise files decide (Checked OK once approved, Flagged once sent back, Received until reviewed);
+ * with no files it is Requested once the client has been sent their link, and Needed before that.
+ */
+export function itemState(key: string, uploads: DocUpload[], options: { waived?: DocWaived; requested?: boolean } = {}): DocStateKey {
+  if (isWaived(key, options.waived)) return 'waived';
+  const upload = uploads.find(u => u.item === key);
+  if (upload?.status === 'rejected') return 'flagged';
+  if (upload && upload.files.length > 0) return upload.status === 'approved' ? 'checked' : 'received';
+  return options.requested ? 'requested' : 'needed';
+}
+/** States that still need something from the client. */
+export const stateWaiting = (state: DocStateKey) => state === 'needed' || state === 'requested' || state === 'flagged';
+/** Checklist items in display order: ID first, then each section in the order it first appears. */
+export function groupedChecklist(items: DocItem[]) {
+  const groups: { title: string; items: DocItem[] }[] = [];
+  for (const entry of [...items.filter(i => i.group === 'id'), ...items.filter(i => i.group !== 'id')]) {
+    const title = entry.group === 'id' ? 'Identity' : entry.section;
+    const group = groups.find(g => g.title === title) ?? groups[groups.push({ title, items: [] }) - 1];
+    group.items.push(entry);
+  }
+  return groups;
+}
+
+/**
+ * Overall completion: collected items out of all checklist items, photo ID included. A waived item is no longer
+ * waited on, so it counts as collected; ID received is only ever true when every ID item has a real file.
+ */
+export function documentProgress(items: DocItem[], uploads: DocUpload[], waived?: DocWaived) {
   const required = items.filter(i => !i.optional);
-  const missing = required.filter(i => !itemComplete(i.key, uploads));
+  const missing = required.filter(i => !isWaived(i.key, waived) && !itemComplete(i.key, uploads));
   const idItems = items.filter(i => i.group === 'id');
   return { total: required.length, complete: required.length - missing.length, missing: missing.map(i => i.name), idReceived: idItems.length > 0 && idItems.every(i => itemComplete(i.key, uploads)) };
 }

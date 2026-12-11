@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ClipboardCheck, Plus, ExternalLink, ChevronRight, RefreshCw } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, ChevronRight, ClipboardCheck, Copy, ExternalLink, Link2, Mail, Plus, RefreshCw, Search } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { AppHeader } from '@/components/AppHeader';
@@ -9,29 +9,116 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { factFindCall } from '@/lib/factFindApi';
-import { STATUS_LABEL } from '../../supabase/functions/_shared/factFindAnswers';
-import { AddCoApplicant, CombinedPosition, FACT_FIND_SELECT, FactFindApplicantPanel, FactFindStatusBadge, factFindDocumentsLine, factFindOverview, useFactFindAutoRefresh, type FactFindRow } from '@/components/standalone-fact-find/FactFindApplicantPanel';
+import { FACT_FIND_SELECT, auditTrail, awaitingDocuments, consentsOf, daysSince, applicantRequested, factFindPercent, findName, lastActivity, linkState, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
+import { STATUS_LABEL, applicantStatus } from '../../supabase/functions/_shared/factFindAnswers';
+import { purposeLabel } from '../../supabase/functions/_shared/factFindDocuments';
+import { AddCoApplicant, CombinedPosition, FactFindApplicantPanel, FactFindStatusBadge, factFindOverview, mintLink, sendInvitation, useFactFindAutoRefresh } from '@/components/standalone-fact-find/FactFindApplicantPanel';
+import { Pipeline } from '@/components/standalone-fact-find/FactFindLook';
+import { WaitingOn } from '@/components/standalone-fact-find/FactFindWaitingOn';
 import { toast } from 'sonner';
-type Find = FactFindRow;
+
+const FILTERS = [['all', 'Total live'], ['not_started', 'Not started'], ['in_progress', 'In progress'], ['signed', 'Signed'], ['awaiting_documents', 'Awaiting documents']] as const;
+type Filter = typeof FILTERS[number][0];
+const shortDate = (iso?: string | null) => iso ? new Date(iso).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+const ordered = (find: FactFindRow) => [...find.fact_find_applicants].sort((a, b) => a.display_order - b.display_order);
+/** Which summary count a fact find falls under; "awaiting review" by a co-applicant is still in progress. */
+const bucket = (find: FactFindRow) => { const status = factFindOverview(find).status; return status === 'signed' ? 'signed' : status === 'not_started' ? 'not_started' : 'in_progress'; };
+const matches = (find: FactFindRow, filter: Filter) => filter === 'all' || (filter === 'awaiting_documents' ? awaitingDocuments(find) : bucket(find) === filter);
+const BROKER_STAGES = ['Created', 'Link sent', 'Consent', 'Answers', 'Signed', 'Documents', 'Complete'] as const;
+/** How far the whole fact find has got, for the pipeline pills. */
+function brokerStage(find: FactFindRow) {
+  const people = find.fact_find_applicants;
+  if (people.length && people.every(a => a.signed_at)) return awaitingDocuments(find) ? 5 : 6;
+  if (people.some(a => consentsOf(a).length)) return 3;
+  return people.some(applicantRequested) ? 2 : 1;
+}
+
+/** One applicant on a ledger row: role, status, link state and the link/invitation actions. */
+function ApplicantLine({ applicant, purpose, disabled, onChanged }: { applicant: FactFindApplicantRow; purpose?: string | null; disabled: boolean; onChanged: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false); const [link, setLink] = useState('');
+  const status = applicantStatus({ ...applicant, consented: consentsOf(applicant).length > 0 }); const state = linkState(applicant.fact_find_links);
+  const act = async (work: () => Promise<unknown>) => { setBusy(true); try { await work(); } finally { setBusy(false); } };
+  const mint = (replace: boolean) => act(async () => { const url = await mintLink(applicant, replace); if (url) { setLink(url); await onChanged(); } });
+  const action = 'h-11 sm:h-9 gap-1.5 px-3';
+  return <div className="space-y-2 border-t border-border pt-3" data-testid="applicant-line">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+      <span className="font-medium break-words min-w-0">{applicant.name}</span><span className="text-muted-foreground">· {applicant.display_order === 0 ? 'Primary' : 'Co-applicant'}</span>
+      <FactFindStatusBadge status={status} />{applicant.signed_at && <span className="text-xs text-muted-foreground">{shortDate(applicant.signed_at)}</span>}
+      <span data-testid="row-link-state" data-state={state.state} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${state.state === 'active' ? 'bg-card border-border text-foreground' : state.state === 'none' ? 'bg-muted border-border text-muted-foreground' : 'bg-destructive/10 border-destructive/30 text-destructive'}`}><Link2 className="w-3 h-3" aria-hidden />Link: {state.label}</span>
+    </div>
+    <WaitingOn applicant={applicant} purpose={purpose} limit={6} />
+    <div className="flex flex-wrap gap-2">
+      <Button variant="outline" size="sm" className={action} disabled={busy || disabled} onClick={() => void mint(false)}><Copy className="w-3.5 h-3.5" />Copy link</Button>
+      <Button variant="outline" size="sm" className={action} disabled={busy || disabled} onClick={() => void mint(true)}><RefreshCw className="w-3.5 h-3.5" />New link</Button>
+      <Button variant="outline" size="sm" className={action} disabled={busy || disabled} onClick={() => void act(() => sendInvitation(applicant, onChanged))}><Mail className="w-3.5 h-3.5" />{applicant.invited_at ? 'Send invitation again' : 'Send invitation'}</Button>
+    </div>
+    {link && <Input readOnly aria-label={`Personal link for ${applicant.name}`} value={link} onFocus={e => e.target.select()} />}
+  </div>;
+}
+
 export default function FactFind() {
-  const { effectiveBrokerId, isPreviewMode } = useAuth(); const navigate = useNavigate();
-  const [items, setItems] = useState<Find[]>([]); const [leads, setLeads] = useState<{ id: string; first_name: string; last_name: string }[]>([]); const [deal, setDeal] = useState(''); const [selected, setSelected] = useState<string>(); const [query, setQuery] = useState(''); const [busy, setBusy] = useState(false); const [loading, setLoading] = useState(true);
-    const load = async (quiet = false) => {
+  const { effectiveBrokerId, isPreviewMode } = useAuth(); const navigate = useNavigate(); const [params, setParams] = useSearchParams();
+  const [items, setItems] = useState<FactFindRow[]>([]); const [leads, setLeads] = useState<{ id: string; first_name: string; last_name: string }[]>([]);
+  const [deal, setDeal] = useState(''); const [query, setQuery] = useState(''); const [filter, setFilter] = useState<Filter>('all'); const [busy, setBusy] = useState(false); const [loading, setLoading] = useState(true);
+  const selected = params.get('id') ?? undefined;
+  const open = (id?: string) => { const next = new URLSearchParams(params); if (id) next.set('id', id); else next.delete('id'); setParams(next); window.scrollTo({ top: 0 }); };
+  const load = async (quiet = false) => {
     if (!effectiveBrokerId || isPreviewMode) { setLoading(false); return; }
     const [finds, clients] = await Promise.all([supabase.from('fact_finds').select(FACT_FIND_SELECT).order('created_at', { ascending: false }), supabase.from('leads').select('id,first_name,last_name').order('first_name')]);
     // A failed background refresh keeps what is on screen rather than emptying the list.
-    if (finds.error || clients.error) { if (!quiet) toast.error('Could not load Fact Find. Please try again.'); setLoading(false); if (quiet) return; }
-    setItems((finds.data ?? []) as unknown as Find[]); setLeads(clients.data ?? []);
+    if (finds.error || clients.error) { if (!quiet) toast.error('Could not load Fact Finds. Please try again.'); setLoading(false); if (quiet) return; }
+    setItems((finds.data ?? []) as unknown as FactFindRow[]); setLeads(clients.data ?? []);
     setLoading(false);
   };
-  useEffect(() => { void load(); }, [effectiveBrokerId, isPreviewMode]);
+  useEffect(() => { void load(); }, [effectiveBrokerId, isPreviewMode]); // eslint-disable-line react-hooks/exhaustive-deps
   useFactFindAutoRefresh(() => load(true), !!effectiveBrokerId && !isPreviewMode);
   const run = async (action: () => Promise<void>) => { setBusy(true); try { await action(); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); } };
+  const counts = useMemo(() => Object.fromEntries(FILTERS.map(([key]) => [key, items.filter(item => matches(item, key)).length])) as Record<Filter, number>, [items]);
+  const text = query.trim().toLowerCase();
+  const visible = items.filter(item => matches(item, filter) && (!text || findName(item).toLowerCase().includes(text) || item.fact_find_applicants.some(a => a.name.toLowerCase().includes(text))));
   const current = items.find(item => item.id === selected);
-  return <div className="min-h-screen bg-background"><AppHeader/><div className="flex"><div className="hidden lg:block"><AppSideNav/></div><main className="min-w-0 flex-1 px-4 py-6 md:p-8 space-y-7">
-    <header className="flex justify-between items-start flex-wrap gap-4"><div className="space-y-2"><h1 className="text-3xl font-semibold flex gap-3 items-center"><ClipboardCheck className="w-7 h-7 text-primary"/>Fact Find</h1><p className="text-sm text-muted-foreground">Client fact finds, personal links, signatures and documents</p></div><div className="flex gap-2 flex-wrap"><Button variant="outline" onClick={() => navigate('/fact-find/preview')}><ExternalLink className="w-4 h-4 mr-2"/>Client preview</Button><Button variant="ghost" size="icon" title="Refresh fact finds" onClick={() => void load()}><RefreshCw className="w-4 h-4"/></Button></div></header>
-    <section className="flex flex-wrap items-center gap-3 border-y border-border py-5"><Select value={deal} onValueChange={setDeal}><SelectTrigger className="w-full sm:w-80"><SelectValue placeholder="Choose a client deal"/></SelectTrigger><SelectContent>{leads.map(lead => <SelectItem key={lead.id} value={lead.id}>{lead.first_name} {lead.last_name}</SelectItem>)}</SelectContent></Select><Button disabled={!deal || busy || isPreviewMode} onClick={() => void run(async () => { const result = await factFindCall({ action: 'create', deal_id: deal }); await load(); setSelected(result.id); })}><Plus className="w-4 h-4 mr-2"/>Create fact find</Button></section>
-    <div className="grid lg:grid-cols-[320px_minmax(0,1fr)] gap-8"><section className="space-y-4"><Input placeholder="Search fact finds…" value={query} onChange={e => setQuery(e.target.value)}/>{loading ? <p className="text-muted-foreground">Loading…</p> : items.filter(item => item.fact_find_applicants.some(a => a.name.toLowerCase().includes(query.toLowerCase()))).map(item => <Button key={item.id} variant={selected === item.id ? 'secondary' : 'ghost'} className="w-full min-h-20 h-auto justify-between text-left whitespace-normal" onClick={() => setSelected(item.id)}><span><span className="block font-medium">{item.fact_find_applicants.find(a => a.display_order === 0)?.name}</span><span className="block text-xs text-muted-foreground mt-2">{[STATUS_LABEL[factFindOverview(item).status], factFindOverview(item).label].filter(Boolean).join(' · ')}</span>{factFindDocumentsLine(item) && <span className="block text-xs text-muted-foreground mt-1">{factFindDocumentsLine(item)}</span>}</span><ChevronRight className="w-4 h-4 shrink-0"/></Button>)}{!loading && !items.length && <p className="text-sm text-muted-foreground py-8">No fact finds yet.</p>}</section>
-    <section className="space-y-6 min-w-0">{current ? <><div className="flex items-center gap-3"><h2 className="text-sm text-muted-foreground">Fact find status</h2><FactFindStatusBadge status={factFindOverview(current).status} />{factFindOverview(current).label && <span className="text-sm text-muted-foreground" data-testid="applicants-signed">{factFindOverview(current).label}</span>}</div><CombinedPosition find={current} />{[...current.fact_find_applicants].sort((a, b) => a.display_order - b.display_order).map(applicant => <FactFindApplicantPanel key={applicant.id} applicant={applicant} purpose={current.doc_purpose} enteredByName={current.fact_find_applicants.find(other => other.id === applicant.entered_by_applicant_id)?.name} onChanged={() => load()} disabled={busy} />)}<AddCoApplicant findId={current.id} disabled={busy || isPreviewMode} onAdded={() => load()} /></> : <div className="py-12 text-muted-foreground text-sm">Select a fact find to see its status, personal links and answers.</div>}</section></div>
+  const reload = () => load();
+
+  return <div className="min-h-screen bg-background"><AppHeader/><div className="flex"><div className="hidden lg:block"><AppSideNav/></div><main className="ff-paper min-w-0 flex-1 min-h-screen px-4 py-6 md:p-8">
+    {selected ? <div className="max-w-4xl space-y-6" data-testid="fact-find-detail">
+      <Button variant="ghost" className="h-11 gap-2 -ml-3" onClick={() => open()}><ArrowLeft className="w-4 h-4" />All fact finds</Button>
+      {!current ? <p className="text-muted-foreground">{loading ? 'Loading…' : 'This fact find could not be found.'}</p> : <>
+        <header className="space-y-4">
+          <p className="ff-eyebrow">Fact find</p>
+          <div className="flex flex-wrap items-center gap-3"><h1 className="text-3xl leading-tight break-words min-w-0">{findName(current)}</h1><FactFindStatusBadge status={factFindOverview(current).status} />{factFindOverview(current).label && <span className="text-sm text-muted-foreground" data-testid="applicants-signed">{factFindOverview(current).label}</span>}</div>
+          <p className="text-sm text-muted-foreground">{[purposeLabel(current.doc_purpose), `${factFindPercent(current)}% complete`, daysSince(lastActivity(current)), `Created ${shortDate(current.created_at)}`].filter(Boolean).join(' · ')}</p>
+          <Pipeline stages={BROKER_STAGES} current={brokerStage(current)} label="Fact find progress" />
+        </header>
+        <CombinedPosition find={current} />
+        {ordered(current).map(applicant => <FactFindApplicantPanel key={applicant.id} applicant={applicant} purpose={current.doc_purpose} enteredByName={current.fact_find_applicants.find(other => other.id === applicant.entered_by_applicant_id)?.name} onChanged={reload} disabled={busy} />)}
+        <AddCoApplicant findId={current.id} disabled={busy || isPreviewMode} onAdded={reload} />
+        <section className="ff-card p-5 space-y-3" aria-label="Audit trail" data-testid="audit-trail">
+          <h2 className="text-lg font-semibold">Audit trail</h2>
+          <ol>{auditTrail(current).map((event, i) => <li key={`${event.at}-${i}`} data-kind={event.kind} className="flex flex-col sm:flex-row sm:gap-4 border-b border-border last:border-b-0 py-2.5 text-sm"><time className="text-muted-foreground tabular-nums sm:w-44 shrink-0" dateTime={event.at}>{new Date(event.at).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })}</time><span className="break-words min-w-0">{event.text}</span></li>)}</ol>
+          <p className="text-xs text-muted-foreground">Read from the saved records. Files a client removed and invitations sent before 11 Dec 2026 (other than the latest) are not listed.</p>
+        </section>
+      </>}
+    </div> : <div className="space-y-6 max-w-5xl">
+      <header className="flex justify-between items-start flex-wrap gap-4"><div className="space-y-2"><p className="ff-eyebrow">Broker</p><h1 className="text-3xl flex gap-3 items-center"><ClipboardCheck className="w-7 h-7 text-primary"/>Fact Finds</h1><p className="text-sm text-muted-foreground">Every live fact find: status, documents, what you’re waiting on and each client’s personal link.</p></div><div className="flex gap-2 flex-wrap"><Button variant="outline" className="h-11" onClick={() => navigate('/fact-find/preview')}><ExternalLink className="w-4 h-4 mr-2"/>Client preview</Button><Button variant="ghost" size="icon" className="h-11 w-11" title="Refresh fact finds" aria-label="Refresh fact finds" onClick={() => void load()}><RefreshCw className="w-4 h-4"/></Button></div></header>
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2" role="group" aria-label="Filter by status">{FILTERS.map(([key, label]) => <button key={key} type="button" aria-pressed={filter === key} data-testid={`count-${key}`} onClick={() => setFilter(key)} className={`ff-card min-h-[72px] p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${filter === key ? '!border-foreground shadow-[inset_0_-3px_0_hsl(var(--primary))]' : 'hover:bg-muted'} ${key === 'all' ? 'col-span-2 sm:col-span-1' : ''}`}><span className="ff-head block text-2xl font-bold tabular-nums">{counts[key]}</span><span className="block text-xs text-muted-foreground">{label}</span></button>)}</div>
+      <div className="relative"><Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden /><Input className="h-11 pl-9" aria-label="Search by client name" placeholder="Search by client name…" value={query} onChange={e => setQuery(e.target.value)} /></div>
+      <section className="ff-card divide-y divide-border" aria-label="Fact finds">
+        {loading ? <p className="p-5 text-muted-foreground">Loading…</p> : !visible.length ? <p className="p-5 text-muted-foreground" data-testid="no-fact-finds">{items.length ? 'No fact finds match this search or filter.' : 'No fact finds yet. Choose a client deal below to create the first one.'}</p>
+          : visible.map(item => { const overview = factFindOverview(item); const pct = factFindPercent(item); const people = ordered(item); const signedAt = overview.status === 'signed' ? people.map(a => a.signed_at ?? '').sort().at(-1) : null;
+            return <article key={item.id} data-testid="fact-find-row" className="p-4 sm:p-5 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-semibold break-words min-w-0"><button type="button" className="text-left hover:underline underline-offset-4" onClick={() => open(item.id)}>{findName(item)}</button></h2><FactFindStatusBadge status={overview.status} />{signedAt && <span className="text-xs text-muted-foreground">Signed {shortDate(signedAt)}</span>}{overview.label && <span className="text-xs text-muted-foreground">{overview.label}</span>}</div>
+                  <p className="text-xs text-muted-foreground" data-testid="row-meta">{[purposeLabel(item.doc_purpose), `${pct}% complete`, daysSince(lastActivity(item)), `Created ${shortDate(item.created_at)}`].filter(Boolean).join(' · ')}</p>
+                </div>
+                <Button variant="outline" size="sm" className="h-11 sm:h-9 shrink-0 gap-1" onClick={() => open(item.id)}>Open<ChevronRight className="w-4 h-4" /></Button>
+              </div>
+              <div className="h-1.5 rounded-full bg-muted overflow-hidden" role="progressbar" aria-label={`${findName(item)} progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}><div className="h-full bg-primary transition-all" style={{ width: `${pct}%` }} /></div>
+              {people.map(applicant => <ApplicantLine key={applicant.id} applicant={applicant} purpose={item.doc_purpose} disabled={busy} onChanged={reload} />)}
+              <AddCoApplicant findId={item.id} disabled={busy || isPreviewMode} onAdded={reload} />
+            </article>; })}
+      </section>
+      <section className="ff-card p-4 sm:p-5 space-y-3" aria-label="Create a fact find"><h2 className="text-base font-semibold">Start a new fact find</h2><div className="flex flex-wrap items-center gap-3"><Select value={deal} onValueChange={setDeal}><SelectTrigger className="w-full sm:w-80 h-11"><SelectValue placeholder="Choose a client deal"/></SelectTrigger><SelectContent>{leads.map(lead => <SelectItem key={lead.id} value={lead.id}>{lead.first_name} {lead.last_name}</SelectItem>)}</SelectContent></Select><Button className="h-11" disabled={!deal || busy || isPreviewMode} onClick={() => void run(async () => { const result = await factFindCall({ action: 'create', deal_id: deal }); await load(); open(result.id); })}><Plus className="w-4 h-4 mr-2"/>Create fact find</Button></div></section>
+    </div>}
   </main></div></div>;
 }

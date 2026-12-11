@@ -8,6 +8,7 @@ import { factFindCall, type FactFindAnswers, type FactFindError, type FactFindTe
 import { CONSENT_VERSION, consentIntro, consentProblems, consentText } from '../../supabase/functions/_shared/factFindRules';
 import { LAST_STEP, STEP_TITLES, firstIncompleteStep, jointProblems, partnerFields, stepIssues, sydneyToday } from '../../supabase/functions/_shared/factFindAnswers';
 import { AboutStep, AddressStep, CheckRow, DependantsStep, EmploymentStep, InvalidFields, PositionStep, ReviewStep } from '@/components/standalone-fact-find/FactFindSteps';
+import { Pipeline } from '@/components/standalone-fact-find/FactFindLook';
 import { EMPTY_DOCS, FactFindDocuments } from '@/components/standalone-fact-find/FactFindDocuments';
 import { JointStep, PartnerFlag, SharedPosition, TeamStatus } from '@/components/standalone-fact-find/FactFindJoint';
 import type { DocState } from '../../supabase/functions/_shared/factFindDocuments';
@@ -35,6 +36,9 @@ function demoTeam(asPartner: boolean): FactFindTeam {
 }
 
 // Screens in order. Each belongs to one saved step; the co-applicant screens appear only when they apply.
+/** The journey shown in the pipeline pills, documents included, so clients see the whole path from the start. */
+export const JOURNEY = ['Consent', 'About you', 'Address', 'Income', 'Dependants', 'Position', 'Sign', 'Documents'] as const;
+const journeyStage = (screen: string) => screen === 'privacy' ? 0 : screen === 'about' || screen === 'joint' ? 1 : screen === 'address' ? 2 : screen === 'employment' ? 3 : screen === 'position' ? 5 : screen === 'review' ? 6 : 4;
 const SCREEN_STEP: Record<string, number> = { privacy: 0, about: 1, joint: 1, address: 2, employment: 3, dependants: 4, p_about: 4, p_address: 4, p_employment: 4, p_dependants: 4, position: 5, review: 6 };
 const EDIT_SCREEN: Record<number, string> = { 1: 'about', 2: 'address', 3: 'employment', 4: 'dependants', 5: 'position' };
 const screensFor = (team: FactFindTeam, answers: FactFindAnswers) => ['privacy', 'about', ...(team.primary ? ['joint'] : []), 'address', 'employment', 'dependants', ...(team.primary && answers.joint === 'enter' && team.partner?.editable ? ['p_about', 'p_address', 'p_employment', 'p_dependants'] : []), 'position', 'review'];
@@ -215,8 +219,8 @@ export default function FactFindClient() {
   const restartDemo = () => { sessionStorage.removeItem(PRIMARY_KEY); sessionStorage.removeItem(PARTNER_KEY); window.location.assign('/fact-find/preview'); };
 
   const invalid = useMemo(() => new Set(problems.flatMap(problem => problem.field ? [problem.field] : [])), [problems]);
-  if (loading) return <main className="min-h-dvh grid place-items-center bg-background"><Loader2 className="w-6 h-6 animate-spin text-primary" aria-label="Loading fact find" /></main>;
-  if (error) return <main className="min-h-dvh grid place-items-center bg-background p-6"><div className="max-w-sm text-center space-y-4"><LockKeyhole className="w-9 h-9 mx-auto text-muted-foreground"/><h1 className="text-2xl font-semibold">Unable to open your fact find</h1><p className="text-muted-foreground">{error}</p></div></main>;
+  if (loading) return <main className="ff-paper min-h-dvh grid place-items-center"><Loader2 className="w-6 h-6 animate-spin text-primary" aria-label="Loading fact find" /></main>;
+  if (error) return <main className="ff-paper min-h-dvh grid place-items-center p-6"><div className="max-w-sm text-center space-y-4"><LockKeyhole className="w-9 h-9 mx-auto text-muted-foreground"/><h1 className="text-2xl font-semibold">Unable to open your fact find</h1><p className="text-muted-foreground">{error}</p></div></main>;
   // Once signed, the same link continues into (and resumes at) the document stage.
   if (signed) return <FactFindDocuments demo={demo} token={token} answers={answers} signed={signed} business={business} initial={docs} team={team.team} onRestartDemo={restartDemo}
     onPartnerLink={team.primary && team.partner && !team.partner.signed ? partnerLink : undefined} onDemoChange={next => merge(KEY, { documents: next })} />;
@@ -227,10 +231,10 @@ export default function FactFindClient() {
   const partnerFirst = team.partner?.name.trim().split(' ')[0] || 'your co-applicant';
   const partnerProps = { answers: partnerAnswers, change: changePartner, today, forName: partnerFirst };
   const reviewFlag = team.entered_by ? <PartnerFlag by={team.entered_by} /> : undefined;
-  return <InvalidFields.Provider value={invalid}><main className="min-h-dvh bg-background font-[Poppins,sans-serif] text-foreground pb-56">
+  return <InvalidFields.Provider value={invalid}><main className="ff-paper min-h-dvh font-[Poppins,sans-serif] pb-56">
     <header className="max-w-xl mx-auto px-6 pt-5 space-y-4">
-      <div className="flex items-center justify-between h-11"><Button variant="ghost" size="icon" aria-label="Back" disabled={index === 0 || busy} onClick={() => void go(screens[index - 1])}><ArrowLeft className="w-5 h-5"/></Button><span className="text-sm font-medium">Fact Find</span><span className="w-11 text-right text-xs text-muted-foreground">{index + 1} / {screens.length}</span></div>
-      <div className="h-1 rounded-full bg-muted overflow-hidden" role="progressbar" aria-valuenow={Math.round(index / screens.length * 100)} aria-valuemin={0} aria-valuemax={100}><div className="h-full bg-primary transition-all" style={{ width: `${index / screens.length * 100}%` }}/></div>
+      <div className="flex items-center justify-between h-11"><Button variant="ghost" size="icon" className="h-11 w-11" aria-label="Back" disabled={index === 0 || busy} onClick={() => void go(screens[index - 1])}><ArrowLeft className="w-5 h-5"/></Button><span className="ff-head text-sm font-bold tracking-wide uppercase">Fact Find</span><span className="w-11 text-right text-xs text-muted-foreground">{index + 1} / {screens.length}</span></div>
+      <Pipeline stages={JOURNEY} current={journeyStage(screen)} label="Your progress" />
       <div className="flex justify-between gap-3 text-xs text-muted-foreground"><span>{demo ? `Test preview${asPartner ? ' · co-applicant' : ''} · nothing is saved to a client` : business}</span><span role="status" className="flex gap-1 items-center shrink-0">{saveError ? 'Not saved' : saved ? <><Check className="w-3 h-3"/>Saved</> : 'Saving…'}</span></div>
     </header>
     <section className="max-w-xl mx-auto px-6 pt-6 sm:pt-16 space-y-8">
@@ -239,7 +243,7 @@ export default function FactFindClient() {
       {screen === 'privacy' ? <>
         {/* Phones skip the icon so the consent box is on screen without scrolling. */}
         <div className="hidden sm:inline-flex bg-primary/10 text-primary p-3 rounded-lg"><ShieldCheck className="w-7 h-7"/></div>
-        <div className="space-y-3"><p className="text-sm text-muted-foreground">Before we begin</p><h1 className="text-3xl font-semibold leading-tight">Your information.<br/>Your permission.</h1><p className="text-sm text-muted-foreground leading-7">{consentIntro(business)}</p></div>
+        <div className="space-y-3"><p className="ff-eyebrow !text-primary">Before we begin</p><h1 className="text-3xl font-semibold leading-tight">Your information.<br/>Your permission.</h1><p className="text-sm text-muted-foreground leading-7">{consentIntro(business)}</p></div>
         <CheckRow field="privacy" checked={consented || (answers.privacy ?? false)} disabled={consented} onChange={v => change({ privacy: v })}>{consentText(business)}</CheckRow>
         <div className="space-y-2"><Label htmlFor="typed_name" className={invalid.has('typed_name') ? 'text-destructive' : ''}>Your full name</Label><Input id="typed_name" autoComplete="name" placeholder="Type your full name" aria-invalid={invalid.has('typed_name') || undefined} className={`h-14 text-base ${invalid.has('typed_name') ? 'border-destructive bg-destructive/5' : ''}`} maxLength={200} value={answers.typed_name ?? ''} disabled={consented} onChange={e => change({ typed_name: e.target.value })}/><p className="text-xs text-muted-foreground">Typing your name acts as your signature.</p></div>
       </> : screen === 'about' ? <AboutStep {...stepProps} />
@@ -253,11 +257,11 @@ export default function FactFindClient() {
         : screen === 'p_dependants' ? <DependantsStep {...partnerProps} />
         : screen === 'position' ? <><SharedPosition shared={team.shared} own={answers} /><PositionStep {...stepProps} /></>
         : <><ReviewStep {...stepProps} onEdit={edit} flag={reviewFlag} />
-          {team.primary && team.partner && !team.partner.signed && <div className="rounded-xl border border-border bg-muted/40 p-4 space-y-2 text-sm" data-testid="partner-pending"><p className="font-medium">{team.partner.name} — {team.partner.mode === 'enter' ? 'awaiting partner review' : 'signs separately'}</p><p className="text-muted-foreground">You’re signing your own answers only. {partnerFirst} must open their own link, {team.partner.mode === 'enter' ? 'review what you entered, ' : ''}and sign personally before your application counts as complete.</p></div>}
+          {team.primary && team.partner && !team.partner.signed && <div className="rounded-xl border border-border bg-card p-4 space-y-2 text-sm" data-testid="partner-pending"><p className="font-medium">{team.partner.name} — {team.partner.mode === 'enter' ? 'awaiting partner review' : 'signs separately'}</p><p className="text-muted-foreground">You’re signing your own answers only. {partnerFirst} must open their own link, {team.partner.mode === 'enter' ? 'review what you entered, ' : ''}and sign personally before your application counts as complete.</p></div>}
           <TeamStatus team={team.team} /></>}
       {problems.length > 1 && <div data-testid="problems" className="rounded-lg bg-destructive/5 border border-destructive/20 p-4 text-sm text-destructive space-y-1"><p className="font-medium">Still to finish on this screen:</p><ul className="list-disc pl-5 space-y-1">{problems.map(problem => <li key={problem.text}>{problem.text}</li>)}</ul></div>}
     </section>
-    <footer className="fixed bottom-0 inset-x-0 bg-background border-t border-border"><div className="max-w-xl mx-auto px-6 pt-4 pb-[max(20px,env(safe-area-inset-bottom))]">
+    <footer className="fixed bottom-0 inset-x-0 bg-card border-t border-border"><div className="max-w-xl mx-auto px-6 pt-4 pb-[max(20px,env(safe-area-inset-bottom))]">
       {/* What is missing sits directly above the button, so it can never be hidden behind this footer. */}
       {problems.length > 0 && <p role="alert" data-testid="missing" className="mb-3 text-sm font-medium text-destructive">{problems[0].text}{more > 0 ? ` (and ${more} more — highlighted in red)` : ''}</p>}
       {saveError && <div role="alert" className="mb-3 flex items-center justify-between gap-3 text-sm text-destructive"><p>{saveError}</p><Button variant="outline" size="sm" className="h-11 shrink-0" disabled={busy} onClick={() => void (screen.startsWith('p_') ? savePartner() : save())}>Try again</Button></div>}

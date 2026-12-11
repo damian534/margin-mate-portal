@@ -2,7 +2,7 @@
 @tailwind components;
 @tailwind utilities;
 
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&family=Poppins:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&family=Poppins:wght@300;400;500;600;700&display=swap');
 
 @layer base {
   :root {
@@ -104,3 +104,31 @@
   }
 }
 
+
+/* Fact find look: warm paper, white 8px cards, red accent and Archivo headlines. Scoped to the Fact Finds
+   section and the client fact-find screens, so the rest of Connect keeps its own look. */
+.ff-paper {
+  --background: 60 23% 97.5%;
+  --card: 0 0% 100%;
+  --popover: 0 0% 100%;
+  --border: 45 19% 87.5%;
+  --input: 45 19% 82%;
+  --muted: 48 20% 93.5%;
+  --muted-foreground: 40 6% 38%;
+  --secondary: 48 20% 93.5%;
+  --primary: 3.2 79.1% 53.1%;
+  --ring: 3.2 79.1% 53.1%;
+  --radius: 0.5rem;
+  --ff-ink: 0 0% 7%;
+  background-color: hsl(var(--background));
+  color: hsl(var(--foreground));
+  overflow-x: clip;
+}
+.ff-paper h1, .ff-paper h2, .ff-paper h3, .ff-paper .ff-head { font-family: 'Archivo', 'Poppins', system-ui, sans-serif; letter-spacing: -0.01em; }
+.ff-paper h1 { font-weight: 700; }
+.ff-paper .rounded-xl, .ff-paper .rounded-2xl, .ff-paper .rounded-lg { border-radius: 0.5rem; }
+.ff-paper input:not([type='file']), .ff-paper select, .ff-paper textarea { background-color: hsl(var(--card)); }
+.ff-card { background-color: hsl(var(--card)); border: 1px solid hsl(var(--border)); border-radius: 0.5rem; }
+.ff-eyebrow { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: hsl(var(--muted-foreground)); }
+.ff-glance { background-color: hsl(0 0% 7%); color: hsl(0 0% 100%); border-radius: 0.5rem; }
+.ff-glance > div { border-color: hsl(0 0% 100% / 0.2); }

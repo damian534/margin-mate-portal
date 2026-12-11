@@ -1,0 +1,107 @@
+// Pure helpers behind the broker Fact Finds list, detail and deal card: link state, document states,
+// overall progress and the audit trail are all derived from saved records, never stored separately.
+import { LAST_STEP, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
+import { documentChecklist, documentProgress, itemState, stateWaiting, type DocItem, type DocStateKey, type DocUpload } from '../../supabase/functions/_shared/factFindDocuments';
+
+export type FactFindLinkRow = { id: string; created_at: string; expires_at: string; revoked_at: string | null; sent_to: string | null };
+export type FactFindFileRow = { id: string; file_name: string; file_path?: string; uploaded_at: string };
+export type FactFindRequestRow = { id?: string; name?: string; fact_find_item: string | null; status: string; rejection_reason?: string | null; reviewed_at?: string | null; superseded_at?: string | null; document_request_files: FactFindFileRow[] };
+export type FactFindApplicantRow = {
+  id: string; name: string; display_order: number; current_step: number; revision: number; answers: FactFindAnswers; updated_at?: string | null;
+  signed_at: string | null; signature_name: string | null; declaration_text: string | null; signature_ip: string | null;
+  added_by_applicant_id?: string | null; entered_by_applicant_id?: string | null; partner_entered_at?: string | null;
+  email?: string | null; invited_at?: string | null; invited_to?: string | null; pack_path?: string | null; pack_generated_at?: string | null;
+  doc_id_type?: string | null; doc_waived?: Record<string, { at?: string } | unknown> | null;
+  document_requests?: FactFindRequestRow[]; fact_find_links?: FactFindLinkRow[];
+  fact_find_consents: { typed_name: string; accepted_at: string; ip: string | null; privacy_version: string; privacy_text: string; user_agent: string }[];
+};
+export type FactFindRow = { id: string; deal_id: string; status: string; progress_pct: number; created_at?: string; doc_purpose?: string | null; leads?: { first_name: string | null; last_name: string | null; opportunity_name?: string | null } | null; fact_find_applicants: FactFindApplicantRow[] };
+export const FACT_FIND_SELECT = '*,leads(first_name,last_name,opportunity_name),fact_find_applicants(*,fact_find_consents(*),fact_find_links(id,created_at,expires_at,revoked_at,sent_to),document_requests(id,name,fact_find_item,status,rejection_reason,reviewed_at,superseded_at,document_request_files(id,file_name,file_path,uploaded_at)))';
+
+export const consentsOf = (applicant: FactFindApplicantRow) => Array.isArray(applicant.fact_find_consents) ? applicant.fact_find_consents : applicant.fact_find_consents ? [applicant.fact_find_consents as never] : [];
+export const applicantUploads = (applicant: FactFindApplicantRow): DocUpload[] => (applicant.document_requests ?? []).map(row => ({ item: row.fact_find_item, status: row.status, rejection_reason: row.rejection_reason, files: row.document_request_files ?? [] }));
+/** The client counts as asked once a link has been issued for them or an invitation emailed. */
+export const applicantRequested = (applicant: FactFindApplicantRow) => !!applicant.invited_at || (applicant.fact_find_links ?? []).length > 0;
+
+export type DocLine = { item: DocItem; state: DocStateKey; files: FactFindFileRow[]; reason?: string | null };
+/** One applicant's checklist with a state per item, or null until they have signed and a purpose is chosen. */
+export function applicantDocuments(applicant: FactFindApplicantRow, purpose?: string | null) {
+  if (!applicant.signed_at) return null;
+  const items = documentChecklist(purpose, applicant.doc_id_type, applicant.answers);
+  if (!items) return null;
+  const uploads = applicantUploads(applicant); const requested = applicantRequested(applicant);
+  const lines: DocLine[] = items.map(item => {
+    const upload = uploads.find(u => u.item === item.key);
+    return { item, state: item.placeholder ? (requested ? 'requested' : 'needed') : itemState(item.key, uploads, { waived: applicant.doc_waived, requested }), files: (upload?.files ?? []) as FactFindFileRow[], reason: upload?.rejection_reason };
+  });
+  // Optional items (asked only if they apply) are never waited on.
+  return { ...documentProgress(items, uploads, applicant.doc_waived), lines, waiting: lines.filter(line => !line.item.optional && stateWaiting(line.state)) };
+}
+
+export type LinkState = { state: 'none' | 'active' | 'expired' | 'cancelled'; reissued: boolean; expires: string | null; label: string };
+const day = (iso: string) => new Date(iso).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
+/** Whether the applicant currently holds a working personal link, and whether an earlier one was replaced. */
+export function linkState(links: FactFindLinkRow[] | undefined, now = Date.now()): LinkState {
+  const all = links ?? []; const reissued = all.some(link => link.revoked_at);
+  const live = all.filter(link => !link.revoked_at && new Date(link.expires_at).getTime() > now);
+  if (live.length) { const expires = live.map(link => link.expires_at).sort().at(-1)!; return { state: 'active', reissued, expires, label: `${reissued ? 'Reissued · active' : 'Active'} · expires ${day(expires)}` }; }
+  if (!all.length) return { state: 'none', reissued: false, expires: null, label: 'No link issued yet' };
+  const lapsed = all.filter(link => !link.revoked_at).map(link => link.expires_at).sort().at(-1);
+  return lapsed ? { state: 'expired', reissued, expires: lapsed, label: `Expired ${day(lapsed)}` } : { state: 'cancelled', reissued, expires: null, label: 'Cancelled — issue a new link' };
+}
+
+/** Overall progress: answering the fact find is the first half, collecting documents the second, averaged across applicants. */
+export function factFindPercent(find: FactFindRow) {
+  const parts = find.fact_find_applicants.map(applicant => {
+    if (!applicant.signed_at) return 50 * Math.min(applicant.current_step, LAST_STEP) / LAST_STEP * (consentsOf(applicant).length ? 1 : 0);
+    const documents = applicantDocuments(applicant, find.doc_purpose);
+    return 50 + (documents && documents.total ? 50 * documents.complete / documents.total : 0);
+  });
+  return parts.length ? Math.round(parts.reduce((sum, part) => sum + part, 0) / parts.length) : 0;
+}
+/** True once someone has signed but something on their checklist is still outstanding (or not yet started). */
+export function awaitingDocuments(find: FactFindRow) {
+  return find.fact_find_applicants.some(applicant => { if (!applicant.signed_at) return false; const documents = applicantDocuments(applicant, find.doc_purpose); return !documents || documents.complete < documents.total; });
+}
+
+export type AuditEvent = { at: string; text: string; kind: 'created' | 'link' | 'invite' | 'consent' | 'signed' | 'upload' | 'review' };
+/** Everything that has happened on a fact find, newest first, read from the saved records themselves. */
+export function auditTrail(find: FactFindRow): AuditEvent[] {
+  const events: AuditEvent[] = []; const many = find.fact_find_applicants.length > 1;
+  if (find.created_at) events.push({ at: find.created_at, kind: 'created', text: 'Fact find created' });
+  for (const applicant of find.fact_find_applicants) {
+    const who = many ? ` — ${applicant.name}` : ''; const links = applicant.fact_find_links ?? [];
+    for (const link of links) {
+      const made = new Date(link.created_at).getTime();
+      const replaced = links.some(other => other.id !== link.id && other.revoked_at && Math.abs(new Date(other.revoked_at).getTime() - made) < 15_000);
+      events.push(link.sent_to ? { at: link.created_at, kind: 'invite', text: `Invitation emailed to ${link.sent_to}${who}` }
+        : { at: link.created_at, kind: 'link', text: `${replaced ? 'New link issued — earlier links cancelled' : 'Personal link issued'}${who}` });
+    }
+    // Invitations sent before each one was recorded on its link: only the latest is known.
+    if (applicant.invited_at && !links.some(link => link.sent_to && Math.abs(new Date(link.created_at).getTime() - new Date(applicant.invited_at!).getTime()) < 120_000))
+      events.push({ at: applicant.invited_at, kind: 'invite', text: `Invitation emailed to ${applicant.invited_to ?? 'the client'}${who}` });
+    for (const consent of consentsOf(applicant)) events.push({ at: consent.accepted_at, kind: 'consent', text: `Consent given by ${consent.typed_name}` });
+    if (applicant.partner_entered_at) events.push({ at: applicant.partner_entered_at, kind: 'consent', text: `Details entered by their partner${who}` });
+    if (applicant.signed_at) events.push({ at: applicant.signed_at, kind: 'signed', text: `Signed by ${applicant.signature_name ?? applicant.name}` });
+    if (applicant.pack_generated_at) events.push({ at: applicant.pack_generated_at, kind: 'signed', text: `Answer pack (PDF) created${who}` });
+    for (const request of applicant.document_requests ?? []) {
+      const name = (request.name ?? 'Document').trim();
+      for (const file of request.document_request_files ?? []) events.push({ at: file.uploaded_at, kind: 'upload', text: `Document uploaded: ${name} (${file.file_name})${who}` });
+      if (request.reviewed_at && (request.status === 'approved' || request.status === 'rejected')) events.push({ at: request.reviewed_at, kind: 'review', text: `${request.status === 'approved' ? 'Checked OK' : 'Flagged'}: ${name}${request.status === 'rejected' && request.rejection_reason ? ` — ${request.rejection_reason}` : ''}${who}` });
+    }
+    const items = documentChecklist(find.doc_purpose, applicant.doc_id_type, applicant.answers) ?? [];
+    for (const [key, entry] of Object.entries(applicant.doc_waived ?? {})) { const at = (entry as { at?: string } | null)?.at; if (at) events.push({ at, kind: 'review', text: `Waived: ${items.find(item => item.key === key)?.name ?? key}${who}` }); }
+  }
+  return events.sort((a, b) => b.at.localeCompare(a.at));
+}
+/** The most recent thing that happened, including a client saving answers. */
+export function lastActivity(find: FactFindRow) {
+  const times = [...auditTrail(find).map(event => event.at), ...find.fact_find_applicants.flatMap(applicant => applicant.updated_at ? [applicant.updated_at] : [])].map(at => new Date(at).getTime());
+  return times.length ? new Date(Math.max(...times)).toISOString() : null;
+}
+export function daysSince(iso: string | null, now = Date.now()) {
+  if (!iso) return '';
+  const days = Math.floor((now - new Date(iso).getTime()) / 86_400_000);
+  return days <= 0 ? 'Active today' : days === 1 ? 'Active yesterday' : `Active ${days} days ago`;
+}
+export const findName = (find: FactFindRow) => find.leads?.opportunity_name?.trim() || `${find.leads?.first_name ?? ''} ${find.leads?.last_name ?? ''}`.trim() || find.fact_find_applicants.find(a => a.display_order === 0)?.name || 'Fact find';

@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
-import { BUSINESS_STRUCTURES, JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, assetLoans, bankAccounts, labelOf, liabilityKind, liabilityType, loanAnswer, monthLabel, positionTotals, runsBusiness, type FactFindAnswers } from '../../../supabase/functions/_shared/factFindAnswers';
+import { BUSINESS_STRUCTURES, JOB_TYPES, LIVING, MARITAL, labelOf, monthLabel, runsBusiness, type FactFindAnswers } from '../../../supabase/functions/_shared/factFindAnswers';
 
-export const money = (value?: number | null) => (value ?? 0).toLocaleString('en-AU', { style: 'currency', currency: 'AUD', maximumFractionDigits: 0 });
+import { PositionStatement, money } from './FactFindLook';
+export { money };
 const date = (value?: string) => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? value!.split('-').reverse().join('/') : '—';
 
 function Section({ title, step, onEdit, flag, children }: { title: string; step: number; onEdit?: (step: number) => void; flag?: ReactNode; children: ReactNode }) {
@@ -16,7 +17,6 @@ const Item = ({ title, lines }: { title: string; lines: (string | false | null |
 
 /** Read-only summary of a client's fact find answers; `onEdit` adds Edit links for the client review screen. */
 export function FactFindSummary({ answers: a, onEdit, flag }: { answers: FactFindAnswers; onEdit?: (step: number) => void; /** Marker shown on the sections another applicant may enter (everything except assets). */ flag?: ReactNode }) {
-  const totals = positionTotals(a);
   return <div className="space-y-5" data-testid="fact-find-summary">
     <Section title="About you" step={1} onEdit={onEdit} flag={flag}>
       <Row label="Full name" value={`${a.first_name ?? ''} ${a.last_name ?? ''}`.trim()} />
@@ -46,21 +46,7 @@ export function FactFindSummary({ answers: a, onEdit, flag }: { answers: FactFin
       {!!a.dependants && <Row label="Ages" value={(a.dependant_ages ?? []).map(age => age ?? '?').join(', ')} />}
     </Section>
     <Section title="Assets & liabilities" step={5} onEdit={onEdit}>
-      {(a.properties ?? []).map(p => <Item key={p.id} title={p.address} lines={[`Value ${money(p.value)} · ${loanAnswer(p) === 'yes' ? 'Has a loan' : 'No loan'}`]} />)}
-      {(a.super_balance ?? null) !== null && <Row label="Super" value={money(a.super_balance)} />}
-      {bankAccounts(a).map((x, i) => <Row key={x.id} label={x.institution || `Bank account ${i + 1}`} value={money(x.balance)} />)}
-      {(a.shares ?? []).map(x => <Row key={x.id} label={x.description || 'Shares / investments'} value={money(x.value)} />)}
-      {(a.home_contents ?? null) !== null && <Row label="Home contents" value={money(a.home_contents)} />}
-      {(a.other_assets ?? []).map(x => <Row key={x.id} label={x.description || 'Other asset'} value={money(x.value)} />)}
-      {(a.vehicles ?? []).map(v => <Item key={v.id} title={v.description || 'Vehicle'} lines={[`Value ${money(v.value)} · ${loanAnswer(v) === 'yes' ? 'Has a loan' : 'No loan'}`]} />)}
-      {assetLoans(a).map(l => <div key={l.id} data-testid="summary-linked-loan"><Item title={[l.kind, l.lender].filter(Boolean).join(' · ')} lines={[`Linked to ${l.linkedTo}`, [`Balance ${money(l.balance)}`, l.repayment !== null && `${money(l.repayment)} a month`].filter(Boolean).join(' · ')]} /></div>)}
-      {(a.liabilities ?? []).map(l => <Item key={l.id} title={[labelOf(LIABILITY_TYPES, liabilityType(l.type)), l.lender].filter(Boolean).join(' · ')} lines={[[liabilityKind(liabilityType(l.type)) !== 'payment' && `Balance ${money(l.balance)}`, l.limit !== null && `Limit ${money(l.limit)}`, l.repayment !== null && `${money(l.repayment)} a month`].filter(Boolean).join(' · ')]} />)}
-      <div className="rounded-lg bg-muted/60 p-4 space-y-2">
-        <Row label="Total assets" value={<span className="font-medium text-success">{money(totals.assets)}</span>} />
-        <Row label="Total liabilities" value={<span className="font-medium text-destructive">{money(totals.liabilities)}</span>} />
-        <Row label="Net position" value={<span className="font-semibold">{money(totals.net)}</span>} />
-        <Row label="Monthly repayments" value={money(totals.repayments)} />
-      </div>
+      <PositionStatement answers={a} />
     </Section>
   </div>;
 }

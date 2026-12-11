@@ -148,6 +148,20 @@
       "when": 1796945150947,
       "tag": "0020_fact_find_invites_pack_superseded_id",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796947557336,
+      "tag": "0021_fact_find_doc_waived",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796947652051,
+      "tag": "0022_fact_find_link_states_and_invite_log",
+      "breakpoints": true
     }
   ]
 }
