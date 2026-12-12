@@ -3066,6 +3066,54 @@ export type Database = {
           },
         ]
       }
+      meta_capi_stage_jobs: {
+        Row: {
+          created_at: string | null
+          dispatch_token: string
+          error_details: string | null
+          event_id: string
+          id: string
+          lead_id: string
+          meta_event: string
+          processed_at: string | null
+          stage: string
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string | null
+          dispatch_token?: string
+          error_details?: string | null
+          event_id: string
+          id?: string
+          lead_id: string
+          meta_event: string
+          processed_at?: string | null
+          stage: string
+          status?: string
+        }
+        Update: {
+          created_at?: string | null
+          dispatch_token?: string
+          error_details?: string | null
+          event_id?: string
+          id?: string
+          lead_id?: string
+          meta_event?: string
+          processed_at?: string | null
+          stage?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "meta_capi_stage_jobs_lead_id_fkey"
+            columns: ["lead_id"]
+            isOneToOne: false
+            referencedRelation: "leads"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       meta_lead_deliveries: {
         Row: {
           broker_id: string

@@ -164,3 +164,22 @@ describe("Calendly booking Schedule event", () => {
     for (const key of ["phone", "first_name", "last_name", "fbp", "fbc"] as const) expect(input[key]).toBeUndefined();
   });
 });
+
+describe("Meta Conversions API system-generated events", () => {
+  it("omits the page address and adds custom data only when given", async () => {
+    const userData = await buildUserData({ email: EMAIL });
+    const lodged = await buildCapiPayload({ eventName: "SubmitApplication", eventId: "evt-3", eventTime: 1797000000, actionSource: "system_generated", userData });
+    expect(lodged).toEqual({ data: [{
+      event_name: "SubmitApplication", event_time: 1797000000, event_id: "evt-3", action_source: "system_generated", user_data: userData,
+    }] });
+    const settled = await buildCapiPayload({
+      eventName: "Purchase", eventId: "evt-4", actionSource: "system_generated", eventSourceUrl: "https://acquire.margin.com.au/",
+      customData: { currency: "AUD", value: 3250 }, userData,
+    });
+    expect(settled.data[0]).not.toHaveProperty("event_source_url");
+    expect(settled.data[0].custom_data).toEqual({ currency: "AUD", value: 3250 });
+    const website = await buildCapiPayload({ eventName: "Lead", eventId: "evt-5", actionSource: "website", userData });
+    expect(website.data[0].event_source_url).toBe("https://acquire.margin.com.au/");
+    expect(website.data[0]).not.toHaveProperty("custom_data");
+  });
+});

@@ -162,6 +162,13 @@
       "when": 1796947652051,
       "tag": "0022_fact_find_link_states_and_invite_log",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797050147388,
+      "tag": "0023_meta_capi_stage_events",
+      "breakpoints": true
     }
   ]
 }

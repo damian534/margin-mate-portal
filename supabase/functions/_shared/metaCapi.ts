@@ -5,7 +5,10 @@ export const DEFAULT_PIXEL_ID = "929378363593514";
 export const DEFAULT_EVENT_SOURCE_URL = "https://acquire.margin.com.au/";
 const GRAPH_VERSION = "v21.0";
 
-export type MetaEventName = "Lead" | "Schedule";
+export type MetaEventName = "Lead" | "Schedule" | "CompleteRegistration" | "SubmitApplication" | "Purchase";
+/** "website" events carry the page they happened on; "system_generated" ones (CRM stage moves) have no page. */
+export type MetaActionSource = "website" | "system_generated";
+export type MetaCustomData = Record<string, string | number>;
 
 export interface MetaCapiConfig {
   pixelId?: string;
@@ -27,6 +30,8 @@ export interface MetaEventInput extends MetaUserInput {
   eventName: MetaEventName;
   eventId: string;
   eventSourceUrl?: string;
+  actionSource?: MetaActionSource;
+  customData?: MetaCustomData;
 }
 
 export interface MetaCapiResult { sent: boolean; reason?: string; status?: number }
@@ -75,16 +80,20 @@ export async function buildCapiPayload(input: {
   eventId: string;
   eventTime?: number;
   eventSourceUrl?: string;
+  actionSource?: MetaActionSource;
+  customData?: MetaCustomData;
   userData: Record<string, string | string[]>;
 }) {
+  const actionSource: MetaActionSource = input.actionSource ?? "website";
   return {
     data: [{
       event_name: input.eventName,
       event_time: Math.floor(input.eventTime ?? Date.now() / 1000),
       event_id: input.eventId,
-      action_source: "website" as const,
-      event_source_url: input.eventSourceUrl || DEFAULT_EVENT_SOURCE_URL,
+      action_source: actionSource,
+      ...(actionSource === "website" ? { event_source_url: input.eventSourceUrl || DEFAULT_EVENT_SOURCE_URL } : {}),
       user_data: input.userData,
+      ...(input.customData ? { custom_data: input.customData } : {}),
     }],
   };
 }
@@ -113,6 +122,8 @@ export async function sendMetaCapiEvent(input: MetaEventInput, config: MetaCapiC
       eventId: input.eventId,
       eventTime: config.now ? config.now() / 1000 : undefined,
       eventSourceUrl: input.eventSourceUrl,
+      actionSource: input.actionSource,
+      customData: input.customData,
       userData: await buildUserData(input),
     });
     const response = await (config.fetchImpl ?? fetch)(
