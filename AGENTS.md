@@ -36,4 +36,4 @@
 - Fact-find create/invite moves Leads-board deals to the Pending Fact Find stage via one shared pure rule in the fact-find function; the deal's pending/complete flag is derived live, never stored.
 - Component tests use happy-dom per file (jsdom cannot load in the sandbox).
 - Rules for the fact-find screens live in src/components/standalone-fact-find/AGENTS.md.
-- Meta stage reporting: a lead status trigger queues one job per lead and Meta event (landing-page leads, stage just entered); the mapping lives in the trigger and meta-capi-stage/rules.ts and changes together; queue failures never block a stage move.
+- Meta stage reporting: a lead trigger queues one job per lead and Meta event; its stage mapping is duplicated in meta-capi-stage/rules.ts, so change both; queue failures never block a stage move.
