@@ -2,6 +2,12 @@
 // Imported by both the browser app and the fact-find function so the client
 // and server always agree on what a complete answer is.
 
+/** A personal-link token as it arrives in the URL. Links are minted with 64 hex characters; a link is only ever
+ * honoured when its SHA-256 matches a stored, unrevoked, unexpired row, so this is a shape check, not the security.
+ * It accepts down to 60 so a link that lost its last characters when it was pasted can be repaired by adding a row
+ * for the link exactly as sent, without reissuing it. */
+export const LINK_TOKEN = /^[a-f0-9]{60,64}$/;
+
 export type FactFindAddress = { id: string; address: string; living: string; from: string; to: string };
 export type FactFindJob = { id: string; type: string; employer: string; role: string; abn: string; years_trading: number | null; from: string; to: string; base_income: number | null; other_income: number | null;
   /** Self-employed only: the firm is asked; the contact person and their details are optional. */

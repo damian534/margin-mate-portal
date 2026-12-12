@@ -2,7 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { CONSENT_VERSION, consentIntro, consentText, validConsent } from '../_shared/factFindRules.ts';
-import { DECLARATION, LAST_STEP, PARTNER_FIELDS, firstIncompleteStep, sydneyToday } from '../_shared/factFindAnswers.ts';
+import { DECLARATION, LAST_STEP, LINK_TOKEN, PARTNER_FIELDS, firstIncompleteStep, sydneyToday } from '../_shared/factFindAnswers.ts';
 import { BANKSTATEMENTS_RECEIVED, ID_ITEMS, MAX_FILES_PER_ITEM, SUPERSEDED_SUFFIX, bankStatementsHref, documentChecklist, isBankStatementItem } from '../_shared/factFindDocuments.ts';
 import { factFindPack, sydneyDateTime } from '../_shared/factFindPack.ts';
 import { PENDING_FACT_FIND_STAGE, movesToPendingFactFind } from '../_shared/factFindStage.ts';
@@ -36,15 +36,15 @@ const answerSchema = z.object({
 const partnerSchema = answerSchema.pick(Object.fromEntries(PARTNER_FIELDS.map(key => [key, true])) as { [K in typeof PARTNER_FIELDS[number]]: true }).strict();
 const person = { name: z.string().trim().min(2).max(200), email: z.string().trim().email().max(254), phone: z.string().trim().min(8).max(30) };
 const requestSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('load'), token: z.string().regex(/^[a-f0-9]{64}$/) }),
-  z.object({ action: z.literal('save'), token: z.string().regex(/^[a-f0-9]{64}$/), revision: z.number().int().nonnegative(), step: z.number().int().min(0).max(LAST_STEP), answers: answerSchema }),
-  z.object({ action: z.literal('sign'), token: z.string().regex(/^[a-f0-9]{64}$/), revision: z.number().int().nonnegative(), answers: answerSchema }),
-  z.object({ action: z.literal('consent'), token: z.string().regex(/^[a-f0-9]{64}$/), answers: answerSchema, version: z.string().min(1).max(100) }),
-  z.object({ action: z.literal('doc_setup'), token: z.string().regex(/^[a-f0-9]{64}$/), purpose: z.enum(['buying', 'refinancing', 'building', 'investing', 'other']).optional(), id_type: z.enum(['licence', 'passport']).optional() }),
-  z.object({ action: z.literal('doc_remove'), token: z.string().regex(/^[a-f0-9]{64}$/), file_id: z.string().uuid() }),
-  z.object({ action: z.literal('joint'), token: z.string().regex(/^[a-f0-9]{64}$/), choice: z.enum(['none', 'link', 'enter']), name: person.name.optional(), email: person.email.optional(), phone: person.phone.optional() }),
-  z.object({ action: z.literal('partner_save'), token: z.string().regex(/^[a-f0-9]{64}$/), revision: z.number().int().nonnegative(), answers: partnerSchema }),
-  z.object({ action: z.literal('partner_link'), token: z.string().regex(/^[a-f0-9]{64}$/) }),
+  z.object({ action: z.literal('load'), token: z.string().regex(LINK_TOKEN) }),
+  z.object({ action: z.literal('save'), token: z.string().regex(LINK_TOKEN), revision: z.number().int().nonnegative(), step: z.number().int().min(0).max(LAST_STEP), answers: answerSchema }),
+  z.object({ action: z.literal('sign'), token: z.string().regex(LINK_TOKEN), revision: z.number().int().nonnegative(), answers: answerSchema }),
+  z.object({ action: z.literal('consent'), token: z.string().regex(LINK_TOKEN), answers: answerSchema, version: z.string().min(1).max(100) }),
+  z.object({ action: z.literal('doc_setup'), token: z.string().regex(LINK_TOKEN), purpose: z.enum(['buying', 'refinancing', 'building', 'investing', 'other']).optional(), id_type: z.enum(['licence', 'passport']).optional() }),
+  z.object({ action: z.literal('doc_remove'), token: z.string().regex(LINK_TOKEN), file_id: z.string().uuid() }),
+  z.object({ action: z.literal('joint'), token: z.string().regex(LINK_TOKEN), choice: z.enum(['none', 'link', 'enter']), name: person.name.optional(), email: person.email.optional(), phone: person.phone.optional() }),
+  z.object({ action: z.literal('partner_save'), token: z.string().regex(LINK_TOKEN), revision: z.number().int().nonnegative(), answers: partnerSchema }),
+  z.object({ action: z.literal('partner_link'), token: z.string().regex(LINK_TOKEN) }),
   z.object({ action: z.literal('add_applicant'), fact_find_id: z.string().uuid(), ...person }),
   z.object({ action: z.literal('remove_applicant'), applicant_id: z.string().uuid() }),
   z.object({ action: z.literal('create'), deal_id: z.string().uuid() }),
@@ -247,7 +247,7 @@ Deno.serve(async req => {
     // Document upload for a signed applicant: same bucket, records and file rules as the client portal.
     if ((req.headers.get('content-type') ?? '').toLowerCase().startsWith('multipart/form-data')) {
       const form = await req.formData(); const token = form.get('token'); const itemKey = form.get('item'); const file = form.get('file');
-      if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) || typeof itemKey !== 'string' || itemKey.length > 40 || !(file instanceof File) || file.size === 0) return reply({ error: 'Missing required fields' }, 400);
+      if (typeof token !== 'string' || !LINK_TOKEN.test(token) || typeof itemKey !== 'string' || itemKey.length > 40 || !(file instanceof File) || file.size === 0) return reply({ error: 'Missing required fields' }, 400);
       if (file.size > MAX_FILE_BYTES) return reply({ error: 'File too large (max 20MB)' }, 400);
       const opened = await openLink(db, token);
       if (!opened) return reply({ error: BAD_LINK }, 403);

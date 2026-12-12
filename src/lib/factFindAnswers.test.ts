@@ -217,3 +217,16 @@ describe('business set-up questions', () => {
     expect(stepProblems(3, { jobs: [{ ...job, type: 'not_working' }] }, '2026-12-11')).toEqual([]);
   });
 });
+
+describe('personal link token shape', () => {
+  it('accepts a full link and one that lost up to four trailing characters, and nothing else', async () => {
+    const { LINK_TOKEN } = await import('../../supabase/functions/_shared/factFindAnswers');
+    const full = 'ab'.repeat(32);
+    expect(LINK_TOKEN.test(full)).toBe(true);
+    expect(LINK_TOKEN.test(full.slice(0, 60))).toBe(true);
+    expect(LINK_TOKEN.test(full.slice(0, 59))).toBe(false);
+    expect(LINK_TOKEN.test(full + 'a')).toBe(false);
+    expect(LINK_TOKEN.test(full.slice(0, 63) + 'G')).toBe(false);
+    expect(LINK_TOKEN.test('preview')).toBe(false);
+  });
+});
