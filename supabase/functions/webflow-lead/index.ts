@@ -1,7 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
-import { authorisedKey, isSubmissionDuplicate, mapWebflowLead } from "./mapping.ts";
+import { authorisedKey, isSubmissionDuplicate, leadCapiInput, mapWebflowLead } from "./mapping.ts";
+import { sendMetaCapiEvent } from "../_shared/metaCapi.ts";
 
 const DEFAULT_BROKER_ID = "88fa4fe4-2468-4665-8c52-a658582d78cc";
 const SubmissionSchema = z.object({
@@ -56,6 +57,12 @@ Deno.serve(async req => {
       }
       console.error("Webflow lead insert failed", error.code);
       return json({ error: "Could not create lead" }, 500);
+    }
+    // Only a newly created lead is reported to Meta; a reporting problem never changes the response.
+    try {
+      await sendMetaCapiEvent(leadCapiInput(lead, parsed.data.payload.id));
+    } catch {
+      console.error("Meta CAPI Lead event failed");
     }
     return json({ ok: true });
   } catch {

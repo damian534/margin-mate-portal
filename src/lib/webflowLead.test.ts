@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { authorisedKey, isSubmissionDuplicate, mapWebflowLead, type WebflowSubmission } from "../../supabase/functions/webflow-lead/mapping";
+import { authorisedKey, isSubmissionDuplicate, leadCapiInput, mapWebflowLead, type WebflowSubmission } from "../../supabase/functions/webflow-lead/mapping";
 
 const submission: WebflowSubmission = {
   triggerType: "form_submission",
@@ -39,5 +39,62 @@ describe("Webflow form intake rules", () => {
       { question: "Found Property", answer: "Yes" }, { question: "Finance", answer: "Pre-approved" },
       { question: "Location", answer: "Sydney" }, { question: "Buying", answer: "Investment" },
     ]);
+  });
+});
+
+describe("Webflow attribution and Meta tracking fields", () => {
+  const withData = (extra: Record<string, string>): WebflowSubmission =>
+    ({ ...submission, payload: { ...submission.payload, data: { ...submission.payload.data, ...extra } } });
+  const tracked = withData({
+    utm_source: " facebook ", "UTM Medium": "paid-social", "utm-campaign": "Acquire Dec", UTM_CONTENT: "video-a", "Utm Term": "",
+    meta_fbp: "fb.1.1700000000000.1234567890", "Meta FBC": "fb.1.1700000000000.AbCdEf", meta_lead_event_id: "lead-evt-1",
+  });
+
+  it("maps an existing submission with no tracking fields exactly as before", () => {
+    const lead = mapWebflowLead(submission, "broker-fixture");
+    const answers = [
+      { question: "What They Need", answer: "Purchase" }, { question: "Timeframe", answer: "3 months" },
+      { question: "Found Property", answer: "Yes" }, { question: "Finance", answer: "Pre-approved" },
+      { question: "Location", answer: "Sydney" }, { question: "Buying", answer: "Investment" },
+    ];
+    expect(lead.custom_fields).toEqual({ form_answers: answers });
+    expect(lead.metadata).toEqual({
+      webflow: { form_name: "Acquire Application", submission_id: "webflow-test-submission", submitted_at: "2026-12-08T06:09:00Z" },
+      form_answers: answers,
+    });
+  });
+  it("stores UTM and Meta tracking in metadata, whatever the field label style", () => {
+    const lead = mapWebflowLead(tracked, "broker-fixture");
+    expect(lead.metadata.utm).toEqual({ utm_source: "facebook", utm_medium: "paid-social", utm_campaign: "Acquire Dec", utm_content: "video-a" });
+    expect(lead.metadata.meta_tracking).toEqual({ fbp: "fb.1.1700000000000.1234567890", fbc: "fb.1.1700000000000.AbCdEf", lead_event_id: "lead-evt-1" });
+    expect(lead.custom_fields.ad_attribution).toEqual({ campaign: "Acquire Dec" });
+    expect(lead.metadata.webflow.submission_id).toBe("webflow-test-submission");
+  });
+  it("keeps tracking fields out of the application answers", () => {
+    const lead = mapWebflowLead(tracked, "broker-fixture");
+    expect(lead.custom_fields.form_answers).toEqual(mapWebflowLead(submission, "broker-fixture").custom_fields.form_answers);
+    expect(lead.metadata.form_answers).toEqual(lead.custom_fields.form_answers);
+  });
+  it("omits absent keys and caps long values", () => {
+    const lead = mapWebflowLead(withData({ utm_source: "google", meta_fbc: "   ", utm_term: "x".repeat(900) }), "broker-fixture");
+    expect(lead.metadata.utm).toEqual({ utm_source: "google", utm_term: "x".repeat(500) });
+    expect("meta_tracking" in lead.metadata).toBe(false);
+    expect("ad_attribution" in lead.custom_fields).toBe(false);
+    expect(lead.custom_fields.form_answers).toHaveLength(6);
+  });
+  it("builds the Meta Lead event from the lead, reusing the browser event id", () => {
+    expect(leadCapiInput(mapWebflowLead(tracked, "broker-fixture"), "webflow-test-submission")).toEqual({
+      eventName: "Lead", eventId: "lead-evt-1", email: "jane@example.com", phone: "0412 345 678", first_name: "Jane", last_name: "Sample",
+      fbp: "fb.1.1700000000000.1234567890", fbc: "fb.1.1700000000000.AbCdEf", eventSourceUrl: "https://acquire.margin.com.au/",
+    });
+  });
+  it("falls back to the submission id and never sends a placeholder name", () => {
+    expect(leadCapiInput(mapWebflowLead(submission, "broker-fixture"), "webflow-test-submission").eventId).toBe("webflow_webflow-test-submission");
+    const anonymous: WebflowSubmission = { ...submission, payload: { ...submission.payload, data: { Email: "jane@example.com" } } };
+    const input = leadCapiInput(mapWebflowLead(anonymous, "broker-fixture"), "s2");
+    expect(input.first_name).toBeUndefined();
+    expect(input.last_name).toBeUndefined();
+    expect(input.phone).toBeUndefined();
+    expect(input.fbp).toBeUndefined();
   });
 });

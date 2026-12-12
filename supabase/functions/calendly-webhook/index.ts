@@ -2,8 +2,9 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import {
   bookingNote, buildMetadataPatch, type CalendlyPayload, escapeLike, eventTypeMatches, normaliseEmail,
-  pickLead, stageChange, verifySignature,
+  pickLead, scheduleCapiInput, stageChange, verifySignature,
 } from "./rules.ts";
+import { sendMetaCapiEvent } from "../_shared/metaCapi.ts";
 
 const MAX_BODY_CHARS = 1_000_000;
 
@@ -64,7 +65,7 @@ Deno.serve(async req => {
 
     const email = normaliseEmail(payload.email);
     const { data: candidates, error: lookupError } = await db.from("leads")
-      .select("id, email, source, created_at, status, wip_status, metadata, broker_id")
+      .select("id, email, phone, first_name, last_name, source, created_at, status, wip_status, metadata, broker_id")
       .ilike("email", escapeLike(email)).order("created_at", { ascending: false }).limit(200);
     if (lookupError) return failed("lead-lookup", lookupError.code);
     const lead = pickLead(candidates ?? [], email);
@@ -90,6 +91,13 @@ Deno.serve(async req => {
       .insert({ lead_id: lead.id, content: bookingNote(metadata), author_id: lead.broker_id });
     // The booking is saved; a retry would be treated as a duplicate, so the note failure is only logged.
     if (noteError) console.error("Calendly booking note failed", noteError.code);
+
+    // A booking is a Schedule event whether or not the stage moved; reporting never changes the response.
+    try {
+      await sendMetaCapiEvent(scheduleCapiInput(lead, inviteeUri));
+    } catch {
+      console.error("Meta CAPI Schedule event failed");
+    }
 
     console.log("Calendly booking recorded", lead.id, stage.change);
     return json({ ok: true, matched: true, lead_id: lead.id, stage_changed: stage.change });

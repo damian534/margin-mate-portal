@@ -153,3 +153,29 @@ export function bookingNote(metadata: { calendly_event_name: string | null; cale
   const name = (metadata.calendly_event_name || DEFAULT_EVENT_NAME).slice(0, 200);
   return `Calendly booking: ${name} on ${melbourne(metadata.calendly_start_time || "")} (booked ${melbourne(metadata.calendly_booked_at)})`;
 }
+
+// ---------- Meta "Schedule" event ----------
+export interface ScheduleLead {
+  email?: string | null; phone?: string | null; first_name?: string | null; last_name?: string | null; metadata?: unknown;
+}
+
+/** Input for the server-side Meta "Schedule" event, using the click ids saved when the lead first enquired. */
+export function scheduleCapiInput(lead: ScheduleLead, inviteeUri: string) {
+  const metadata = lead.metadata && typeof lead.metadata === "object" && !Array.isArray(lead.metadata)
+    ? lead.metadata as Record<string, unknown> : {};
+  const tracking = metadata.meta_tracking && typeof metadata.meta_tracking === "object" && !Array.isArray(metadata.meta_tracking)
+    ? metadata.meta_tracking as Record<string, unknown> : {};
+  const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
+  const inviteeId = inviteeUri.split(/[?#]/)[0].split("/").filter(Boolean).pop() ?? "";
+  return {
+    eventName: "Schedule" as const,
+    eventId: `calendly_${inviteeId}`,
+    email: text(lead.email),
+    phone: text(lead.phone),
+    first_name: text(lead.first_name),
+    last_name: text(lead.last_name),
+    fbp: text(tracking.fbp),
+    fbc: text(tracking.fbc),
+    eventSourceUrl: "https://acquire.margin.com.au/confirmed",
+  };
+}
