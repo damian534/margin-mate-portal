@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   afterQuietHours, attachmentNames, brandForWorkflow, cleanAttachments, cleanExitConditions, cleanStepConfig, cleanTriggerConfig, conditionPasses, dryRun, entryMatches, exitReason,
+  ACQUIRE_BOOKING_LINK, bookingLinkForWorkflow, DEFAULT_BOOKING_LINK, SAMPLE_VALUES, sampleValuesFor,
   formatMelbourne, hasLiveBooking, isBooked, mergeValues, remapPosition, renderEmailHtml, renderText, stepProblems, waitTarget,
   type WorkflowStep,
 } from "../../supabase/functions/_shared/workflowRules";
@@ -127,6 +128,24 @@ describe("workflow emails", () => {
     });
     expect(mergeValues(lead({ metadata: BOOKING }), "Damian Medici")).toMatchObject({ call_time: "Tue 15 Dec, 2:00pm AEDT", broker_name: "Damian Medici" });
   });
+  it("uses the Margin Acquire booking page only for workflows that take Acquire leads", () => {
+    expect(DEFAULT_BOOKING_LINK).toBe("https://calendly.com/marginfinance/20min");
+    expect(ACQUIRE_BOOKING_LINK).toBe("https://calendly.com/marginfinance/margin-acquire-property-strategy-call");
+    expect(bookingLinkForWorkflow({ source: ACQUIRE })).toBe(ACQUIRE_BOOKING_LINK);
+    expect(bookingLinkForWorkflow({ source: "  margin ACQUIRE landing page " })).toBe(ACQUIRE_BOOKING_LINK);
+    for (const filter of [{}, null, undefined, "Margin Acquire landing page", [], { source: "Referral" }, { source: "Margin Acquire landing page 2" }, { source: 5 }, { status: ACQUIRE }]) {
+      expect(bookingLinkForWorkflow(filter), JSON.stringify(filter)).toBe(DEFAULT_BOOKING_LINK);
+    }
+  });
+  it("keeps the usual booking link unless one is passed in", () => {
+    expect(mergeValues(lead(), "Damian").booking_link).toBe(DEFAULT_BOOKING_LINK);
+    expect(mergeValues(lead(), "Damian", undefined).booking_link).toBe(DEFAULT_BOOKING_LINK);
+    expect(mergeValues(lead(), "Damian", "").booking_link).toBe(DEFAULT_BOOKING_LINK);
+    expect(mergeValues(lead(), "Damian", ACQUIRE_BOOKING_LINK).booking_link).toBe(ACQUIRE_BOOKING_LINK);
+    expect(sampleValuesFor({ source: ACQUIRE }).booking_link).toBe(ACQUIRE_BOOKING_LINK);
+    expect(sampleValuesFor({}).booking_link).toBe(DEFAULT_BOOKING_LINK);
+    expect(SAMPLE_VALUES.booking_link).toBe(DEFAULT_BOOKING_LINK);
+  });
   it("fills merge tags and leaves unknown ones visible", () => {
     expect(renderText("Hi {{first_name}} {{ last_name }} {{nope}}", { first_name: "Jane", last_name: "S" })).toBe("Hi Jane S {{nope}}");
   });
@@ -182,7 +201,13 @@ describe("workflow dry run", () => {
   it("walks every step for an unbooked lead", () => {
     const rows = dryRun({ workflow, steps, lead: lead(), optedOut: false, nowMs });
     expect(rows.map(row => [row.type, row.status])).toEqual([["wait", "would_run"], ["condition", "would_run"], ["email", "would_run"], ["set_stage", "would_run"], ["create_task", "would_run"], ["end", "info"]]);
-    expect(rows[2]).toMatchObject({ subject: "Hi Jane", body: "Book: https://calendly.com/marginfinance/20min", at: "2026-12-15T03:08:00.000Z" });
+    expect(rows[2]).toMatchObject({ subject: "Hi Jane", body: "Book: https://calendly.com/marginfinance/margin-acquire-property-strategy-call", at: "2026-12-15T03:08:00.000Z" });
+  });
+  it("previews the usual booking link for a workflow that is not Acquire-only", () => {
+    for (const entry_filter of [{}, null, { source: "Referral" }]) {
+      const rows = dryRun({ workflow: { ...workflow, entry_filter }, steps, lead: lead({ source: "Referral" }), optedOut: false, nowMs });
+      expect(rows.find(row => row.type === "email")).toMatchObject({ body: "Book: https://calendly.com/marginfinance/20min" });
+    }
   });
   it("stops at once for a booked or opted-out lead, and flags a lead outside the filter", () => {
     expect(dryRun({ workflow, steps, lead: lead({ metadata: BOOKING }), optedOut: false, nowMs })[0]).toMatchObject({ status: "exit", detail: expect.stringContaining("booked") });

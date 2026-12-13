@@ -2,7 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { authenticateCronRequest } from "../_shared/cron-auth.ts";
 import { leadEmailBlock, loadAttachments, sendWorkflowEmail } from "../_shared/workflowEmail.ts";
 import {
-  afterQuietHours, brandForWorkflow, callTime, cleanAttachments, conditionPasses, exitReason, formatMelbourne, isCallTimeWait, MEETING_BOOKED, mergeValues,
+  afterQuietHours, bookingLinkForWorkflow, brandForWorkflow, callTime, cleanAttachments, conditionPasses, exitReason, formatMelbourne, isCallTimeWait, MEETING_BOOKED, mergeValues,
   renderEmailHtml, renderEmailText, renderText, waitTarget,
 } from "../_shared/workflowRules.ts";
 
@@ -59,7 +59,7 @@ Deno.serve(async req => {
 async function processEnrollment(db: Db, enrollment: Row, baseUrl: string) {
   const id = enrollment.id as string;
   const [{ data: workflow }, { data: steps, error: stepsError }] = await Promise.all([
-    db.from("workflows").select("id, name, broker_id, active, exit_conditions").eq("id", enrollment.workflow_id).maybeSingle(),
+    db.from("workflows").select("id, name, broker_id, active, entry_filter, exit_conditions").eq("id", enrollment.workflow_id).maybeSingle(),
     db.from("workflow_steps").select("id, position, type, config").eq("workflow_id", enrollment.workflow_id).order("position"),
   ]);
   if (stepsError) throw new Error("steps");
@@ -163,7 +163,7 @@ async function processEnrollment(db: Db, enrollment: Row, baseUrl: string) {
         context.unsubscribe_token = unsubscribe.token;
       }
       const unsubscribeUrl = `${baseUrl}/functions/v1/workflow-unsubscribe?t=${context.unsubscribe_token}`;
-      const values = mergeValues(lead, broker!.full_name);
+      const values = mergeValues(lead, broker!.full_name, bookingLinkForWorkflow(workflow.entry_filter));
       const subject = renderText(String(config.subject ?? ""), values).slice(0, 250);
       const body = String(config.body ?? "");
       const brand = brandForWorkflow(workflow.name);
@@ -237,7 +237,7 @@ async function processEnrollment(db: Db, enrollment: Row, baseUrl: string) {
     }
 
     if (step.type === "create_task") {
-      const title = renderText(String(config.title ?? ""), mergeValues(lead, null)).slice(0, 200) || "Follow up lead";
+      const title = renderText(String(config.title ?? ""), mergeValues(lead, null, bookingLinkForWorkflow(workflow.entry_filter))).slice(0, 200) || "Follow up lead";
       const { error } = await db.from("tasks").insert({
         lead_id: lead.id, title, description: String(config.description ?? "") || null,
         due_date: iso(now + (Number(config.due_in_hours) || 0) * 3_600_000),

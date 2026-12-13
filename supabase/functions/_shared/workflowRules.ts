@@ -7,6 +7,14 @@ export const EXIT_TYPES = ["booked", "booked_after_enrollment", "booking_cancele
 export const CONDITION_CHECKS = ["not_booked", "booked", "status_in"] as const;
 export const MERGE_TAGS = ["first_name", "last_name", "loan_purpose", "booking_link", "call_time", "broker_name"] as const;
 export const DEFAULT_BOOKING_LINK = "https://calendly.com/marginfinance/20min";
+export const ACQUIRE_BOOKING_LINK = "https://calendly.com/marginfinance/margin-acquire-property-strategy-call";
+/** Lead source of the Margin Acquire landing page (the same value the Calendly and Webflow functions use). */
+export const ACQUIRE_LEAD_SOURCE = "Margin Acquire landing page";
+/** {{booking_link}} for a workflow: the Margin Acquire page when the workflow only takes Acquire leads. */
+export function bookingLinkForWorkflow(entryFilter: unknown): string {
+  const source = entryFilter && typeof entryFilter === "object" && !Array.isArray(entryFilter) ? (entryFilter as Record<string, unknown>).source : null;
+  return typeof source === "string" && source.trim().toLowerCase() === ACQUIRE_LEAD_SOURCE.toLowerCase() ? ACQUIRE_BOOKING_LINK : DEFAULT_BOOKING_LINK;
+}
 export const MEETING_BOOKED = "meeting_booked";
 export const QUIET_START_HOUR = 21;
 export const QUIET_END_HOUR = 7;
@@ -173,13 +181,13 @@ export function attachmentNames(fileName: string): { name: string; segment: stri
   const segment = base.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "attachment";
   return { name: `${base}.pdf`, segment: `${segment}.pdf` };
 }
-export function mergeValues(lead: LeadState, brokerName?: string | null): Record<MergeTag, string> {
+export function mergeValues(lead: LeadState, brokerName?: string | null, bookingLink: string = DEFAULT_BOOKING_LINK): Record<MergeTag, string> {
   const first = text(lead.first_name);
   return {
     first_name: first && first.toLowerCase() !== "unknown" ? first : "there",
     last_name: text(lead.last_name),
     loan_purpose: text(lead.loan_purpose).replace(/_/g, " ").toLowerCase() || "your property plans",
-    booking_link: DEFAULT_BOOKING_LINK,
+    booking_link: bookingLink || DEFAULT_BOOKING_LINK,
     call_time: formatMelbourne(callTime(lead)) || "the time in your Calendly confirmation",
     broker_name: text(brokerName) || "Damian",
   };
@@ -188,6 +196,10 @@ export const SAMPLE_VALUES: Record<MergeTag, string> = {
   first_name: "Alex", last_name: "Taylor", loan_purpose: "buying your first home", booking_link: DEFAULT_BOOKING_LINK,
   call_time: "Tue 15 Dec, 2:00pm AEDT", broker_name: "Damian",
 };
+/** Sample details for previews and test emails, with the booking link the open workflow would really use. */
+export function sampleValuesFor(entryFilter: unknown): Record<MergeTag, string> {
+  return { ...SAMPLE_VALUES, booking_link: bookingLinkForWorkflow(entryFilter) };
+}
 
 const TAG = /\{\{\s*([a-z_]+)\s*\}\}/g;
 export function renderText(template: string, values: Record<string, string>): string {
@@ -251,7 +263,7 @@ export function dryRun(input: {
   const enrollment = { enrolled_at: iso(), context: { status: lead.status ?? null, wip_status: lead.wip_status ?? null, invitee_uri: text(record(lead.metadata).calendly_invitee_uri) || null } };
   if (!entryMatches(input.workflow.entry_filter, lead)) rows.push({ position: -1, type: "trigger", at: null, status: "info", detail: "This lead does not match the entry filter, so it would not be enrolled." });
   const steps = [...input.steps].sort((a, b) => a.position - b.position);
-  const values = mergeValues(lead, input.brokerName);
+  const values = mergeValues(lead, input.brokerName, bookingLinkForWorkflow(input.workflow.entry_filter));
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
     const c = record(step.config);

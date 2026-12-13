@@ -307,7 +307,7 @@ export default function Workflows() {
                               </div>
                             </div>
                             {open && <div className="mt-5 pt-5 border-t border-border">
-                              <StepEditor step={step} editable={editable} statuses={statusOptions} wipStatuses={wipOptions} brokerId={effectiveBrokerId} workflowName={draft.name}
+                              <StepEditor step={step} editable={editable} statuses={statusOptions} wipStatuses={wipOptions} brokerId={effectiveBrokerId} workflowName={draft.name} entryFilter={draft.entry_filter}
                                 onChange={next => setSteps(draft.steps.map(s => s.key === step.key ? { ...s, config: next } : s))} /></div>}
                           </article>
                           <AddStep disabled={!editable} onAdd={type => addStep(index + 1, type)} />

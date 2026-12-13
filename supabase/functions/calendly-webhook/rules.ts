@@ -65,18 +65,33 @@ export interface CalendlyPayload {
   cancellation?: { reason?: unknown; created_at?: unknown } | null; rescheduled?: unknown;
 }
 
-/** Strict filter: an exact event-type URI once configured, otherwise the known name or booking page. */
+/** Event types that always count as the Property Strategy Call, whatever the optional secret holds. */
+export const ACQUIRE_EVENT_TYPE_URI = "https://api.calendly.com/event_types/66948a3f-f669-4379-b452-ebc2c9d1f29a";
+export const LEGACY_EVENT_TYPE_URI = "https://api.calendly.com/event_types/777078fb-62a6-4c4d-b7c3-9bce8b3ff2e5";
+export const ACCEPTED_EVENT_TYPE_URIS: readonly string[] = [ACQUIRE_EVENT_TYPE_URI, LEGACY_EVENT_TYPE_URI];
+export const ACQUIRE_EVENT_SLUG = "margin-acquire-property-strategy-call";
+export const ACCEPTED_EVENT_SLUGS: readonly string[] = [ACQUIRE_EVENT_SLUG, DEFAULT_EVENT_SLUG];
+
+/** Extra event-type URIs from configuration: a string (comma-separated allowed), a list, or nothing. */
+export function configuredEventTypeUris(value: unknown): string[] {
+  const pieces = Array.isArray(value) ? value : [value];
+  return pieces.flatMap(piece => typeof piece === "string" ? piece.split(",") : []).map(piece => piece.trim()).filter(Boolean);
+}
+
+/**
+ * Accepts the two known event types, any extra configured ones (exact match only), the known event
+ * names, or a booking page address containing one of the known slugs. Everything else is ignored.
+ */
 export function eventTypeMatches(
-  payload: CalendlyPayload, config: { eventTypeUri?: string | null; eventName?: string | null } = {},
+  payload: CalendlyPayload, config: { eventTypeUri?: string | readonly string[] | null; eventName?: string | null } = {},
 ): boolean {
   const event = payload?.scheduled_event;
   const eventType = text(event?.event_type);
-  const configuredUri = text(config.eventTypeUri);
-  if (configuredUri) return eventType === configuredUri;
+  if (eventType && [...ACCEPTED_EVENT_TYPE_URIS, ...configuredEventTypeUris(config.eventTypeUri)].includes(eventType)) return true;
   const name = text(event?.name).toLowerCase();
   if (name && [DEFAULT_EVENT_NAME, text(config.eventName)].filter(Boolean).some(wanted => wanted.toLowerCase() === name)) return true;
   return [eventType, text(payload?.scheduling_url), text(payload?.event_type)]
-    .some(value => value.toLowerCase().includes(DEFAULT_EVENT_SLUG));
+    .some(value => ACCEPTED_EVENT_SLUGS.some(slug => value.toLowerCase().includes(slug)));
 }
 
 export function normaliseEmail(email: unknown): string {

@@ -9,14 +9,14 @@ import { FileText, Send, Upload, X } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import {
-  ATTACHMENT_BUCKET, attachmentNames, brandForWorkflow, cleanAttachments, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MERGE_TAGS, renderEmailHtml, renderText, SAMPLE_VALUES,
+  ATTACHMENT_BUCKET, attachmentNames, brandForWorkflow, cleanAttachments, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MERGE_TAGS, renderEmailHtml, renderText, sampleValuesFor,
 } from '../../../supabase/functions/_shared/workflowRules';
 import { callBuilder, type DraftStep, type Option } from './workflowApi';
 
 interface Props {
   step: DraftStep; editable: boolean; statuses: Option[]; wipStatuses: Option[];
   onChange: (config: Record<string, unknown>) => void;
-  brokerId?: string | null; workflowName?: string;
+  brokerId?: string | null; workflowName?: string; entryFilter?: Record<string, string>;
 }
 
 export function StatusPicker({ options, values, onChange, disabled }: { options: Option[]; values: string[]; onChange: (values: string[]) => void; disabled?: boolean }) {
@@ -36,7 +36,7 @@ export function StatusPicker({ options, values, onChange, disabled }: { options:
   );
 }
 
-function EmailEditor({ step, editable, onChange, brokerId, workflowName }: Pick<Props, 'step' | 'editable' | 'onChange' | 'brokerId' | 'workflowName'>) {
+function EmailEditor({ step, editable, onChange, brokerId, workflowName, entryFilter }: Pick<Props, 'step' | 'editable' | 'onChange' | 'brokerId' | 'workflowName' | 'entryFilter'>) {
   const subject = String(step.config.subject ?? '');
   const body = String(step.config.body ?? '');
   const subjectRef = useRef<HTMLInputElement>(null);
@@ -48,6 +48,7 @@ function EmailEditor({ step, editable, onChange, brokerId, workflowName }: Pick<
   const [uploadError, setUploadError] = useState('');
   const attachments = cleanAttachments(step.config.attachments);
   const brand = brandForWorkflow(workflowName);
+  const sample = sampleValuesFor(entryFilter);
 
   const upload = async (file: File | undefined) => {
     if (!file) return;
@@ -83,7 +84,7 @@ function EmailEditor({ step, editable, onChange, brokerId, workflowName }: Pick<
   const sendTest = async () => {
     setSending(true);
     try {
-      const result = await callBuilder<{ sent_to: string }>({ action: 'test_email', subject, body, workflow_name: (workflowName ?? '').slice(0, 120), attachments });
+      const result = await callBuilder<{ sent_to: string }>({ action: 'test_email', subject, body, workflow_name: (workflowName ?? '').slice(0, 120), entry_source: (entryFilter?.source ?? '').slice(0, 200), attachments });
       toast.success(`Test email sent to ${result.sent_to}`);
     } catch (error) { toast.error((error as Error).message); } finally { setSending(false); }
   };
@@ -140,18 +141,18 @@ function EmailEditor({ step, editable, onChange, brokerId, workflowName }: Pick<
       <div className="space-y-2 min-w-0">
         <p className="text-sm font-medium">Preview with sample details</p>
         <div className="rounded-lg border border-border overflow-hidden">
-          <p className="px-4 py-2 text-sm border-b border-border bg-muted/40 break-words"><span className="text-muted-foreground">Subject: </span>{renderText(subject, SAMPLE_VALUES) || '—'}</p>
-          <iframe title="Email preview" sandbox="" className="w-full h-[420px] bg-white" srcDoc={renderEmailHtml(body, SAMPLE_VALUES, undefined, brand.brand_name)} />
+          <p className="px-4 py-2 text-sm border-b border-border bg-muted/40 break-words"><span className="text-muted-foreground">Subject: </span>{renderText(subject, sample) || '—'}</p>
+          <iframe title="Email preview" sandbox="" className="w-full h-[420px] bg-white" srcDoc={renderEmailHtml(body, sample, undefined, brand.brand_name)} />
         </div>
       </div>
     </div>
   );
 }
 
-export function StepEditor({ step, editable, statuses, wipStatuses, onChange, brokerId, workflowName }: Props) {
+export function StepEditor({ step, editable, statuses, wipStatuses, onChange, brokerId, workflowName, entryFilter }: Props) {
   const c = step.config;
   const set = (patch: Record<string, unknown>) => onChange({ ...c, ...patch });
-  if (step.type === 'email') return <EmailEditor step={step} editable={editable} onChange={onChange} brokerId={brokerId} workflowName={workflowName} />;
+  if (step.type === 'email') return <EmailEditor step={step} editable={editable} onChange={onChange} brokerId={brokerId} workflowName={workflowName} entryFilter={entryFilter} />;
 
   if (step.type === 'wait') {
     const relative = c.relative_to === 'call_time';

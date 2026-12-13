@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
-  bookingNote, bookingRecorded, buildMetadataPatch, cancellationNote, cancellationPatch, computeSignature, escapeLike, eventTypeMatches, normaliseEmail,
+  bookingNote, bookingRecorded, buildMetadataPatch, cancellationNote, cancellationPatch, computeSignature, configuredEventTypeUris, escapeLike, eventTypeMatches, ACCEPTED_EVENT_TYPE_URIS, normaliseEmail,
   parseSignatureHeader, pickLead, stageChange, timestampFresh, verifySignature,
 } from "../../supabase/functions/calendly-webhook/rules";
 
@@ -56,25 +56,82 @@ describe("Calendly webhook signature", () => {
 });
 
 describe("Calendly event-type filter", () => {
-  const typeUri = "https://api.calendly.com/event_types/ET1";
-  it("requires the exact configured event-type URI", () => {
-    expect(eventTypeMatches(payload, { eventTypeUri: ` ${typeUri} ` })).toBe(true);
-    expect(eventTypeMatches(payload, { eventTypeUri: "https://api.calendly.com/event_types/OTHER" })).toBe(false);
-    // The name no longer counts once the URI is configured.
-    expect(eventTypeMatches({ ...payload, scheduled_event: { ...payload.scheduled_event, event_type: "x" } }, { eventTypeUri: typeUri })).toBe(false);
+  const NEW_URI = "https://api.calendly.com/event_types/66948a3f-f669-4379-b452-ebc2c9d1f29a";
+  const OLD_URI = "https://api.calendly.com/event_types/777078fb-62a6-4c4d-b7c3-9bce8b3ff2e5";
+  const EXTRA_URI = "https://api.calendly.com/event_types/ET1";
+  // Only the event-type address identifies these: the name and booking page say nothing useful.
+  const withType = (event_type: unknown) => ({ uri: "https://api.calendly.com/x/invitees/I1", email: "a@example.com", scheduled_event: { name: "Other", event_type } });
+  const secrets = [undefined, null, "", OLD_URI, NEW_URI, `${OLD_URI},${NEW_URI}`, ` ${EXTRA_URI} , ,${OLD_URI},`, [EXTRA_URI], []];
+
+  it("exposes the two always-accepted event types", () => {
+    expect(ACCEPTED_EVENT_TYPE_URIS).toEqual([NEW_URI, OLD_URI]);
   });
-  it("falls back to the event name, case-insensitively", () => {
+  it("accepts the new Margin Acquire event type with no secret", () => {
+    expect(eventTypeMatches(withType(NEW_URI))).toBe(true);
+    expect(eventTypeMatches(withType(NEW_URI), { eventTypeUri: undefined, eventName: undefined })).toBe(true);
+  });
+  it("accepts the old Property Strategy Call event type with no secret", () => {
+    expect(eventTypeMatches(withType(OLD_URI))).toBe(true);
+    expect(eventTypeMatches(withType(OLD_URI), { eventTypeUri: null })).toBe(true);
+  });
+  it("accepts both whatever the secret holds: old, new, a comma-separated list, or nothing", () => {
+    for (const eventTypeUri of secrets) {
+      expect(eventTypeMatches(withType(NEW_URI), { eventTypeUri }), `new with ${JSON.stringify(eventTypeUri)}`).toBe(true);
+      expect(eventTypeMatches(withType(OLD_URI), { eventTypeUri }), `old with ${JSON.stringify(eventTypeUri)}`).toBe(true);
+    }
+  });
+  it("also accepts extra event types from the secret, trimmed, ignoring empty entries", () => {
+    expect(configuredEventTypeUris(` ${EXTRA_URI} , ,${OLD_URI},`)).toEqual([EXTRA_URI, OLD_URI]);
+    expect(configuredEventTypeUris(null)).toEqual([]);
+    expect(configuredEventTypeUris([" a ", "", "b,c", 5])).toEqual(["a", "b", "c"]);
+    expect(eventTypeMatches(withType(EXTRA_URI), { eventTypeUri: ` ${EXTRA_URI} ` })).toBe(true);
+    expect(eventTypeMatches(withType(EXTRA_URI), { eventTypeUri: `${OLD_URI}, ${EXTRA_URI}` })).toBe(true);
+    expect(eventTypeMatches(withType(EXTRA_URI), { eventTypeUri: [EXTRA_URI] })).toBe(true);
+    expect(eventTypeMatches(withType(EXTRA_URI))).toBe(false);
+  });
+  it("matches event-type addresses exactly, with no prefix or suffix tricks", () => {
+    for (const eventTypeUri of secrets) {
+      for (const tricky of [`${NEW_URI}0`, `${NEW_URI}/extra`, `x${OLD_URI}`, NEW_URI.slice(0, -1), NEW_URI.toUpperCase(), `${OLD_URI}?a=1`, "https://api.calendly.com/event_types/OTHER", "x"]) {
+        expect(eventTypeMatches(withType(tricky), { eventTypeUri }), tricky).toBe(false);
+      }
+    }
+  });
+  it("a configured secret no longer switches off the name and booking page matches", () => {
+    expect(eventTypeMatches({ scheduled_event: { name: "Property Strategy Call", event_type: "x" } }, { eventTypeUri: OLD_URI })).toBe(true);
+    expect(eventTypeMatches({ scheduled_event: { name: "Other", event_type: "x" }, scheduling_url: "https://calendly.com/marginfinance/20min" }, { eventTypeUri: NEW_URI })).toBe(true);
+  });
+  it("accepts the known event name and an extra configured name, case-insensitively", () => {
     expect(eventTypeMatches({ scheduled_event: { name: " property strategy call " } })).toBe(true);
     expect(eventTypeMatches({ scheduled_event: { name: "Intro Chat" } })).toBe(false);
     expect(eventTypeMatches({ scheduled_event: { name: "intro chat" } }, { eventName: "Intro Chat" })).toBe(true);
     expect(eventTypeMatches({ scheduled_event: { name: "Property Strategy Call follow-up" } })).toBe(false);
   });
-  it("falls back to the booking page address", () => {
+  it("accepts the old booking page slug on its own", () => {
     expect(eventTypeMatches({ scheduled_event: { name: "Other" }, scheduling_url: "https://calendly.com/MarginFinance/20min" })).toBe(true);
     expect(eventTypeMatches({ scheduled_event: { name: "Other", event_type: "https://calendly.com/marginfinance/20min" } })).toBe(true);
     expect(eventTypeMatches({ scheduled_event: { name: "Other" }, event_type: "calendly.com/marginfinance/20min" })).toBe(true);
+  });
+  it("accepts the Margin Acquire booking page slug on its own", () => {
+    expect(eventTypeMatches({ scheduled_event: { name: "Other" }, scheduling_url: "https://calendly.com/marginfinance/Margin-Acquire-Property-Strategy-Call?month=2026-12" })).toBe(true);
+    expect(eventTypeMatches({ scheduled_event: { name: "Other", event_type: "https://calendly.com/marginfinance/margin-acquire-property-strategy-call" } })).toBe(true);
+    expect(eventTypeMatches({ scheduled_event: { name: "Other" }, event_type: "calendly.com/marginfinance/margin-acquire-property-strategy-call" })).toBe(true);
+  });
+  it("rejects an unrelated event type and an unrelated booking page", () => {
+    expect(eventTypeMatches(withType("https://api.calendly.com/event_types/11111111-2222-3333-4444-555555555555"))).toBe(false);
     expect(eventTypeMatches({ scheduled_event: { name: "Other" }, scheduling_url: "https://calendly.com/marginfinance/60min" })).toBe(false);
+    expect(eventTypeMatches({ scheduled_event: { name: "Other" }, scheduling_url: "https://calendly.com/marginfinance/property-strategy-call" })).toBe(false);
+    expect(eventTypeMatches({ scheduled_event: { name: "Other", event_type: "https://api.calendly.com/event_types/OTHER" }, scheduling_url: "https://calendly.com/someone-else/30min" }, { eventTypeUri: OLD_URI })).toBe(false);
     expect(eventTypeMatches({ scheduled_event: null })).toBe(false);
+  });
+  it("uses the same matcher for cancellations on either event", () => {
+    const canceled = (event_type: unknown, scheduling_url?: string) => ({ ...withType(event_type), scheduling_url, cancellation: { reason: "Something came up", created_at: "2026-12-13T01:00:00.000000Z" }, rescheduled: false });
+    for (const eventTypeUri of [undefined, OLD_URI, NEW_URI]) {
+      expect(eventTypeMatches(canceled(NEW_URI), { eventTypeUri })).toBe(true);
+      expect(eventTypeMatches(canceled(OLD_URI), { eventTypeUri })).toBe(true);
+      expect(eventTypeMatches(canceled("x", "https://calendly.com/marginfinance/margin-acquire-property-strategy-call"), { eventTypeUri })).toBe(true);
+      expect(eventTypeMatches(canceled("x", "https://calendly.com/marginfinance/20min"), { eventTypeUri })).toBe(true);
+      expect(eventTypeMatches(canceled("https://api.calendly.com/event_types/OTHER", "https://calendly.com/marginfinance/60min"), { eventTypeUri })).toBe(false);
+    }
   });
 });
 
