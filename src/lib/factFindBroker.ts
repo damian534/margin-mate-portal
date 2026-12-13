@@ -15,7 +15,7 @@ export type FactFindApplicantRow = {
   document_requests?: FactFindRequestRow[]; fact_find_links?: FactFindLinkRow[];
   fact_find_consents: { typed_name: string; accepted_at: string; ip: string | null; privacy_version: string; privacy_text: string; user_agent: string }[];
 };
-export type StageMove = { at: string; by?: string | null; by_name?: string | null; from: string; to: string };
+export type StageMove = { at: string; by?: string | null; by_name?: string | null; from: string; to: string; /** Made by the system when the last applicant signed (or when existing signed records were first placed). */ auto?: boolean; reason?: string };
 export type FactFindRow = { id: string; deal_id: string; status: string; progress_pct: number; created_at?: string; doc_purpose?: string | null; /** Stage a broker set by hand; empty means it is worked out from signatures and documents. */ stage?: string | null; stage_basis?: string | null; stage_set_at?: string | null; stage_history?: StageMove[] | null; leads?: { first_name: string | null; last_name: string | null; opportunity_name?: string | null } | null; fact_find_applicants: FactFindApplicantRow[] };
 export const FACT_FIND_SELECT = '*,leads(first_name,last_name,opportunity_name),fact_find_applicants(*,fact_find_consents(*),fact_find_links(id,created_at,expires_at,revoked_at,sent_to),document_requests(id,name,fact_find_item,status,rejection_reason,reviewed_at,superseded_at,file_name,uploaded_at,document_request_files(id,file_name,file_path,uploaded_at)))';
 
@@ -74,9 +74,13 @@ export const JOURNEY_LABEL: Record<JourneyStage, string> = { pending_fact_find: 
 export const isJourneyStage = (value: unknown): value is JourneyStage => typeof value === 'string' && (JOURNEY_STAGES as readonly string[]).includes(value);
 const stageRank = (stage: JourneyStage) => JOURNEY_STAGES.indexOf(stage);
 const overallStatus = (find: FactFindRow) => dealProgress(find.fact_find_applicants.map(applicant => ({ ...applicant, consented: consentsOf(applicant).length > 0 }))).status;
-/** Where the records alone put a fact find: completed once every applicant has signed, documents complete once every checklist is in. Never "Documents requested", which only a broker sets. */
+/**
+ * Where the records alone put a fact find: Documents requested as soon as every applicant has signed, Documents complete
+ * once every checklist is in. "Fact find completed" is only ever a broker's own choice. The database makes the same move
+ * (and records it) at the moment of signing; this keeps every screen right even for a record that move never touched.
+ */
 export function derivedStage(find: FactFindRow): JourneyStage {
-  return overallStatus(find) !== 'signed' ? 'pending_fact_find' : awaitingDocuments(find) ? 'fact_find_completed' : 'documents_complete';
+  return overallStatus(find) !== 'signed' ? 'pending_fact_find' : awaitingDocuments(find) ? 'documents_requested' : 'documents_complete';
 }
 /**
  * The stage to show. A manual move wins, so a reload never undoes it; automatic progress takes over only when the
@@ -128,7 +132,7 @@ export type AuditEvent = { at: string; text: string; kind: 'created' | 'link' | 
 export function auditTrail(find: FactFindRow): AuditEvent[] {
   const events: AuditEvent[] = []; const many = find.fact_find_applicants.length > 1;
   if (find.created_at) events.push({ at: find.created_at, kind: 'created', text: 'Fact find created' });
-  for (const move of find.stage_history ?? []) if (move?.at) events.push({ at: move.at, kind: 'stage', text: `Stage moved: ${isJourneyStage(move.from) ? JOURNEY_LABEL[move.from] : move.from} → ${isJourneyStage(move.to) ? JOURNEY_LABEL[move.to] : move.to}${move.by_name ? ` — by ${move.by_name}` : ''}` });
+  for (const move of find.stage_history ?? []) if (move?.at) events.push({ at: move.at, kind: 'stage', text: `Stage moved${move.auto ? ' automatically' : ''}: ${isJourneyStage(move.from) ? JOURNEY_LABEL[move.from] : move.from} → ${isJourneyStage(move.to) ? JOURNEY_LABEL[move.to] : move.to}${move.auto ? (move.reason === 'signed' ? ' — fact find signed' : ' — already signed') : move.by_name ? ` — by ${move.by_name}` : ''}` });
   for (const applicant of find.fact_find_applicants) {
     const who = many ? ` — ${applicant.name}` : ''; const links = applicant.fact_find_links ?? [];
     for (const link of links) {

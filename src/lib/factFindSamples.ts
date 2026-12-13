@@ -23,8 +23,8 @@ export function sampleFactFinds(now = Date.now()): FactFindRow[] {
   return [
     row('sample-1', names[0], now, person('sample-a1', names[0], now)),
     row('sample-2', names[1], now, person('sample-a2', names[1], now, { current_step: 3, fact_find_consents: consent(names[1], now) })),
-    row('sample-3', names[2], now, person('sample-a3', names[2], now, { ...signed(names[2], now), document_requests: uploads('sample-a3', now, 2) }), { doc_purpose: 'buying' }),
-    row('sample-4', names[3], now, person('sample-a4', names[3], now, { ...signed(names[3], now), document_requests: uploads('sample-a4', now, 4) }), { doc_purpose: 'buying', stage: 'documents_requested', stage_basis: 'fact_find_completed', stage_set_at: iso(now, 2), stage_history: [{ at: iso(now, 2), by_name: 'Sample Broker', from: 'fact_find_completed', to: 'documents_requested' }] }),
+    row('sample-3', names[2], now, person('sample-a3', names[2], now, { ...signed(names[2], now), document_requests: uploads('sample-a3', now, 2) }), { doc_purpose: 'buying', stage: 'fact_find_completed', stage_basis: 'documents_requested', stage_set_at: iso(now, 1), stage_history: [{ at: iso(now, 3), auto: true, reason: 'signed', from: 'pending_fact_find', to: 'documents_requested' }, { at: iso(now, 1), by_name: 'Sample Broker', from: 'documents_requested', to: 'fact_find_completed' }] }),
+    row('sample-4', names[3], now, person('sample-a4', names[3], now, { ...signed(names[3], now), document_requests: uploads('sample-a4', now, 4) }), { doc_purpose: 'buying', stage: 'documents_requested', stage_basis: 'documents_requested', stage_set_at: iso(now, 3), stage_history: [{ at: iso(now, 3), auto: true, reason: 'signed', from: 'pending_fact_find', to: 'documents_requested' }] }),
     row('sample-5', names[4], now, person('sample-a5', names[4], now, { ...signed(names[4], now), document_requests: uploads('sample-a5', now) }), { doc_purpose: 'buying' }),
   ];
 }

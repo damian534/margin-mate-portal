@@ -47,7 +47,7 @@ describe('fact find audit trail', () => {
 describe('deal fact-find state', () => {
   it('is pending and not started before anyone opens their link', () => expect(dealFactFindState(find([applicant({ fact_find_consents: [], current_step: 0, revision: 0 })]))).toMatchObject({ key: 'not_started', pending: true, label: 'Pending fact find' }));
   it('is pending while answers are in progress', () => expect(dealFactFindState(find([applicant()]))).toMatchObject({ key: 'in_progress', pending: true }));
-  it('stays pending after signing until the documents are in', () => expect(dealFactFindState(find([applicant(signed)]))).toMatchObject({ key: 'awaiting_documents', pending: true }));
+  it('stays pending after signing until the documents are in', () => expect(dealFactFindState(find([applicant(signed)]))).toMatchObject({ key: 'documents_requested', pending: true, detail: 'Documents requested' }));
   it('stays pending until every applicant has signed', () => expect(dealFactFindState(find([applicant(signed), applicant({ id: 'a2', display_order: 1 })])).pending).toBe(true));
   it('is complete once signed and every checklist item is in or waived', () => {
     const person = applicant(signed); const items = applicantDocuments(person, 'other')!.lines.filter(line => !line.item.optional);

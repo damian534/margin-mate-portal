@@ -33,7 +33,7 @@ export function StagePanel({ find, onMove, disabled }: { find: FactFindRow; onMo
   const stage = journeyStage(find); const next = nextStage(stage); const manual = find.stage === stage; const last = (find.stage_history ?? []).at(-1);
   return <section className="ff-card p-4 space-y-3" aria-label="Stage" data-testid="stage-panel">
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2"><h2 className="ff-eyebrow">Stage</h2><StageChip stage={stage} />
-      <span className="text-xs text-muted-foreground">{manual ? `Set by ${last?.by_name ?? 'a team member'}${find.stage_set_at ? ` on ${new Date(find.stage_set_at).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}` : 'Worked out from signatures and documents'}</span></div>
+      <span className="text-xs text-muted-foreground">{manual && last?.auto && last.to === stage ? 'Moved automatically when the fact find was signed' : manual ? `Set by ${last?.by_name ?? 'a team member'}${find.stage_set_at ? ` on ${new Date(find.stage_set_at).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}` : 'Worked out from signatures and documents'}</span></div>
     <div className="flex flex-wrap items-center gap-2">
       {next && <Button className="h-11 sm:h-10 gap-2" disabled={disabled} data-testid="stage-next" onClick={() => onMove(find, next)}>Move to {JOURNEY_LABEL[next]}<ArrowRight className="w-4 h-4" /></Button>}
       <StageSelect find={find} onMove={onMove} disabled={disabled} className="h-11 sm:h-10 w-full sm:w-56" />

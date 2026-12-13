@@ -18,30 +18,41 @@ const docsIn = () => find([applicant({ ...signed, document_requests: allDocs() }
 describe('fact find journey stage — worked out from the records', () => {
   it('has the four stages in journey order with the agreed names', () => expect(JOURNEY_STAGES.map(stage => JOURNEY_LABEL[stage])).toEqual(['Pending fact find', 'Fact find completed', 'Documents requested', 'Documents complete']));
   it('is Pending fact find until every applicant has signed', () => { expect(derivedStage(pending())).toBe('pending_fact_find'); expect(derivedStage(find([applicant(signed), applicant({ id: 'a2', display_order: 1 })]))).toBe('pending_fact_find'); });
-  it('is Fact find completed once everyone has signed and documents are outstanding', () => expect(derivedStage(completed())).toBe('fact_find_completed'));
+  it('moves to Documents requested by itself once everyone has signed', () => expect(derivedStage(completed())).toBe('documents_requested'));
   it('is Documents complete once every checklist item is in', () => expect(derivedStage(docsIn())).toBe('documents_complete'));
-  it('never lands in Documents requested by itself', () => expect([pending(), completed(), docsIn()].map(derivedStage)).not.toContain('documents_requested'));
-  it('existing fact finds with no manual stage show their derived stage', () => expect(journeyStage({ ...completed(), stage: null })).toBe('fact_find_completed'));
+  it('existing signed fact finds with no saved stage land in Documents requested, or Documents complete when everything is in', () => { expect(journeyStage({ ...completed(), stage: null })).toBe('documents_requested'); expect(journeyStage({ ...docsIn(), stage: null })).toBe('documents_complete'); });
+});
+
+const auto = { stage: 'documents_requested', stage_basis: 'documents_requested', stage_history: [{ at: '2026-12-10T02:00:00Z', auto: true, reason: 'signed', from: 'pending_fact_find', to: 'documents_requested' }] };
+describe('fact find journey stage — automatic move on signing', () => {
+  it('shows Documents requested after the server moved it at signing', () => expect(journeyStage({ ...completed(), ...auto })).toBe('documents_requested'));
+  it('still reaches Documents complete when the documents all come in', () => expect(journeyStage({ ...docsIn(), ...auto })).toBe('documents_complete'));
+  it('lists the automatic move once in the audit trail', () => expect(auditTrail({ ...completed(), ...auto }).filter(event => event.kind === 'stage').map(event => event.text)).toEqual(['Stage moved automatically: Pending fact find → Documents requested — fact find signed']));
+  it('a broker moving it back to Fact find completed afterwards is not undone by a reload', () => { const back = applyStageMove({ ...completed(), ...auto }, 'fact_find_completed', 'Damian Medici'); expect(back.stage_basis).toBe('documents_requested'); expect(journeyStage(back)).toBe('fact_find_completed'); });
+  it('a broker moving it back to Pending fact find afterwards is not undone by a reload', () => expect(journeyStage(applyStageMove({ ...completed(), ...auto }, 'pending_fact_find', 'x'))).toBe('pending_fact_find'));
+  const sql = readFileSync('drizzle/migrations/0029_fact_find_auto_documents_requested.sql', 'utf8');
+  it('is triggered in the database only when an unsigned applicant becomes signed', () => expect(sql).toMatch(/AFTER UPDATE OF signed_at ON public\.fact_find_applicants\s+FOR EACH ROW\s+WHEN \(OLD\.signed_at IS NULL AND NEW\.signed_at IS NOT NULL\)/));
+  it('waits for every applicant and never moves a card that is already there or further', () => { expect(sql).toMatch(/a\.signed_at IS NULL\) THEN RETURN NEW/); expect(sql).toMatch(/IF _find\.stage IN \('documents_requested', 'documents_complete'\) THEN RETURN NEW/); });
+  it('can never fail the signature and sends nothing', () => { expect(sql).toMatch(/EXCEPTION WHEN OTHERS THEN/); expect(sql).not.toMatch(/net\.http|pg_net|send/i); });
 });
 
 describe('fact find journey stage — manual moves', () => {
-  it('a move to Documents requested holds on later loads', () => expect(journeyStage({ ...completed(), stage: 'documents_requested', stage_basis: 'fact_find_completed' })).toBe('documents_requested'));
-  it('still shows Documents complete once the documents all come in', () => expect(journeyStage({ ...docsIn(), stage: 'documents_requested', stage_basis: 'fact_find_completed' })).toBe('documents_complete'));
-  it('a client signing after a manual Pending move still shows Fact find completed', () => expect(journeyStage({ ...completed(), stage: 'pending_fact_find', stage_basis: 'pending_fact_find' })).toBe('fact_find_completed'));
-  it('keeps a stage that is already further along when the client signs', () => expect(journeyStage({ ...completed(), stage: 'documents_requested', stage_basis: 'pending_fact_find' })).toBe('documents_requested'));
+  it('a manual move holds on later loads', () => expect(journeyStage({ ...completed(), stage: 'fact_find_completed', stage_basis: 'documents_requested' })).toBe('fact_find_completed'));
+  it('a client signing after a manual Pending move still progresses', () => expect(journeyStage({ ...completed(), stage: 'pending_fact_find', stage_basis: 'pending_fact_find' })).toBe('documents_requested'));
+  it('keeps a stage that is already further along when the client signs', () => expect(journeyStage({ ...completed(), stage: 'documents_complete', stage_basis: 'pending_fact_find' })).toBe('documents_complete'));
   it('a move back from Documents complete is not undone by the next load', () => expect(journeyStage({ ...docsIn(), stage: 'documents_requested', stage_basis: 'documents_complete' })).toBe('documents_requested'));
-  it('a manual Documents complete holds while documents are outstanding', () => expect(journeyStage({ ...completed(), stage: 'documents_complete', stage_basis: 'fact_find_completed' })).toBe('documents_complete'));
-  it('ignores an unknown saved stage', () => expect(resolveStage('nonsense', null, 'fact_find_completed')).toBe('fact_find_completed'));
+  it('a manual Documents complete holds while documents are outstanding', () => expect(journeyStage({ ...completed(), stage: 'documents_complete', stage_basis: 'documents_requested' })).toBe('documents_complete'));
+  it('ignores an unknown saved stage', () => expect(resolveStage('nonsense', null, 'documents_requested')).toBe('documents_requested'));
   it('offers the next stage and none after the last', () => { expect(nextStage('fact_find_completed')).toBe('documents_requested'); expect(nextStage('documents_complete')).toBeNull(); });
   it('records who moved it, from where and to where', () => {
-    const moved = applyStageMove(completed(), 'documents_requested', 'Damian Medici', '2026-12-14T00:00:00Z');
-    expect(moved).toMatchObject({ stage: 'documents_requested', stage_basis: 'fact_find_completed', stage_history: [{ at: '2026-12-14T00:00:00Z', by_name: 'Damian Medici', from: 'fact_find_completed', to: 'documents_requested' }] });
-    expect(auditTrail(moved)[0]).toMatchObject({ kind: 'stage', text: 'Stage moved: Fact find completed → Documents requested — by Damian Medici' });
+    const moved = applyStageMove(completed(), 'documents_complete', 'Damian Medici', '2026-12-14T00:00:00Z');
+    expect(moved).toMatchObject({ stage: 'documents_complete', stage_basis: 'documents_requested', stage_history: [{ at: '2026-12-14T00:00:00Z', by_name: 'Damian Medici', from: 'documents_requested', to: 'documents_complete' }] });
+    expect(auditTrail(moved)[0]).toMatchObject({ kind: 'stage', text: 'Stage moved: Documents requested → Documents complete — by Damian Medici' });
   });
-  it('moving to the stage it is already in changes nothing', () => { const same = completed(); expect(applyStageMove(same, 'fact_find_completed', 'x')).toBe(same); });
+  it('moving to the stage it is already in changes nothing', () => { const same = completed(); expect(applyStageMove(same, 'documents_requested', 'x')).toBe(same); });
   it('deal cards follow the stage', () => {
-    expect(dealFactFindState(completed())).toMatchObject({ key: 'awaiting_documents', pending: true });
-    expect(dealFactFindState({ ...completed(), stage: 'documents_requested', stage_basis: 'fact_find_completed' })).toMatchObject({ key: 'documents_requested', pending: true, detail: 'Documents requested' });
+    expect(dealFactFindState(completed())).toMatchObject({ key: 'documents_requested', pending: true, detail: 'Documents requested' });
+    expect(dealFactFindState({ ...completed(), stage: 'fact_find_completed', stage_basis: 'documents_requested' })).toMatchObject({ key: 'awaiting_documents', pending: true });
     expect(dealFactFindState(docsIn())).toMatchObject({ key: 'complete', pending: false });
   });
 });
@@ -49,14 +60,14 @@ describe('fact find journey stage — manual moves', () => {
 describe('fact find kanban grouping', () => {
   it('always returns the four columns, empty ones included', () => expect(Object.keys(groupByStage([]))).toEqual([...JOURNEY_STAGES]));
   it('puts each fact find in exactly one column, in its stage', () => {
-    const requested = { ...completed(), id: 'f4', stage: 'documents_requested', stage_basis: 'fact_find_completed' };
-    const columns = groupByStage([{ ...pending(), id: 'f1' }, { ...completed(), id: 'f2' }, { ...docsIn(), id: 'f3' }, requested]);
+    const held = { ...completed(), id: 'f2', stage: 'fact_find_completed', stage_basis: 'documents_requested' };
+    const columns = groupByStage([{ ...pending(), id: 'f1' }, held, { ...docsIn(), id: 'f3' }, { ...completed(), id: 'f4' }]);
     expect(Object.fromEntries(JOURNEY_STAGES.map(stage => [stage, columns[stage].map(item => item.id)]))).toEqual({ pending_fact_find: ['f1'], fact_find_completed: ['f2'], documents_requested: ['f4'], documents_complete: ['f3'] });
   });
   it('moves a card to its new column and changes both counts', () => {
-    const before = [{ ...completed(), id: 'f2' }]; const after = before.map(item => applyStageMove(item, 'documents_requested', 'x'));
-    expect(groupByStage(before).fact_find_completed).toHaveLength(1);
-    expect(groupByStage(after).fact_find_completed).toHaveLength(0); expect(groupByStage(after).documents_requested).toHaveLength(1);
+    const before = [{ ...completed(), id: 'f2' }]; const after = before.map(item => applyStageMove(item, 'documents_complete', 'x'));
+    expect(groupByStage(before).documents_requested).toHaveLength(1);
+    expect(groupByStage(after).documents_requested).toHaveLength(0); expect(groupByStage(after).documents_complete).toHaveLength(1);
   });
   it('counts documents x of y for the card', () => { expect(documentCount(pending()).label).toBe('Docs after signing'); const docs = documentCount(docsIn()); expect(docs.label).toBe(`Docs ${docs.total} of ${docs.total}`); expect(docs.idReceived).toBe(true); });
   it('sample mode has a made-up fact find in every column', () => { const samples = sampleFactFinds(Date.parse('2026-12-14T00:00:00Z')); expect(samples.every(isSampleFactFind)).toBe(true); expect(JOURNEY_STAGES.every(stage => groupByStage(samples)[stage].length > 0)).toBe(true); });
