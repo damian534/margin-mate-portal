@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
-  bookingNote, buildMetadataPatch, computeSignature, escapeLike, eventTypeMatches, normaliseEmail,
+  bookingNote, bookingRecorded, buildMetadataPatch, cancellationNote, cancellationPatch, computeSignature, escapeLike, eventTypeMatches, normaliseEmail,
   parseSignatureHeader, pickLead, stageChange, timestampFresh, verifySignature,
 } from "../../supabase/functions/calendly-webhook/rules";
 
@@ -107,6 +107,7 @@ describe("Calendly booking update", () => {
       calendly_start_time: payload.scheduled_event.start_time,
       calendly_event_name: "Property Strategy Call",
       calendly_booked_at: payload.created_at,
+      calendly_history: [{ event: "booked", invitee_uri: payload.uri, at: payload.created_at, start_time: payload.scheduled_event.start_time }],
     });
     expect(buildMetadataPatch(null, { ...payload, created_at: undefined }, "2026-12-12T03:00:00.000Z"))
       .toMatchObject({ calendly_invitee_uri: payload.uri, calendly_booked_at: "2026-12-12T03:00:00.000Z" });
@@ -134,5 +135,49 @@ describe("Calendly booking update", () => {
     expect(note).toContain("15 Dec 2026");
     expect(note).toMatch(/11:30\s?am/i);
     expect(note).toContain("(booked ");
+  });
+});
+
+describe("Calendly cancellation and re-booking", () => {
+  const booked = buildMetadataPatch({ webflow: { submission_id: "s1" } }, payload);
+  const cancelPayload = { ...payload, cancellation: { reason: "Something came up", created_at: "2026-12-13T01:00:00.000000Z" }, rescheduled: true };
+  it("records the cancellation, its reason and the history, keeping other metadata", () => {
+    const result = cancellationPatch(booked, cancelPayload);
+    expect(result.kind).toBe("cancel");
+    if (result.kind !== "cancel") return;
+    expect(result.metadata).toMatchObject({
+      webflow: { submission_id: "s1" }, calendly_booked_at: payload.created_at, calendly_canceled_at: "2026-12-13T01:00:00.000000Z",
+      calendly_canceled_invitee_uri: payload.uri, calendly_cancel_reason: "Something came up", calendly_rescheduled: true,
+    });
+    expect((result.metadata.calendly_history as { event: string }[]).map(entry => entry.event)).toEqual(["booked", "canceled"]);
+    expect(cancellationNote(result.metadata)).toContain("Calendly booking cancelled");
+    expect(cancellationNote(result.metadata)).toContain("Something came up");
+  });
+  it("treats a retry of the same cancellation as a duplicate", () => {
+    const first = cancellationPatch(booked, cancelPayload);
+    if (first.kind !== "cancel") throw new Error("expected a cancellation");
+    expect(cancellationPatch(first.metadata, cancelPayload).kind).toBe("duplicate");
+  });
+  it("only notes a late cancellation of an older booking once a newer booking is live", () => {
+    const rebooked = buildMetadataPatch(booked, { ...payload, uri: "https://api.calendly.com/scheduled_events/EV2/invitees/INV2", created_at: "2026-12-13T01:00:01.000000Z" });
+    const late = cancellationPatch(rebooked, cancelPayload);
+    expect(late.kind).toBe("superseded");
+    if (late.kind !== "superseded") return;
+    expect(late.metadata.calendly_canceled_at).toBeUndefined();
+    expect(late.metadata.calendly_invitee_uri).toBe("https://api.calendly.com/scheduled_events/EV2/invitees/INV2");
+    expect(cancellationPatch(late.metadata, cancelPayload).kind).toBe("duplicate");
+  });
+  it("a re-booking becomes the current booking and clears the cancellation and no-show", () => {
+    const cancelled = cancellationPatch(booked, cancelPayload);
+    if (cancelled.kind !== "cancel") throw new Error("expected a cancellation");
+    const next = buildMetadataPatch({ ...cancelled.metadata, calendly_no_show_at: "2026-12-13T02:00:00Z" },
+      { ...payload, uri: "https://api.calendly.com/scheduled_events/EV2/invitees/INV2", created_at: "2026-12-13T03:00:00.000000Z" }) as Record<string, unknown>;
+    expect(next.calendly_booked_at).toBe("2026-12-13T03:00:00.000000Z");
+    expect(next.calendly_canceled_at).toBeUndefined();
+    expect(next.calendly_no_show_at).toBeUndefined();
+    expect(next.calendly_cancel_reason).toBeUndefined();
+    // A late retry of the first booking is recognised and must not replace the newer one.
+    expect(bookingRecorded(next, payload.uri)).toBe(true);
+    expect(bookingRecorded(next, "https://api.calendly.com/scheduled_events/EV9/invitees/INV9")).toBe(false);
   });
 });

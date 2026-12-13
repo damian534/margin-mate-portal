@@ -1,7 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
-import { authorisedKey, isSubmissionDuplicate, leadCapiInput, mapWebflowLead } from "./mapping.ts";
+import { authorisedKey, enquiryConsent, isSubmissionDuplicate, leadCapiInput, mapWebflowLead } from "./mapping.ts";
+import { emailOptedOut } from "../_shared/workflowEmail.ts";
 import { sendMetaCapiEvent } from "../_shared/metaCapi.ts";
 
 const DEFAULT_BROKER_ID = "88fa4fe4-2468-4665-8c52-a658582d78cc";
@@ -47,7 +48,7 @@ Deno.serve(async req => {
     if (existing) return json({ ok: true });
 
     const lead = mapWebflowLead(parsed.data, DEFAULT_BROKER_ID);
-    const { error } = await db.from("leads").insert(lead);
+    const { data: created, error } = await db.from("leads").insert(lead).select("id").single();
     if (error) {
       // A concurrent delivery may have inserted this submission after our lookup.
       if (isSubmissionDuplicate(error)) {
@@ -57,6 +58,16 @@ Deno.serve(async req => {
       }
       console.error("Webflow lead insert failed", error.code);
       return json({ error: "Could not create lead" }, 500);
+    }
+    // Record follow-up consent for the enquiry. A problem here never fails the intake.
+    try {
+      if (created?.id && lead.email) {
+        const optedOut = await emailOptedOut(db, DEFAULT_BROKER_ID, lead.email);
+        const { error: consentError } = await db.from("lead_consents").insert(enquiryConsent(created.id, parsed.data.payload, optedOut));
+        if (consentError) console.error("Webflow lead consent failed", consentError.code);
+      }
+    } catch {
+      console.error("Webflow lead consent failed");
     }
     // Only a newly created lead is reported to Meta; a reporting problem never changes the response.
     try {

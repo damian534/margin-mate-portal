@@ -45,6 +45,7 @@ import { EsignSection } from '@/components/esign/EsignSection';
 import { SectionCard } from '@/components/lead/SectionCard';
 import { FormAnswersCard } from '@/components/lead/FormAnswersCard';
 import { SimpleLeadCard } from '@/components/lead/SimpleLeadCard';
+import { MarkNoShowButton } from '@/components/workflows/MarkNoShowButton';
 import { DealRevenueSummary } from '@/components/lead/DealRevenueSummary';
 import { DealFactFindCard } from '@/components/standalone-fact-find/DealFactFindCard';
 import { DealDocumentChecklist } from '@/components/standalone-fact-find/DealDocumentChecklist';
@@ -1257,6 +1258,9 @@ export function LeadDetailSheet({
       <SheetContent className="w-[95vw] sm:max-w-5xl lg:max-w-[1100px] overflow-y-auto p-0">
         {simpleLead ? (<>
           <SheetHeader className="sr-only"><SheetTitle>{lead.first_name} {lead.last_name}</SheetTitle></SheetHeader>
+          {lead.wip_status === 'meeting_booked' && (
+            <div className="flex justify-end px-6 pt-4 pr-14"><MarkNoShowButton leadId={lead.id} disabled={isPreviewMode} /></div>
+          )}
           <SimpleLeadCard
             key={lead.id}
             revenue={<><DealRevenueSummary leadId={lead.id} loanAmount={lead.loan_amount} mandateFee={lead.mandate_fee ?? 0} isPreviewMode={isPreviewMode} onSaved={fields => onLeadChange({ ...lead, ...fields })} /><DealFactFindCard leadId={lead.id} isPreviewMode={isPreviewMode} /></>}
@@ -1348,6 +1352,7 @@ export function LeadDetailSheet({
                   })() : (
                     <StatusBadge status={lead.status} statuses={statuses} />
                   )}
+                  {lead.wip_status === 'meeting_booked' && <MarkNoShowButton leadId={lead.id} disabled={isPreviewMode} />}
                   {lead.loan_purpose && (
                     <span className="text-xs font-normal text-muted-foreground">
                       {LOAN_PURPOSE_OPTIONS.find(o => o.value === lead.loan_purpose)?.label || lead.loan_purpose}

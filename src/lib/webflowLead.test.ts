@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { authorisedKey, isSubmissionDuplicate, leadCapiInput, mapWebflowLead, type WebflowSubmission } from "../../supabase/functions/webflow-lead/mapping";
+import { authorisedKey, enquiryConsent, isSubmissionDuplicate, leadCapiInput, mapWebflowLead, type WebflowSubmission } from "../../supabase/functions/webflow-lead/mapping";
 
 const submission: WebflowSubmission = {
   triggerType: "form_submission",
@@ -96,5 +96,21 @@ describe("Webflow attribution and Meta tracking fields", () => {
     expect(input.last_name).toBeUndefined();
     expect(input.phone).toBeUndefined();
     expect(input.fbp).toBeUndefined();
+  });
+});
+
+describe("Webflow enquiry consent", () => {
+  const payload = { id: "webflow-test-submission", name: "Acquire Application" };
+  it("records email follow-up consent with the submission as evidence", () => {
+    expect(enquiryConsent("lead-1", payload, false, "2026-12-08T06:10:00.000Z")).toEqual({
+      lead_id: "lead-1", applicant_id: null, consent_type: "email_follow_up", granted: true, granted_at: "2026-12-08T06:10:00.000Z",
+      captured_via: "margin_acquire_enquiry", evidence: "Webflow submission webflow-test-submission (form: Acquire Application)", notes: null,
+    });
+  });
+  it("records consent as not given for an address that already opted out", () => {
+    const consent = enquiryConsent("lead-1", payload, true);
+    expect(consent.granted).toBe(false);
+    expect(consent.granted_at).toBeNull();
+    expect(consent.notes).toContain("opted out");
   });
 });

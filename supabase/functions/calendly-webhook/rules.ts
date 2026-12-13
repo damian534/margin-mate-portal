@@ -62,6 +62,7 @@ const text = (value: unknown): string => typeof value === "string" ? value.trim(
 export interface CalendlyPayload {
   uri?: unknown; email?: unknown; created_at?: unknown; scheduling_url?: unknown; event_type?: unknown;
   scheduled_event?: { uri?: unknown; name?: unknown; start_time?: unknown; event_type?: unknown } | null;
+  cancellation?: { reason?: unknown; created_at?: unknown } | null; rescheduled?: unknown;
 }
 
 /** Strict filter: an exact event-type URI once configured, otherwise the known name or booking page. */
@@ -101,17 +102,69 @@ export function pickLead<T extends LeadCandidate>(leads: T[], email: string): T 
   return matches[0] ?? null;
 }
 
+const HISTORY_LIMIT = 20;
+const CANCEL_KEYS = ["calendly_canceled_at", "calendly_canceled_invitee_uri", "calendly_cancel_reason", "calendly_rescheduled", "calendly_no_show_at"];
+type History = { event: string; invitee_uri: string; at: string; start_time?: string | null; reason?: string }[];
+const metadataOf = (existing: unknown): Record<string, unknown> =>
+  existing && typeof existing === "object" && !Array.isArray(existing) ? existing as Record<string, unknown> : {};
+const historyOf = (base: Record<string, unknown>): History => Array.isArray(base.calendly_history) ? base.calendly_history as History : [];
+
+/** True when this booking was already saved on the lead, even if a newer booking has replaced it since. */
+export function bookingRecorded(existing: unknown, inviteeUri: string): boolean {
+  const base = metadataOf(existing);
+  return base.calendly_invitee_uri === inviteeUri || historyOf(base).some(entry => entry.event === "booked" && entry.invitee_uri === inviteeUri);
+}
+
+/** A new booking becomes the current one: any earlier cancellation or no-show is cleared and kept in the history. */
 export function buildMetadataPatch(existing: unknown, payload: CalendlyPayload, nowIso: string = new Date().toISOString()) {
-  const base = existing && typeof existing === "object" && !Array.isArray(existing) ? existing as Record<string, unknown> : {};
+  const base = { ...metadataOf(existing) };
+  for (const key of CANCEL_KEYS) delete base[key];
   const event = payload.scheduled_event;
+  const bookedAt = text(payload.created_at) || nowIso;
   return {
     ...base,
     calendly_invitee_uri: text(payload.uri),
     calendly_event_uri: text(event?.uri) || null,
     calendly_start_time: text(event?.start_time) || null,
     calendly_event_name: text(event?.name) || null,
-    calendly_booked_at: text(payload.created_at) || nowIso,
+    calendly_booked_at: bookedAt,
+    calendly_history: [...historyOf(base), { event: "booked", invitee_uri: text(payload.uri), at: bookedAt, start_time: text(event?.start_time) || null }].slice(-HISTORY_LIMIT),
   };
+}
+
+export type CancellationResult =
+  | { kind: "duplicate" }
+  | { kind: "superseded" | "cancel"; metadata: Record<string, unknown> };
+
+/**
+ * A cancellation ends the current booking. One for an older booking that a newer live booking has
+ * already replaced (a reschedule whose two events arrived out of order) is only added to the history.
+ */
+export function cancellationPatch(existing: unknown, payload: CalendlyPayload, nowIso: string = new Date().toISOString()): CancellationResult {
+  const base = metadataOf(existing);
+  const uri = text(payload.uri);
+  const history = historyOf(base);
+  if (base.calendly_canceled_invitee_uri === uri || history.some(entry => entry.event === "canceled" && entry.invitee_uri === uri)) return { kind: "duplicate" };
+  const at = text(payload.cancellation?.created_at) || nowIso;
+  const reason = text(payload.cancellation?.reason).slice(0, 500);
+  const entry = { event: "canceled", invitee_uri: uri, at, ...(reason ? { reason } : {}) };
+  const calendly_history = [...history, entry].slice(-HISTORY_LIMIT);
+  const current = text(base.calendly_invitee_uri);
+  const live = !!text(base.calendly_booked_at) && !text(base.calendly_canceled_at);
+  if (current && current !== uri && live) return { kind: "superseded", metadata: { ...base, calendly_history } };
+  return {
+    kind: "cancel",
+    metadata: {
+      ...base, calendly_canceled_at: at, calendly_canceled_invitee_uri: uri, calendly_history,
+      ...(reason ? { calendly_cancel_reason: reason } : {}), ...(payload.rescheduled === true ? { calendly_rescheduled: true } : {}),
+    },
+  };
+}
+
+export function cancellationNote(metadata: Record<string, unknown>): string {
+  const name = (text(metadata.calendly_event_name) || DEFAULT_EVENT_NAME).slice(0, 200);
+  const reason = text(metadata.calendly_cancel_reason);
+  return `Calendly booking cancelled: ${name} on ${melbourne(text(metadata.calendly_start_time))}${reason ? ` (reason: ${reason})` : ""}`;
 }
 
 export interface StageRow { name: string; dashboard: string | null }

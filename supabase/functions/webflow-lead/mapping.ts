@@ -102,3 +102,12 @@ export function leadCapiInput(lead: ReturnType<typeof mapWebflowLead>, submissio
 export function isSubmissionDuplicate(error: { code?: string } | null): boolean {
   return error?.code === "23505";
 }
+/** Follow-up consent recorded with a new enquiry; an address that has already opted out is recorded as not given. */
+export function enquiryConsent(leadId: string, payload: { id: string; name: string }, optedOut: boolean, nowIso: string = new Date().toISOString()) {
+  return {
+    lead_id: leadId, applicant_id: null, consent_type: "email_follow_up", granted: !optedOut,
+    granted_at: optedOut ? null : nowIso, captured_via: "margin_acquire_enquiry",
+    evidence: `Webflow submission ${payload.id} (form: ${payload.name})`.slice(0, 500),
+    notes: optedOut ? "This email address had already opted out when the enquiry arrived." : null,
+  };
+}

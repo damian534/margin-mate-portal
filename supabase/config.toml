@@ -33,8 +33,6 @@ project_id = "capydxuqpclcwadhwgvz"
     verify_jwt = false
   [functions.new-lead-sms]
     verify_jwt = false
-  [functions.client-workflow]
-    verify_jwt = false
   [functions.contact-zapier-sync]
     verify_jwt = false
 
@@ -48,4 +46,10 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.meta-capi-stage]
+verify_jwt = false
+
+[functions.process-workflows]
+verify_jwt = false
+
+[functions.workflow-builder]
 verify_jwt = false

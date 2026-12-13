@@ -3943,6 +3943,217 @@ export type Database = {
         }
         Relationships: []
       }
+      workflow_enrollments: {
+        Row: {
+          broker_id: string
+          context: NonNullable<Json>
+          current_position: number
+          enrolled_at: string
+          exit_reason: string | null
+          finished_at: string | null
+          id: string
+          lead_id: string
+          locked_until: string | null
+          next_run_at: string
+          recheck: boolean
+          status: string
+          workflow_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          broker_id: string
+          context?: NonNullable<Json>
+          current_position?: number
+          enrolled_at?: string
+          exit_reason?: string | null
+          finished_at?: string | null
+          id?: string
+          lead_id: string
+          locked_until?: string | null
+          next_run_at?: string
+          recheck?: boolean
+          status?: string
+          workflow_id: string
+        }
+        Update: {
+          broker_id?: string
+          context?: NonNullable<Json>
+          current_position?: number
+          enrolled_at?: string
+          exit_reason?: string | null
+          finished_at?: string | null
+          id?: string
+          lead_id?: string
+          locked_until?: string | null
+          next_run_at?: string
+          recheck?: boolean
+          status?: string
+          workflow_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workflow_enrollments_lead_id_fkey"
+            columns: ["lead_id"]
+            isOneToOne: false
+            referencedRelation: "leads"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workflow_enrollments_workflow_id_fkey"
+            columns: ["workflow_id"]
+            isOneToOne: false
+            referencedRelation: "workflows"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      workflow_logs: {
+        Row: {
+          broker_id: string
+          created_at: string
+          detail: string | null
+          enrollment_id: string
+          id: string
+          lead_id: string
+          provider_id: string | null
+          status: string
+          step_id: string | null
+          step_position: number | null
+          step_type: string
+          workflow_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          broker_id: string
+          created_at?: string
+          detail?: string | null
+          enrollment_id: string
+          id?: string
+          lead_id: string
+          provider_id?: string | null
+          status: string
+          step_id?: string | null
+          step_position?: number | null
+          step_type: string
+          workflow_id: string
+        }
+        Update: {
+          broker_id?: string
+          created_at?: string
+          detail?: string | null
+          enrollment_id?: string
+          id?: string
+          lead_id?: string
+          provider_id?: string | null
+          status?: string
+          step_id?: string | null
+          step_position?: number | null
+          step_type?: string
+          workflow_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workflow_logs_enrollment_id_fkey"
+            columns: ["enrollment_id"]
+            isOneToOne: false
+            referencedRelation: "workflow_enrollments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workflow_logs_lead_id_fkey"
+            columns: ["lead_id"]
+            isOneToOne: false
+            referencedRelation: "leads"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workflow_logs_workflow_id_fkey"
+            columns: ["workflow_id"]
+            isOneToOne: false
+            referencedRelation: "workflows"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      workflow_steps: {
+        Row: {
+          config: NonNullable<Json>
+          id: string
+          position: number
+          type: string
+          workflow_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          config?: NonNullable<Json>
+          id?: string
+          position: number
+          type: string
+          workflow_id: string
+        }
+        Update: {
+          config?: NonNullable<Json>
+          id?: string
+          position?: number
+          type?: string
+          workflow_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workflow_steps_workflow_id_fkey"
+            columns: ["workflow_id"]
+            isOneToOne: false
+            referencedRelation: "workflows"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      workflows: {
+        Row: {
+          active: boolean
+          allow_reentry: boolean
+          broker_id: string
+          created_at: string
+          description: string
+          entry_filter: NonNullable<Json>
+          exit_conditions: NonNullable<Json>
+          id: string
+          name: string
+          trigger_config: NonNullable<Json>
+          trigger_type: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          active?: boolean
+          allow_reentry?: boolean
+          broker_id: string
+          created_at?: string
+          description?: string
+          entry_filter?: NonNullable<Json>
+          exit_conditions?: NonNullable<Json>
+          id?: string
+          name: string
+          trigger_config?: NonNullable<Json>
+          trigger_type: string
+          updated_at?: string
+        }
+        Update: {
+          active?: boolean
+          allow_reentry?: boolean
+          broker_id?: string
+          created_at?: string
+          description?: string
+          entry_filter?: NonNullable<Json>
+          exit_conditions?: NonNullable<Json>
+          id?: string
+          name?: string
+          trigger_config?: NonNullable<Json>
+          trigger_type?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -3980,6 +4191,30 @@ export type Database = {
           user_id: string
         }[]
       }
+      claim_due_workflow_enrollments: {
+        Args: { _limit?: number }
+        Returns: {
+          broker_id: string
+          context: NonNullable<Json>
+          current_position: number
+          enrolled_at: string
+          exit_reason: string | null
+          finished_at: string | null
+          id: string
+          lead_id: string
+          locked_until: string | null
+          next_run_at: string
+          recheck: boolean
+          status: string
+          workflow_id: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "workflow_enrollments"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       create_chat_conversation: {
         Args: {
           _deal_id?: string
@@ -3994,6 +4229,10 @@ export type Database = {
       decline_lead_referral: {
         Args: { _referral_id: string }
         Returns: undefined
+      }
+      enroll_inactive_leads: {
+        Args: Record<PropertyKey, never>
+        Returns: number
       }
       fact_find_save_draft: {
         Args: {
