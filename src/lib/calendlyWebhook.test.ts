@@ -123,6 +123,11 @@ describe("Calendly booking update", () => {
     expect(stageChange({ status: "parked", wip_status: null }, wip, statuses).update).toEqual({ wip_status: "meeting_booked", status: "in_progress" });
     expect(stageChange({ status: "lost/archived", wip_status: null }, wip, []).update).toEqual({ wip_status: "meeting_booked", status: "in_progress" });
   });
+  it("moves a No Show deal back to Meeting Booked when a new booking arrives", () => {
+    const withNoShow = [...wip, { name: "no_show", dashboard: "leads" }];
+    expect(stageChange({ status: "new", wip_status: "no_show" }, withNoShow, statuses)).toEqual({ change: true, update: { wip_status: "meeting_booked" } });
+    expect(stageChange({ status: "new", wip_status: "lodged" }, withNoShow, statuses)).toEqual({ change: false, update: {} });
+  });
   it("leaves a deal that is further along where it is", () => {
     for (const stage of ["lodged", "pending_fact_find", "settled", "unknown_stage"]) {
       expect(stageChange({ status: "in_progress", wip_status: stage }, wip, statuses)).toEqual({ change: false, update: {} });

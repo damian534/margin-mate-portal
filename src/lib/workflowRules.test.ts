@@ -67,6 +67,22 @@ describe("workflow entry and exit", () => {
     // The worker records its own move in the context, so the same status no longer looks like a change.
     expect(exitReason(exits, lead({ status: "parked" }), enrolled({ status: "parked" }), false)).toBeNull();
   });
+  it("No Show workflow stays until the lead rebooks, moves stage, is parked or opts out", () => {
+    const exits = [{ type: "booked_after_enrollment" }, { type: "stage_moved_forward" }, { type: "status_in", values: ["parked", "lost/archived"] }, { type: "opted_out" }];
+    const run = enrolled({ status: "new", wip_status: "no_show", invitee_uri: "inv-1" });
+    const missed = { ...BOOKING, calendly_booked_at: "2026-12-08T01:00:00Z" };
+    const at = (over: Record<string, unknown> = {}) => lead({ wip_status: "no_show", metadata: missed, ...over });
+    expect(exitReason(exits, at(), run, false)).toBeNull();
+    // A hand move back to Meeting Booked ends the run; the rebooking exit is listed first, so it names the reason.
+    expect(exitReason(exits, at({ wip_status: "meeting_booked" }), run, false)).toBe("booked_after_enrollment");
+    expect(exitReason([{ type: "stage_moved_forward" }], at({ wip_status: "meeting_booked" }), run, false)).toBe("stage_moved_forward");
+    expect(exitReason(exits, at({ wip_status: "lodged" }), run, false)).toBe("stage_moved_forward");
+    expect(exitReason(exits, at({ metadata: { ...missed, calendly_invitee_uri: "inv-2", calendly_booked_at: "2026-12-11T00:00:00Z" } }), run, false)).toBe("booked_after_enrollment");
+    // Parking also changes the status, so the earlier-listed stage exit names the reason; the status exit alone agrees.
+    expect(exitReason(exits, at({ status: "parked" }), run, false)).toBe("stage_moved_forward");
+    expect(exitReason(exits.slice(2), at({ status: "parked" }), run, false)).toBe("status_in:parked");
+    expect(exitReason(exits, at(), run, true)).toBe("opted_out");
+  });
   it("checks conditions", () => {
     expect(conditionPasses({ check: "not_booked" }, lead())).toBe(true);
     expect(conditionPasses({ check: "not_booked" }, lead({ metadata: BOOKING }))).toBe(false);
@@ -201,5 +217,25 @@ describe("seeded Margin Acquire workflows", () => {
     expect(sql).toContain("active boolean NOT NULL DEFAULT false");
     expect(sql).toContain("CHECK (type IN ('wait','email','condition','set_stage','create_task'))");
     expect(sql.toLowerCase()).not.toMatch(/'sms'/);
+  });
+});
+
+describe("seeded No Show workflow", () => {
+  const sql = readFileSync("drizzle/migrations/0025_no_show_stage_and_workflow.sql", "utf8");
+  const steps = [...sql.matchAll(/^ \((\d+), '(\w+)', \$wfj\$(.*)\$wfj\$::jsonb\)/gm)]
+    .map(match => ({ position: Number(match[1]), type: match[2] as "wait" | "email", config: JSON.parse(match[3]) as Record<string, unknown> }));
+  it("is switched off and every step passes the saving rules", () => {
+    expect(sql.split("INSERT INTO public.workflows(")).toHaveLength(2);
+    expect(sql).toMatch(/\$wft\$, false, 'stage_changed', \$wfj\$\{"to_wip_status": "no_show"\}/);
+    expect(steps.map(step => step.type)).toEqual(["wait", "email", "wait", "email", "wait", "email"]);
+    expect(stepProblems(steps)).toEqual([]);
+    expect(sql.toLowerCase()).not.toMatch(/'sms'/);
+  });
+  it("uses statement subjects and never the plain booked exit", () => {
+    const subjects = steps.filter(step => step.type === "email").map(step => String(step.config.subject));
+    expect(subjects).toEqual(["Sorry we missed you", "Your Property Strategy Call spot is still open", "A last note before I close your file for now"]);
+    for (const subject of subjects) expect(subject).not.toContain("?");
+    expect(sql).not.toContain('{"type": "booked"}');
+    expect(steps.some(step => (step.type as string) === "condition")).toBe(false);
   });
 });

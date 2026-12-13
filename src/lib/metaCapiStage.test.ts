@@ -38,6 +38,8 @@ describe("Stage to Meta event mapping", () => {
     for (const stage of ["meeting_booked", "preapproved", "proposal_sent", "formal_approval", "conditional_approval", "pending_documents", "", null, undefined]) {
       expect(stageEvent(stage, "in_progress")).toBeNull();
     }
+    expect(stageEvent("no_show", "new")).toBeNull();
+    expect(stageEvent("no_show", "in_progress")).toBeNull();
     expect(stageEvent("toString", "new")).toBeNull();
     expect(stageEvent(null, "parked")).toBeNull();
   });
