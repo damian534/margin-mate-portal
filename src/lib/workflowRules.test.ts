@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  afterQuietHours, cleanExitConditions, cleanStepConfig, cleanTriggerConfig, conditionPasses, dryRun, entryMatches, exitReason,
+  afterQuietHours, attachmentNames, brandForWorkflow, cleanAttachments, cleanExitConditions, cleanStepConfig, cleanTriggerConfig, conditionPasses, dryRun, entryMatches, exitReason,
   formatMelbourne, hasLiveBooking, isBooked, mergeValues, remapPosition, renderEmailHtml, renderText, stepProblems, waitTarget,
   type WorkflowStep,
 } from "../../supabase/functions/_shared/workflowRules";
@@ -237,5 +237,103 @@ describe("seeded No Show workflow", () => {
     for (const subject of subjects) expect(subject).not.toContain("?");
     expect(sql).not.toContain('{"type": "booked"}');
     expect(steps.some(step => (step.type as string) === "condition")).toBe(false);
+  });
+});
+
+describe("workflow branding", () => {
+  it("brands Margin Acquire workflows as Margin and everything else as Margin Finance", () => {
+    expect(brandForWorkflow("Margin Acquire — Pre-Call Show-Up")).toEqual({ brand_name: "Margin", from: "Margin <notifications@margin.com.au>" });
+    expect(brandForWorkflow("  margin ACQUIRE follow-up ")).toEqual({ brand_name: "Margin", from: "Margin <notifications@margin.com.au>" });
+    for (const name of ["Refinance nurture", "New Margin Acquire test", "Margin Finance welcome", "", null, undefined]) {
+      expect(brandForWorkflow(name)).toEqual({ brand_name: "Margin Finance", from: "Margin Finance <notifications@margin.com.au>" });
+    }
+  });
+  it("renders the header and footer for each brand, defaulting to Margin Finance", () => {
+    const standard = renderEmailHtml("Hi", {});
+    expect(standard).toContain(">Margin Finance</div>");
+    expect(standard).toContain("You're receiving this because you enquired with Margin Finance.<br>");
+    const acquire = renderEmailHtml("Hi", {}, undefined, brandForWorkflow("Margin Acquire — No Show").brand_name);
+    expect(acquire).toContain(">Margin</div>");
+    expect(acquire).toContain("You're receiving this because you enquired with Margin.<br>");
+    expect(acquire).not.toContain("Margin Finance");
+  });
+});
+
+describe("workflow email attachments", () => {
+  const pdf = (over: Record<string, unknown> = {}) => ({ name: "Guide.pdf", bucket: "workflow-attachments", path: "margin-acquire/Guide.pdf", contentType: "application/pdf", ...over });
+  it("keeps a valid PDF attachment on an email step and nothing else", () => {
+    expect(cleanStepConfig("email", { subject: "S", body: "B", attachments: [{ ...pdf(), size: 5, url: "x" }] }))
+      .toEqual({ subject: "S", body: "B", attachments: [pdf()] });
+    expect(cleanStepConfig("email", { subject: "S", body: "B", attachments: [] })).toEqual({ subject: "S", body: "B" });
+    expect(cleanStepConfig("wait", { amount: 1, unit: "days", attachments: [pdf()] })).toEqual({ amount: 1, unit: "days" });
+    expect(stepProblems([{ type: "email", config: { subject: "S", body: "B", attachments: [pdf()] } }])).toEqual([]);
+  });
+  it("drops anything that is not a PDF in the workflow store with a safe path and name", () => {
+    const bad = [
+      pdf({ contentType: "image/png" }), pdf({ bucket: "client-documents" }), pdf({ path: "../secret.pdf" }), pdf({ path: "a/../b.pdf" }),
+      pdf({ path: "/abs.pdf" }), pdf({ path: "a//b.pdf" }), pdf({ path: "a b.pdf" }), pdf({ path: "folder/" }), pdf({ path: 5 }),
+      pdf({ name: "" }), pdf({ name: "x".repeat(121) }), pdf({ name: "a/b.pdf" }), "text", null,
+    ];
+    expect(cleanAttachments(bad)).toEqual([]);
+    expect(cleanAttachments("nope")).toEqual([]);
+    expect(cleanStepConfig("email", { subject: "S", body: "B", attachments: [...bad, pdf()] }).attachments).toEqual([pdf()]);
+  });
+  it("keeps at most three, without repeats", () => {
+    const many = [1, 1, 2, 3, 4, 5].map(n => pdf({ path: `b/${n}.pdf` }));
+    expect(cleanAttachments(many).map(a => a.path)).toEqual(["b/1.pdf", "b/2.pdf", "b/3.pdf"]);
+  });
+  it("makes a readable name and a safe storage name from an uploaded file", () => {
+    expect(attachmentNames("My Guide (v2).PDF")).toEqual({ name: "My Guide (v2).pdf", segment: "My-Guide-v2.pdf" });
+    expect(attachmentNames('../..\\"<x>')).toEqual({ name: "....x.pdf", segment: "x.pdf" });
+    const made = attachmentNames("x".repeat(300) + ".pdf");
+    expect(cleanAttachments([pdf({ name: made.name, path: `b/u/${made.segment}` })])).toHaveLength(1);
+  });
+});
+
+describe("Pre-Call Show-Up with the Pre-Call Guide step", () => {
+  const guide = { name: "Margin-Acquire-Pre-Call-Guide.pdf", bucket: "workflow-attachments", path: "margin-acquire/Margin-Acquire-Pre-Call-Guide.pdf", contentType: "application/pdf" };
+  const steps: WorkflowStep[] = [
+    { type: "email", config: { subject: "Locked in", body: "B" } },
+    { type: "wait", config: { amount: 15, unit: "minutes" } },
+    { type: "email", config: { subject: "Guide", body: "Before {{call_time}}", attachments: [guide] } },
+    { type: "wait", config: { relative_to: "call_time", offset_minutes: -1440, skip_next_if_past: true } },
+    { type: "email", config: { subject: "Tomorrow", body: "B" } },
+    { type: "wait", config: { relative_to: "call_time", offset_minutes: -60, skip_next_if_past: true } },
+    { type: "email", config: { subject: "In an hour", body: "B" } },
+  ].map((step, position) => ({ ...step, position } as WorkflowStep));
+  const workflow = { entry_filter: { source: ACQUIRE }, exit_conditions: [{ type: "booking_canceled" }, { type: "opted_out" }] };
+  const now = Date.parse("2026-12-14T01:00:00Z"); // midday Monday in Melbourne
+  const run = (start: string) => dryRun({
+    workflow, steps, optedOut: false, nowMs: now,
+    lead: lead({ wip_status: "meeting_booked", metadata: { calendly_invitee_uri: "inv-1", calendly_booked_at: new Date(now).toISOString(), calendly_start_time: start } }),
+  }).map(row => [row.position, row.type, row.status, row.at]);
+
+  it("sends all four emails for a call three days out", () => {
+    expect(run("2026-12-17T01:00:00Z")).toEqual([
+      [0, "email", "would_run", "2026-12-14T01:00:00.000Z"],
+      [1, "wait", "would_run", "2026-12-14T01:15:00.000Z"],
+      [2, "email", "would_run", "2026-12-14T01:15:00.000Z"],
+      [3, "wait", "would_run", "2026-12-16T01:00:00.000Z"],
+      [4, "email", "would_run", "2026-12-16T01:00:00.000Z"],
+      [5, "wait", "would_run", "2026-12-17T00:00:00.000Z"],
+      [6, "email", "would_run", "2026-12-17T00:00:00.000Z"],
+      [7, "end", "info", "2026-12-17T00:00:00.000Z"],
+    ]);
+  });
+  it("skips only the day-before reminder for a call three hours out", () => {
+    expect(run("2026-12-14T04:00:00Z")).toEqual([
+      [0, "email", "would_run", "2026-12-14T01:00:00.000Z"],
+      [1, "wait", "would_run", "2026-12-14T01:15:00.000Z"],
+      [2, "email", "would_run", "2026-12-14T01:15:00.000Z"],
+      [3, "wait", "skipped", "2026-12-14T01:15:00.000Z"],
+      [4, "email", "skipped", "2026-12-14T01:15:00.000Z"],
+      [5, "wait", "would_run", "2026-12-14T03:00:00.000Z"],
+      [6, "email", "would_run", "2026-12-14T03:00:00.000Z"],
+      [7, "end", "info", "2026-12-14T03:00:00.000Z"],
+    ]);
+  });
+  it("names the attached file in the dry run", () => {
+    const row = dryRun({ workflow, steps, optedOut: false, nowMs: now, lead: lead({ wip_status: "meeting_booked", metadata: { calendly_booked_at: new Date(now).toISOString(), calendly_start_time: "2026-12-17T01:00:00Z" } }) })[2];
+    expect(row.detail).toContain("with Margin-Acquire-Pre-Call-Guide.pdf attached");
   });
 });

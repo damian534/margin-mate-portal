@@ -1,9 +1,9 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
-import { leadEmailBlock, sendWorkflowEmail } from "../_shared/workflowEmail.ts";
+import { leadEmailBlock, loadAttachments, sendWorkflowEmail } from "../_shared/workflowEmail.ts";
 import {
-  cleanExitConditions, cleanStepConfig, cleanTriggerConfig, dryRun, MAX_STEPS, remapPosition, renderEmailHtml, renderEmailText,
+  brandForWorkflow, cleanAttachments, cleanExitConditions, cleanStepConfig, cleanTriggerConfig, dryRun, MAX_STEPS, remapPosition, renderEmailHtml, renderEmailText,
   renderText, SAMPLE_VALUES, STEP_TYPES, stepProblems, TRIGGER_TYPES, type WorkflowStep,
 } from "../_shared/workflowRules.ts";
 
@@ -19,7 +19,10 @@ const Schema = z.discriminatedUnion("action", [
   }),
   z.object({ action: z.literal("set_active"), workflow_id: uuid, active: z.boolean() }),
   z.object({ action: z.literal("delete"), workflow_id: uuid }),
-  z.object({ action: z.literal("test_email"), subject: z.string().trim().min(1).max(200), body: z.string().trim().min(1).max(5000) }),
+  z.object({
+    action: z.literal("test_email"), subject: z.string().trim().min(1).max(200), body: z.string().trim().min(1).max(5000),
+    workflow_name: z.string().max(120).optional(), attachments: z.array(settings).max(3).optional(),
+  }),
   z.object({ action: z.literal("dry_run"), workflow_id: uuid, lead_id: uuid }),
   z.object({ action: z.literal("remove_enrollment"), enrollment_id: uuid }),
 ]);
@@ -52,12 +55,30 @@ Deno.serve(async req => {
     const canManage = (brokerId: string) => superAdmin || (broker && brokerId === user.id);
     if (!superAdmin && !broker) return json({ error: "Broker or administrator access required" }, 403);
 
+    // A brokerage may attach only files in its own folder, or files already saved on one of its own workflows.
+    const foreignAttachment = async (brokerId: string, attachments: { path: string }[]) => {
+      const outside = attachments.filter(a => !a.path.startsWith(`${brokerId}/`));
+      if (!outside.length) return false;
+      const { data: own } = await db.from("workflows").select("id").eq("broker_id", brokerId);
+      const { data: saved } = own?.length
+        ? await db.from("workflow_steps").select("config").eq("type", "email").in("workflow_id", own.map(w => w.id)) : { data: [] };
+      const known = new Set((saved ?? []).flatMap(step => cleanAttachments((step.config as Record<string, unknown>)?.attachments).map(a => a.path)));
+      return outside.some(a => !known.has(a.path));
+    };
+
     if (input.action === "test_email") {
       // A test goes to the signed-in person only, with sample details. No lead is ever involved.
       if (!user.email) return json({ error: "Your account has no email address" }, 400);
+      const wanted = cleanAttachments(input.attachments);
+      if (wanted.length !== (input.attachments?.length ?? 0)) return json({ error: "An attachment on this step is not a valid PDF attachment" }, 400);
+      if (!superAdmin && await foreignAttachment(user.id, wanted)) return json({ error: "That attachment is not available to your account" }, 403);
+      const attached = await loadAttachments(db, wanted);
+      if (!attached.ok) return json({ error: `The test email was not sent. ${attached.detail}.` }, 502);
+      const brand = brandForWorkflow(input.workflow_name);
       const result = await sendWorkflowEmail({
         to: user.email, subject: `[TEST] ${renderText(input.subject, SAMPLE_VALUES)}`.slice(0, 250),
-        html: renderEmailHtml(input.body, SAMPLE_VALUES), text: renderEmailText(input.body, SAMPLE_VALUES), replyTo: user.email,
+        html: renderEmailHtml(input.body, SAMPLE_VALUES, undefined, brand.brand_name), text: renderEmailText(input.body, SAMPLE_VALUES),
+        replyTo: user.email, from: brand.from, attachments: attached.files,
       });
       if (!result.ok) { console.error("Workflow test email failed", result.status); return json({ error: `The test email could not be sent ${result.detail}` }, 502); }
       return json({ ok: true, sent_to: user.email });
@@ -68,6 +89,8 @@ Deno.serve(async req => {
       const steps = input.steps.map(step => ({ id: step.id, type: step.type, config: cleanStepConfig(step.type, step.config) }));
       const problems = stepProblems(steps);
       if (problems.length) return json({ error: problems[0], problems }, 400);
+      const attachments = steps.flatMap(step => step.type === "email" ? cleanAttachments(step.config.attachments) : []);
+      if (await foreignAttachment(input.broker_id, attachments)) return json({ error: "An attachment on this workflow is not available to this brokerage. Remove it and upload the PDF again." }, 403);
       const row = {
         name: input.name, description: input.description, trigger_type: input.trigger_type,
         trigger_config: cleanTriggerConfig(input.trigger_type, input.trigger_config), entry_filter: input.entry_filter,

@@ -1,6 +1,6 @@
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
-import type { ExitCondition, StepType, TriggerType } from '../../../supabase/functions/_shared/workflowRules';
+import { brandForWorkflow, cleanAttachments, type ExitCondition, type StepType, type TriggerType } from '../../../supabase/functions/_shared/workflowRules';
 
 export interface DraftStep { key: string; id?: string; type: StepType; config: Record<string, unknown> }
 export interface Draft {
@@ -40,10 +40,10 @@ export const EXIT_LABELS: Record<ExitCondition['type'], string> = {
 
 export const newKey = () => (globalThis.crypto?.randomUUID?.() ?? `k${Date.now()}${Math.random()}`);
 
-export function defaultConfig(type: StepType): Record<string, unknown> {
+export function defaultConfig(type: StepType, workflowName = ''): Record<string, unknown> {
   switch (type) {
     case 'wait': return { amount: 1, unit: 'days' };
-    case 'email': return { subject: '', body: 'Hi {{first_name}},\n\n\n\n{{broker_name}}\nMargin Finance' };
+    case 'email': return { subject: '', body: `Hi {{first_name}},\n\n\n\n{{broker_name}}\n${brandForWorkflow(workflowName).brand_name}` };
     case 'condition': return { check: 'not_booked', on_false: 'exit' };
     case 'set_stage': return { field: 'status', value: '' };
     case 'create_task': return { title: '', description: '', due_in_hours: 2, assign_to: 'lead_owner' };
@@ -62,7 +62,10 @@ export function stepSummary(step: Pick<DraftStep, 'type' | 'config'>, label: (na
       const amount = Number(c.amount) || 0;
       return `${amount} ${String(c.unit ?? 'minutes').replace(/s$/, '')}${amount === 1 ? '' : 's'}`;
     }
-    case 'email': return String(c.subject || 'No subject yet');
+    case 'email': {
+      const files = cleanAttachments(c.attachments).length;
+      return String(c.subject || 'No subject yet') + (files ? ` · ${files} PDF attached` : '');
+    }
     case 'condition': {
       const check = c.check === 'booked' ? 'has a call booked' : c.check === 'status_in' ? `is in ${(c.values as string[] ?? []).map(label).join(', ') || '…'}` : 'has not booked a call';
       return `Only if the lead ${check}; otherwise ${c.on_false === 'continue' ? 'skip the next step' : 'leave the workflow'}`;

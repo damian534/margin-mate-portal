@@ -11,6 +11,10 @@ export const MEETING_BOOKED = "meeting_booked";
 export const QUIET_START_HOUR = 21;
 export const QUIET_END_HOUR = 7;
 export const MAX_STEPS = 40;
+export const ATTACHMENT_BUCKET = "workflow-attachments";
+export const MAX_ATTACHMENTS = 3;
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const NOTIFICATIONS_ADDRESS = "notifications@margin.com.au";
 
 export type TriggerType = typeof TRIGGER_TYPES[number];
 export type StepType = typeof STEP_TYPES[number];
@@ -22,6 +26,9 @@ export interface LeadState {
   first_name?: string | null; last_name?: string | null; email?: string | null; loan_purpose?: string | null;
   status?: string | null; wip_status?: string | null; source?: string | null; metadata?: unknown;
 }
+/** A PDF kept in the private workflow-attachments store and sent with an email step. */
+export interface EmailAttachment { name: string; bucket: string; path: string; contentType: string }
+export interface WorkflowBrand { brand_name: string; from: string }
 export interface EnrollmentState { enrolled_at: string; context?: unknown }
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -136,6 +143,36 @@ export function afterQuietHours(ms: number): number {
 }
 
 // ---------- Email ----------
+/** Margin Acquire workflows are branded "Margin"; every other workflow stays "Margin Finance". */
+export function brandForWorkflow(name: unknown): WorkflowBrand {
+  const brand_name = /^margin acquire/i.test(text(name)) ? "Margin" : "Margin Finance";
+  return { brand_name, from: `${brand_name} <${NOTIFICATIONS_ADDRESS}>` };
+}
+
+const SAFE_PATH = /^[A-Za-z0-9][A-Za-z0-9._\-/]{0,299}$/;
+const BAD_NAME = /[\u0000-\u001f\\/"<>]/;
+/** Only PDFs in the workflow-attachments store, with a plain file name and a safe path, at most three. Anything else is dropped. */
+export function cleanAttachments(value: unknown): EmailAttachment[] {
+  const kept: EmailAttachment[] = [];
+  for (const raw of Array.isArray(value) ? value : []) {
+    if (kept.length >= MAX_ATTACHMENTS) break;
+    const a = record(raw);
+    const name = text(a.name);
+    const path = typeof a.path === "string" ? a.path : "";
+    if (!name || name.length > 120 || BAD_NAME.test(name)) continue;
+    if (a.bucket !== ATTACHMENT_BUCKET || a.contentType !== "application/pdf") continue;
+    if (!SAFE_PATH.test(path) || path.includes("..") || path.includes("//") || path.endsWith("/")) continue;
+    if (kept.some(item => item.path === path)) continue;
+    kept.push({ name, bucket: ATTACHMENT_BUCKET, path, contentType: "application/pdf" });
+  }
+  return kept;
+}
+/** The name a client sees on the attachment, and the safe last part of its storage path. */
+export function attachmentNames(fileName: string): { name: string; segment: string } {
+  const base = fileName.replace(/[\u0000-\u001f\\/"<>]/g, "").trim().replace(/\.pdf$/i, "").slice(0, 110).trim() || "Attachment";
+  const segment = base.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "attachment";
+  return { name: `${base}.pdf`, segment: `${segment}.pdf` };
+}
 export function mergeValues(lead: LeadState, brokerName?: string | null): Record<MergeTag, string> {
   const first = text(lead.first_name);
   return {
@@ -161,7 +198,8 @@ export function escapeHtml(value: string): string {
 }
 
 /** Plain text with merge tags to simple branded HTML. Everything, merge values included, is escaped. */
-export function renderEmailHtml(body: string, values: Record<string, string>, unsubscribeUrl?: string): string {
+export function renderEmailHtml(body: string, values: Record<string, string>, unsubscribeUrl?: string, brandName = "Margin Finance"): string {
+  const brand = escapeHtml(brandName);
   const safe = escapeHtml(renderText(body, values))
     .replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)]/g, url => `<a href="${url}" style="color:#c8102e">${url}</a>`)
     .replace(/\r?\n/g, "<br>");
@@ -170,10 +208,10 @@ export function renderEmailHtml(body: string, values: Record<string, string>, un
     : "Unsubscribe link appears here";
   return `<!doctype html><html><body style="margin:0;padding:0;background:#ffffff;font-family:Poppins,Arial,Helvetica,sans-serif;color:#1a1a1a">`
     + `<div style="max-width:560px;margin:0 auto;padding:32px 24px">`
-    + `<div style="font-weight:700;font-size:18px;letter-spacing:-0.01em;padding-bottom:20px;border-bottom:2px solid #c8102e">Margin Finance</div>`
+    + `<div style="font-weight:700;font-size:18px;letter-spacing:-0.01em;padding-bottom:20px;border-bottom:2px solid #c8102e">${brand}</div>`
     + `<div style="font-size:15px;line-height:1.65;padding:24px 0;word-break:break-word;overflow-wrap:anywhere">${safe}</div>`
     + `<div style="font-size:12px;line-height:1.5;color:#8a8a8a;border-top:1px solid #e5e5e5;padding-top:16px">`
-    + `You're receiving this because you enquired with Margin Finance.<br>${footer}</div></div></body></html>`;
+    + `You're receiving this because you enquired with ${brand}.<br>${footer}</div></div></body></html>`;
 }
 export function renderEmailText(body: string, values: Record<string, string>, unsubscribeUrl?: string): string {
   return renderText(body, values) + (unsubscribeUrl ? `\n\n--\nUnsubscribe: ${unsubscribeUrl}` : "");
@@ -232,8 +270,9 @@ export function dryRun(input: {
     } else if (step.type === "email") {
       const reminder = i > 0 && steps[i - 1].type === "wait" && isCallTimeWait(steps[i - 1].config);
       if (!reminder) clock = afterQuietHours(clock);
+      const attached = cleanAttachments(c.attachments).map(a => a.name);
       rows.push(text(lead.email)
-        ? { position: i, type: "email", at: iso(), status: "would_run", detail: `Email to ${text(lead.email)} at ${formatMelbourne(iso())}`, subject: renderText(text(c.subject), values), body: renderText(String(c.body ?? ""), values) }
+        ? { position: i, type: "email", at: iso(), status: "would_run", detail: `Email to ${text(lead.email)} at ${formatMelbourne(iso())}${attached.length ? `, with ${attached.join(", ")} attached` : ""}`, subject: renderText(text(c.subject), values), body: renderText(String(c.body ?? ""), values) }
         : { position: i, type: "email", at: iso(), status: "skipped", detail: "This lead has no email address" });
     } else if (step.type === "condition") {
       const pass = conditionPasses(c, lead);
@@ -266,8 +305,10 @@ export function cleanStepConfig(type: StepType, config: unknown): Record<string,
       return isCallTimeWait(c)
         ? { relative_to: "call_time", offset_minutes: Math.round(Math.min(0, Math.max(-43_200, Number(c.offset_minutes) || 0))), skip_next_if_past: c.skip_next_if_past !== false }
         : { amount: Math.round(Math.min(365, Math.max(0, Number(c.amount) || 0))), unit: String(c.unit) in UNIT_MS ? c.unit : "minutes" };
-    case "email":
-      return { subject: cap(c.subject, 200).trim(), body: cap(c.body, 5000) };
+    case "email": {
+      const attachments = cleanAttachments(c.attachments);
+      return { subject: cap(c.subject, 200).trim(), body: cap(c.body, 5000), ...(attachments.length ? { attachments } : {}) };
+    }
     case "condition": {
       const check = (CONDITION_CHECKS as readonly string[]).includes(String(c.check)) ? String(c.check) : "not_booked";
       return { check, ...(check === "status_in" ? { values: names(c.values) } : {}), on_false: c.on_false === "continue" ? "continue" : "exit" };

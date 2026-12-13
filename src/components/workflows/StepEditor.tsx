@@ -5,14 +5,18 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Send } from 'lucide-react';
+import { FileText, Send, Upload, X } from 'lucide-react';
+import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
-import { MERGE_TAGS, renderEmailHtml, renderText, SAMPLE_VALUES } from '../../../supabase/functions/_shared/workflowRules';
+import {
+  ATTACHMENT_BUCKET, attachmentNames, brandForWorkflow, cleanAttachments, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MERGE_TAGS, renderEmailHtml, renderText, SAMPLE_VALUES,
+} from '../../../supabase/functions/_shared/workflowRules';
 import { callBuilder, type DraftStep, type Option } from './workflowApi';
 
 interface Props {
   step: DraftStep; editable: boolean; statuses: Option[]; wipStatuses: Option[];
   onChange: (config: Record<string, unknown>) => void;
+  brokerId?: string | null; workflowName?: string;
 }
 
 export function StatusPicker({ options, values, onChange, disabled }: { options: Option[]; values: string[]; onChange: (values: string[]) => void; disabled?: boolean }) {
@@ -32,13 +36,39 @@ export function StatusPicker({ options, values, onChange, disabled }: { options:
   );
 }
 
-function EmailEditor({ step, editable, onChange }: Pick<Props, 'step' | 'editable' | 'onChange'>) {
+function EmailEditor({ step, editable, onChange, brokerId, workflowName }: Pick<Props, 'step' | 'editable' | 'onChange' | 'brokerId' | 'workflowName'>) {
   const subject = String(step.config.subject ?? '');
   const body = String(step.config.body ?? '');
   const subjectRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const [target, setTarget] = useState<'subject' | 'body'>('body');
   const [sending, setSending] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const attachments = cleanAttachments(step.config.attachments);
+  const brand = brandForWorkflow(workflowName);
+
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    setUploadError('');
+    if (file.type !== 'application/pdf') { setUploadError('Only PDF files can be attached. Save the document as a PDF and try again.'); return; }
+    if (file.size > MAX_ATTACHMENT_BYTES) { setUploadError('That PDF is larger than 10 MB. Choose a smaller file.'); return; }
+    if (!brokerId) { setUploadError('Your account is not ready to upload files. Refresh the page and try again.'); return; }
+    const { name, segment } = attachmentNames(file.name);
+    const path = `${brokerId}/${crypto.randomUUID()}/${segment}`;
+    setUploading(true);
+    try {
+      const { error } = await supabase.storage.from(ATTACHMENT_BUCKET).upload(path, file, { contentType: 'application/pdf' });
+      if (error) { setUploadError('The PDF could not be uploaded. Check your connection and try again.'); return; }
+      onChange({ ...step.config, attachments: [...attachments, { name, bucket: ATTACHMENT_BUCKET, path, contentType: 'application/pdf' }] });
+    } catch { setUploadError('The PDF could not be uploaded. Check your connection and try again.'); } finally { setUploading(false); }
+  };
+  const detach = (path: string) => {
+    const left = attachments.filter(a => a.path !== path);
+    const { attachments: _removed, ...rest } = step.config;
+    onChange(left.length ? { ...rest, attachments: left } : rest);
+  };
 
   // Inserts the tag where the cursor is, in whichever box was used last.
   const insert = (tag: string) => {
@@ -53,7 +83,7 @@ function EmailEditor({ step, editable, onChange }: Pick<Props, 'step' | 'editabl
   const sendTest = async () => {
     setSending(true);
     try {
-      const result = await callBuilder<{ sent_to: string }>({ action: 'test_email', subject, body });
+      const result = await callBuilder<{ sent_to: string }>({ action: 'test_email', subject, body, workflow_name: (workflowName ?? '').slice(0, 120), attachments });
       toast.success(`Test email sent to ${result.sent_to}`);
     } catch (error) { toast.error((error as Error).message); } finally { setSending(false); }
   };
@@ -81,6 +111,25 @@ function EmailEditor({ step, editable, onChange }: Pick<Props, 'step' | 'editabl
             ))}
           </div>
         </div>
+        <div className="space-y-2">
+          <Label htmlFor={`attachment-${step.key}`}>Attachment</Label>
+          {attachments.map(a => (
+            <div key={a.path} className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm" data-testid="email-attachment">
+              <FileText className="w-4 h-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 break-words">{a.name}</span>
+              <Button type="button" variant="ghost" size="sm" disabled={!editable} onClick={() => detach(a.path)}><X className="w-4 h-4 mr-1" />Remove</Button>
+            </div>
+          ))}
+          <input id={`attachment-${step.key}`} ref={fileRef} type="file" accept="application/pdf" className="sr-only" disabled={!editable || uploading}
+            onChange={e => { void upload(e.target.files?.[0]); e.target.value = ''; }} />
+          {attachments.length < MAX_ATTACHMENTS && (
+            <Button type="button" variant="outline" size="sm" disabled={!editable || uploading} onClick={() => fileRef.current?.click()}>
+              <Upload className="w-4 h-4 mr-2" />{uploading ? 'Uploading…' : 'Upload PDF'}
+            </Button>
+          )}
+          {uploadError && <p role="alert" className="text-sm text-destructive">{uploadError}</p>}
+          <p className="text-xs text-muted-foreground">Optional. PDF only, up to 10 MB. Save the workflow to keep it.</p>
+        </div>
         <div className="flex flex-wrap items-center gap-3">
           <Button type="button" variant="outline" disabled={!editable || sending || !subject.trim() || !body.trim()} onClick={sendTest}>
             <Send className="w-4 h-4 mr-2" />{sending ? 'Sending…' : 'Send test email'}
@@ -92,17 +141,17 @@ function EmailEditor({ step, editable, onChange }: Pick<Props, 'step' | 'editabl
         <p className="text-sm font-medium">Preview with sample details</p>
         <div className="rounded-lg border border-border overflow-hidden">
           <p className="px-4 py-2 text-sm border-b border-border bg-muted/40 break-words"><span className="text-muted-foreground">Subject: </span>{renderText(subject, SAMPLE_VALUES) || '—'}</p>
-          <iframe title="Email preview" sandbox="" className="w-full h-[420px] bg-white" srcDoc={renderEmailHtml(body, SAMPLE_VALUES)} />
+          <iframe title="Email preview" sandbox="" className="w-full h-[420px] bg-white" srcDoc={renderEmailHtml(body, SAMPLE_VALUES, undefined, brand.brand_name)} />
         </div>
       </div>
     </div>
   );
 }
 
-export function StepEditor({ step, editable, statuses, wipStatuses, onChange }: Props) {
+export function StepEditor({ step, editable, statuses, wipStatuses, onChange, brokerId, workflowName }: Props) {
   const c = step.config;
   const set = (patch: Record<string, unknown>) => onChange({ ...c, ...patch });
-  if (step.type === 'email') return <EmailEditor step={step} editable={editable} onChange={onChange} />;
+  if (step.type === 'email') return <EmailEditor step={step} editable={editable} onChange={onChange} brokerId={brokerId} workflowName={workflowName} />;
 
   if (step.type === 'wait') {
     const relative = c.relative_to === 'call_time';

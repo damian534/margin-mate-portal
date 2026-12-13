@@ -127,7 +127,7 @@ export default function Workflows() {
   const setSteps = (steps: DraftStep[]) => patch({ steps });
   const addStep = (index: number, type: StepType) => {
     if (!draft) return;
-    const step = { key: newKey(), type, config: defaultConfig(type) };
+    const step = { key: newKey(), type, config: defaultConfig(type, draft.name) };
     setSteps([...draft.steps.slice(0, index), step, ...draft.steps.slice(index)]);
     setEditing(step.key);
   };
@@ -307,7 +307,7 @@ export default function Workflows() {
                               </div>
                             </div>
                             {open && <div className="mt-5 pt-5 border-t border-border">
-                              <StepEditor step={step} editable={editable} statuses={statusOptions} wipStatuses={wipOptions}
+                              <StepEditor step={step} editable={editable} statuses={statusOptions} wipStatuses={wipOptions} brokerId={effectiveBrokerId} workflowName={draft.name}
                                 onChange={next => setSteps(draft.steps.map(s => s.key === step.key ? { ...s, config: next } : s))} /></div>}
                           </article>
                           <AddStep disabled={!editable} onAdd={type => addStep(index + 1, type)} />

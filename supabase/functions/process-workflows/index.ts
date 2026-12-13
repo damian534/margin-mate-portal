@@ -1,8 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { authenticateCronRequest } from "../_shared/cron-auth.ts";
-import { leadEmailBlock, sendWorkflowEmail } from "../_shared/workflowEmail.ts";
+import { leadEmailBlock, loadAttachments, sendWorkflowEmail } from "../_shared/workflowEmail.ts";
 import {
-  afterQuietHours, callTime, conditionPasses, exitReason, formatMelbourne, isCallTimeWait, MEETING_BOOKED, mergeValues,
+  afterQuietHours, brandForWorkflow, callTime, cleanAttachments, conditionPasses, exitReason, formatMelbourne, isCallTimeWait, MEETING_BOOKED, mergeValues,
   renderEmailHtml, renderEmailText, renderText, waitTarget,
 } from "../_shared/workflowRules.ts";
 
@@ -59,7 +59,7 @@ Deno.serve(async req => {
 async function processEnrollment(db: Db, enrollment: Row, baseUrl: string) {
   const id = enrollment.id as string;
   const [{ data: workflow }, { data: steps, error: stepsError }] = await Promise.all([
-    db.from("workflows").select("id, broker_id, active, exit_conditions").eq("id", enrollment.workflow_id).maybeSingle(),
+    db.from("workflows").select("id, name, broker_id, active, exit_conditions").eq("id", enrollment.workflow_id).maybeSingle(),
     db.from("workflow_steps").select("id, position, type, config").eq("workflow_id", enrollment.workflow_id).order("position"),
   ]);
   if (stepsError) throw new Error("steps");
@@ -166,12 +166,29 @@ async function processEnrollment(db: Db, enrollment: Row, baseUrl: string) {
       const values = mergeValues(lead, broker!.full_name);
       const subject = renderText(String(config.subject ?? ""), values).slice(0, 250);
       const body = String(config.body ?? "");
+      const brand = brandForWorkflow(workflow.name);
+      // An email with attachments is never sent without them: a file that cannot be read fails the step, to be tried again.
+      const attached = Array.isArray(config.attachments) && config.attachments.length
+        ? await loadAttachments(db, config.attachments) : { ok: true as const, files: [] };
+      if (!attached.ok) {
+        const attempts = (Number(context.send_attempts) || 0) + 1;
+        if (attempts < 3) {
+          await db.from("workflow_logs").update({ status: "failed", detail: `Not sent, trying again shortly: ${attached.detail}`.slice(0, 500) }).eq("id", claim.id);
+          context.send_attempts = attempts;
+          await save({ next_run_at: iso(now + 10 * 60_000) });
+          return;
+        }
+        await db.from("workflow_logs").update({ status: "failed", detail: `Not sent: ${attached.detail}`.slice(0, 500) }).eq("id", claim.id);
+        await finish("failed", "attachment_failed");
+        return;
+      }
       const result = await sendWorkflowEmail({
-        to, subject, html: renderEmailHtml(body, values, unsubscribeUrl), text: renderEmailText(body, values, unsubscribeUrl),
-        replyTo: broker!.email, idempotencyKey: `workflow-${id}-${step.id}`, unsubscribeUrl,
+        to, subject, html: renderEmailHtml(body, values, unsubscribeUrl, brand.brand_name), text: renderEmailText(body, values, unsubscribeUrl),
+        replyTo: broker!.email, idempotencyKey: `workflow-${id}-${step.id}`, unsubscribeUrl, from: brand.from, attachments: attached.files,
       });
       if (result.ok) {
-        await db.from("workflow_logs").update({ status: "success", detail: `Sent "${subject}"`.slice(0, 500), provider_id: result.id }).eq("id", claim.id);
+        const fileNames = cleanAttachments(config.attachments).map(a => a.name).join(", ");
+        await db.from("workflow_logs").update({ status: "success", detail: `Sent "${subject}"${fileNames ? ` with ${fileNames}` : ""}`.slice(0, 500), provider_id: result.id }).eq("id", claim.id);
         const { error } = await db.from("lead_communications").insert({
           lead_id: lead.id, channel: "email", direction: "outbound", subject, body: renderText(body, values),
           participant_name: [lead.first_name, lead.last_name].filter(Boolean).join(" ") || null, participant_contact: to, resend_id: result.id,
