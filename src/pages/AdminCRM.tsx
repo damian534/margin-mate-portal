@@ -1096,6 +1096,8 @@ export default function AdminCRM() {
             <TasksPanel
               leads={leads.map(l => ({ id: l.id, first_name: l.first_name, last_name: l.last_name }))}
               onOpenLead={(leadId, taskId) => { const lead = leads.find(l => l.id === leadId); if (lead) openLead(lead, taskId); }}
+              onMoveLeadStage={updateWipStatus}
+              onTasksChanged={fetchLeadTasks}
             />
           </TabsContent>
 

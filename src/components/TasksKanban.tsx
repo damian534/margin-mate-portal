@@ -4,6 +4,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { format, isPast, isToday } from 'date-fns';
 import { Calendar, User, AlertTriangle } from 'lucide-react';
 import { AssigneeBadge } from '@/components/AssigneePicker';
+import { TaskQuickActions } from '@/components/tasks/TaskQuickActions';
 
 interface Task {
   id: string;
@@ -109,6 +110,7 @@ export function TasksKanban({ tasks, onToggleComplete, onOpenLead }: TasksKanban
                           </span>
                         )}
                       </div>
+                      <TaskQuickActions task={task} className="justify-end -mr-1 -mb-1" />
                     </CardContent>
                   </Card>
                 ))}

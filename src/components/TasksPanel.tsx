@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { SAMPLE_TASKS } from '@/lib/sample-data';
@@ -15,7 +16,10 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { toast } from 'sonner';
 import { format, isPast, isToday, isTomorrow } from 'date-fns';
-import { Plus, Calendar, User, AlertTriangle, List, Columns, ChevronsUpDown, Check, UserPlus, CalendarDays } from 'lucide-react';
+import { Plus, Calendar, User, AlertTriangle, List, Columns, ChevronsUpDown, Check, UserPlus, CalendarDays, Search, X } from 'lucide-react';
+import { useWipStatuses } from '@/hooks/useWipStatuses';
+import { TaskActionsContext, TaskQuickActions, WorkflowPickList, formatTaskDay, type QuickActionTask, type StageOption, type TaskActions, type WorkflowOption } from '@/components/tasks/TaskQuickActions';
+import { dueBucket, filterTasks, followUpDue, isDueTomorrow, matchesTriage, snoozeTarget, taskSegment, triageCounts, type SnoozeOption, type TaskSegment, type TriageFilter } from '@/lib/taskTriage';
 import { AssigneePicker, AssigneeBadge, AssigneeFilter } from '@/components/AssigneePicker';
 import { usePersistedState } from '@/hooks/usePersistedState';
 
@@ -33,11 +37,18 @@ interface Task {
   lead_name?: string;
   assigned_to?: string | null;
   sort_order?: number | null;
+  lead_source?: string | null;
+  lead_wip_status?: string | null;
+  lead_broker_id?: string | null;
 }
 
 interface TasksPanelProps {
   leads: Array<{ id: string; first_name: string; last_name: string }>;
   onOpenLead?: (leadId: string, taskId?: string) => void;
+  /** Moves a client to another stage through the CRM's own stage handler, so boards stay in step. */
+  onMoveLeadStage?: (leadId: string, wipStatus: string) => Promise<void> | void;
+  /** Called after a task is saved, so dashboards can refresh their task highlights. */
+  onTasksChanged?: () => void;
 }
 
 function getTaskDueCategory(task: Task): DueFilter {
@@ -49,22 +60,43 @@ function getTaskDueCategory(task: Task): DueFilter {
   return 'later';
 }
 
-const DUE_FILTER_OPTIONS: { value: DueFilter; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'overdue', label: 'Overdue' },
-  { value: 'today', label: 'Today' },
-  { value: 'tomorrow', label: 'Tomorrow' },
-  { value: 'later', label: 'Later' },
-  { value: 'no_date', label: 'No Date' },
+const TRIAGE_CHIPS: { value: TriageFilter; label: string; tone: string }[] = [
+  { value: 'all', label: 'All open', tone: '' },
+  { value: 'overdue', label: 'Overdue', tone: 'text-destructive' },
+  { value: 'today', label: 'Due Today', tone: 'text-amber-700' },
+  { value: 'tomorrow', label: 'Tomorrow', tone: '' },
+  { value: 'upcoming', label: 'Upcoming', tone: '' },
+  { value: 'no_date', label: 'No Date', tone: '' },
+  { value: 'completed', label: 'Completed', tone: 'text-emerald-700' },
 ];
+const SEGMENTS: { value: TaskSegment | 'all'; label: string }[] = [
+  { value: 'all', label: 'All' }, { value: 'acquire', label: 'Acquire' }, { value: 'mortgage', label: 'Mortgage' },
+];
+const PREVIEW_WORKFLOWS: WorkflowOption[] = [
+  { id: 'preview-workflow-1', name: 'Margin Acquire — No Show', active: true },
+  { id: 'preview-workflow-2', name: "Margin Acquire — Didn't Book Call", active: false },
+];
+const PREVIEW_STAGES: StageOption[] = [
+  { name: 'meeting_booked', label: 'Meeting Booked', color: '#3b82f6' }, { name: 'no_show', label: 'No Show', color: '#ef4444' },
+  { name: 'terms_sent', label: 'Terms Sent', color: '#0ea5e9' }, { name: 'pipeline', label: 'Pipeline', color: '#8b5cf6' },
+  { name: 'rework', label: 'Rework', color: '#f59e0b' },
+];
+const EMPTY_TRIAGE = 'No tasks match these filters';
 
-export function TasksPanel({ leads, onOpenLead }: TasksPanelProps) {
+export function TasksPanel({ leads, onOpenLead, onMoveLeadStage, onTasksChanged }: TasksPanelProps) {
   const { user, isPreviewMode } = useAuth();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCompleted, setShowCompleted] = useState(false);
   const [viewMode, setViewMode] = usePersistedState<'list' | 'kanban' | 'day'>('crm.tasks.viewMode', 'day');
-  const [dueFilter, setDueFilter] = useState<DueFilter>('all');
+  const [dueFilter, setDueFilter] = usePersistedState<TriageFilter>('crm.tasks.triage', 'all');
+  const [segment, setSegment] = usePersistedState<TaskSegment | 'all'>('crm.tasks.segment', 'all');
+  const [search, setSearch] = useState('');
+  const [clientFilter, setClientFilter] = useState('');
+  const [clientFilterOpen, setClientFilterOpen] = useState(false);
+  const [workflowTask, setWorkflowTask] = useState<Task | null>(null);
+  const [previewEnrolled, setPreviewEnrolled] = useState<string[]>([]);
+  const { statuses: wipStatuses } = useWipStatuses();
   const [assigneeFilter, setAssigneeFilter] = usePersistedState<string[]>('crm.tasks.assigneeFilterMulti', []);
   const [dialogOpen, setDialogOpen] = useState(false);
 
@@ -89,12 +121,15 @@ export function TasksPanel({ leads, onOpenLead }: TasksPanelProps) {
   const fetchTasks = async () => {
     const { data } = await supabase
       .from('tasks')
-      .select('*, leads(first_name, last_name)')
+      .select('*, leads(first_name, last_name, source, wip_status, broker_id)')
       .order('sort_order', { ascending: true, nullsFirst: false })
       .order('due_date', { ascending: true, nullsFirst: false });
     const mapped = (data || []).map((t: any) => ({
       ...t,
     lead_name: t.leads ? `${t.leads.first_name} ${t.leads.last_name}` : (t.lead_id ? 'Unknown' : 'Personal task'),
+      lead_source: t.leads?.source ?? null,
+      lead_wip_status: t.leads?.wip_status ?? null,
+      lead_broker_id: t.leads?.broker_id ?? null,
     }));
     setTasks(mapped);
     setLoading(false);
@@ -113,16 +148,121 @@ export function TasksPanel({ leads, onOpenLead }: TasksPanelProps) {
     );
   };
 
-  const toggleComplete = async (task: Task) => {
-    const completed = !task.completed;
+  // Workflows this person can see, and which clients are already running in each.
+  const { data: workflowData, refetch: refetchWorkflows } = useQuery({
+    queryKey: ['task-workflows', user?.id],
+    enabled: !isPreviewMode && !!user,
+    queryFn: async () => {
+      const [w, e] = await Promise.all([
+        supabase.from('workflows').select('id, name, active, broker_id').order('name'),
+        supabase.from('workflow_enrollments').select('workflow_id, lead_id').eq('status', 'active'),
+      ]);
+      if (w.error) throw w.error;
+      if (e.error) throw e.error;
+      return { workflows: (w.data ?? []) as WorkflowOption[], enrolled: (e.data ?? []).map(r => `${r.workflow_id}:${r.lead_id}`) };
+    },
+  });
+  const enrolledKeys = useMemo(() => new Set(isPreviewMode ? previewEnrolled : workflowData?.enrolled ?? []), [isPreviewMode, previewEnrolled, workflowData]);
+  const leadStages = useMemo<StageOption[]>(() => {
+    const fromBoard = wipStatuses.filter(s => s.dashboard === 'leads').map(s => ({ name: s.name, label: s.label, color: s.color }));
+    return fromBoard.length || !isPreviewMode ? fromBoard : PREVIEW_STAGES;
+  }, [wipStatuses, isPreviewMode]);
+
+  const setCompleted = async (task: Pick<Task, 'id'>, completed: boolean, quiet = false) => {
+    const current = tasks.find(t => t.id === task.id);
+    if (!current) return;
+    const completed_at = completed ? new Date().toISOString() : null;
+    if (!isPreviewMode) {
+      const { error } = await supabase.from('tasks').update({ completed, completed_at }).eq('id', current.id);
+      if (error) { toast.error('Could not update the task'); return; }
+    }
+    setTasks(prev => prev.map(t => t.id === current.id ? { ...t, completed, completed_at } : t));
+    if (!isPreviewMode) onTasksChanged?.();
+    if (quiet) return;
+    if (!completed) { toast.success('Task reopened'); return; }
+    const id = toast.success('Task completed', {
+      duration: 8000,
+      description: (
+        <div className="space-y-2">
+          {current.lead_id && <p>{current.lead_name}</p>}
+          <div className="flex flex-wrap gap-2">
+            {current.lead_id && (
+              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => { toast.dismiss(id); setWorkflowTask({ ...current, completed: true }); }}>Send to workflow</Button>
+            )}
+            <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => { toast.dismiss(id); addFollowUp(current); }}>Add follow-up (+2 days)</Button>
+          </div>
+        </div>
+      ),
+    });
+  };
+  const toggleComplete = (task: Task) => setCompleted(task, !task.completed);
+
+  /** A copy of the task for the same client and assignee, due in two days. */
+  const addFollowUp = async (task: Task) => {
+    const due_date = followUpDue();
     if (isPreviewMode) {
-      setTasks(prev => prev.map(t => t.id === task.id ? { ...t, completed, completed_at: completed ? new Date().toISOString() : null } : t));
-      toast.success(completed ? 'Task completed' : 'Task reopened');
+      setTasks(prev => [{ ...task, id: `preview-${Date.now()}`, due_date, completed: false, completed_at: null, created_at: new Date().toISOString(), sort_order: null }, ...prev]);
+      toast.success(`Follow-up added for ${formatTaskDay(due_date)} (preview)`);
       return;
     }
-    await supabase.from('tasks').update({ completed, completed_at: completed ? new Date().toISOString() : null }).eq('id', task.id);
-    setTasks(prev => prev.map(t => t.id === task.id ? { ...t, completed, completed_at: completed ? new Date().toISOString() : null } : t));
-    toast.success(completed ? 'Task completed' : 'Task reopened');
+    const { error } = await supabase.from('tasks').insert({
+      lead_id: task.lead_id, title: task.title, description: task.description, due_date, created_by: user!.id, assigned_to: task.assigned_to ?? null,
+    });
+    if (error) { toast.error('Could not add the follow-up'); return; }
+    toast.success(`Follow-up added for ${formatTaskDay(due_date)}`);
+    await fetchTasks();
+    onTasksChanged?.();
+  };
+
+  const snooze = async (task: QuickActionTask, option: SnoozeOption) => {
+    const due_date = snoozeTarget(option, task.due_date);
+    if (!isPreviewMode) {
+      const { error } = await supabase.from('tasks').update({ due_date }).eq('id', task.id);
+      if (error) { toast.error('Could not move the task'); return; }
+    }
+    setTasks(prev => prev.map(t => t.id === task.id ? { ...t, due_date } : t));
+    if (!isPreviewMode) onTasksChanged?.();
+    toast.success(`Moved to ${formatTaskDay(due_date)}${isPreviewMode ? ' (preview)' : ''}`);
+  };
+
+  const enrol = async (task: QuickActionTask, workflow: WorkflowOption, alsoComplete: boolean) => {
+    if (!task.lead_id) return;
+    const who = task.lead_name || 'Client';
+    if (isPreviewMode) {
+      setPreviewEnrolled(prev => [...prev, `${workflow.id}:${task.lead_id}`]);
+      toast.success(`${who} sent to ${workflow.name} (preview)`);
+    } else {
+      const { data, error } = await supabase.rpc('enroll_lead_in_workflow', { _workflow_id: workflow.id, _lead_id: task.lead_id });
+      if (error) { toast.error(error.message || 'Could not send to the workflow'); return; }
+      const result = (data ?? {}) as { enrolled?: boolean; reason?: string; message?: string };
+      if (result.enrolled) toast.success(`${who} sent to ${workflow.name}`);
+      else if (result.reason === 'already_active') toast.info(result.message ?? 'Already in this workflow');
+      else { toast.error(result.message ?? 'Could not send to the workflow'); await refetchWorkflows(); return; }
+      await refetchWorkflows();
+    }
+    if (alsoComplete) await setCompleted(task, true, true);
+  };
+
+  const moveStage = async (task: QuickActionTask, stage: StageOption) => {
+    if (!task.lead_id) return;
+    if (onMoveLeadStage) await onMoveLeadStage(task.lead_id, stage.name);
+    else if (!isPreviewMode) {
+      const { error } = await supabase.from('leads').update({ wip_status: stage.name }).eq('id', task.lead_id);
+      if (error) { toast.error('Could not move the client'); return; }
+      toast.success(`Moved to ${stage.label}`);
+    }
+    if (isPreviewMode) { setTasks(prev => prev.map(t => t.lead_id === task.lead_id ? { ...t, lead_wip_status: stage.name } : t)); return; }
+    // Read back what was saved; the stage change may also have started a workflow.
+    await Promise.all([fetchTasks(), refetchWorkflows()]);
+  };
+
+  const taskActions: TaskActions = {
+    workflows: isPreviewMode ? PREVIEW_WORKFLOWS : workflowData?.workflows ?? [],
+    isEnrolled: (workflowId, leadId) => enrolledKeys.has(`${workflowId}:${leadId}`),
+    stages: leadStages,
+    stageLabel: name => wipStatuses.find(s => s.name === name)?.label ?? leadStages.find(s => s.name === name)?.label ?? name.replace(/_/g, ' '),
+    enrol, snooze, moveStage,
+    complete: task => setCompleted(task, true),
   };
 
   const createTask = async () => {
@@ -197,47 +337,30 @@ export function TasksPanel({ leads, onOpenLead }: TasksPanelProps) {
     setDialogOpen(false);
   };
 
-  // Counts for filter badges
-  const dueCounts = useMemo(() => {
-    let active = tasks.filter(t => !t.completed);
-    if (assigneeFilter.length > 0) {
-      const wantUnassigned = assigneeFilter.includes('__unassigned__');
-      active = active.filter(t => {
-        if (!t.assigned_to) return wantUnassigned;
-        return assigneeFilter.includes(t.assigned_to);
-      });
-    }
-    return {
-      all: active.length,
-      overdue: active.filter(t => getTaskDueCategory(t) === 'overdue').length,
-      today: active.filter(t => getTaskDueCategory(t) === 'today').length,
-      tomorrow: active.filter(t => getTaskDueCategory(t) === 'tomorrow').length,
-      later: active.filter(t => getTaskDueCategory(t) === 'later').length,
-      no_date: active.filter(t => getTaskDueCategory(t) === 'no_date').length,
-    };
-  }, [tasks, assigneeFilter]);
+  // Everything except the due-date chip, so the chip counts stay live as the other filters change.
+  const filtered = useMemo(
+    () => filterTasks(tasks, { search, assignees: assigneeFilter, clientId: clientFilter || null, segment }),
+    [tasks, search, assigneeFilter, clientFilter, segment],
+  );
+  const dueCounts = useMemo(() => triageCounts(filtered), [filtered]);
+  const clients = useMemo(() => {
+    const seen = new Map<string, string>();
+    tasks.forEach(t => { if (t.lead_id && !seen.has(t.lead_id)) seen.set(t.lead_id, t.lead_name || 'Unknown'); });
+    return [...seen].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [tasks]);
 
   const displayed = useMemo(() => {
-    let result = tasks.filter(t => showCompleted || !t.completed);
-    if (dueFilter !== 'all') {
-      result = result.filter(t => {
-        if (t.completed) return true; // show completed in any filter when toggled
-        return getTaskDueCategory(t) === dueFilter;
-      });
-    }
-    if (assigneeFilter.length > 0) {
-      const wantUnassigned = assigneeFilter.includes('__unassigned__');
-      result = result.filter(t => {
-        if (!t.assigned_to) return wantUnassigned;
-        return assigneeFilter.includes(t.assigned_to);
-      });
-    }
-    return result;
-  }, [tasks, showCompleted, dueFilter, assigneeFilter]);
+    if (dueFilter === 'completed') return filtered.filter(t => t.completed);
+    // Completed tasks join any chip when the Completed box is ticked.
+    return filtered.filter(t => t.completed ? showCompleted : matchesTriage(t, dueFilter));
+  }, [filtered, showCompleted, dueFilter]);
+  const viewTasks = dueFilter === 'completed' ? displayed : displayed.filter(t => !t.completed);
+  const filtersOn = !!search || !!clientFilter || segment !== 'all' || assigneeFilter.length > 0;
 
   if (loading) return <p className="text-muted-foreground text-center py-12">Loading tasks...</p>;
 
   return (
+    <TaskActionsContext.Provider value={taskActions}>
     <div className="space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-2">
@@ -253,13 +376,13 @@ export function TasksPanel({ leads, onOpenLead }: TasksPanelProps) {
           <AssigneeFilter value={assigneeFilter} onChange={setAssigneeFilter} className="w-44 h-8 text-xs" />
           {/* View toggle */}
           <div className="flex items-center border rounded-md">
-            <Button variant={viewMode === 'list' ? 'secondary' : 'ghost'} size="sm" className="h-8 px-2" onClick={() => setViewMode('list')}>
+            <Button variant={viewMode === 'list' ? 'secondary' : 'ghost'} size="sm" className="h-8 px-2" onClick={() => setViewMode('list')} aria-label="List view" title="List view">
               <List className="w-4 h-4" />
             </Button>
-            <Button variant={viewMode === 'kanban' ? 'secondary' : 'ghost'} size="sm" className="h-8 px-2" onClick={() => setViewMode('kanban')}>
+            <Button variant={viewMode === 'kanban' ? 'secondary' : 'ghost'} size="sm" className="h-8 px-2" onClick={() => setViewMode('kanban')} aria-label="Board view" title="Board view">
               <Columns className="w-4 h-4" />
             </Button>
-            <Button variant={viewMode === 'day' ? 'secondary' : 'ghost'} size="sm" className="h-8 px-2" onClick={() => setViewMode('day')} title="My Day + week strip">
+            <Button variant={viewMode === 'day' ? 'secondary' : 'ghost'} size="sm" className="h-8 px-2" onClick={() => setViewMode('day')} aria-label="Day view" title="My Day + week strip">
               <CalendarDays className="w-4 h-4" />
             </Button>
           </div>
@@ -344,51 +467,94 @@ export function TasksPanel({ leads, onOpenLead }: TasksPanelProps) {
         </div>
       </div>
 
-      {/* Due date filter tabs */}
-      <div className="flex items-center gap-1 flex-wrap">
-        {DUE_FILTER_OPTIONS.map(opt => {
-          const count = dueCounts[opt.value];
-          const isActive = dueFilter === opt.value;
+      {/* Triage bar: due-date chips with live counts, then search and filters */}
+      <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Filter tasks by due date">
+        {TRIAGE_CHIPS.map(chip => {
+          const count = dueCounts[chip.value];
+          const isActive = dueFilter === chip.value;
           return (
             <Button
-              key={opt.value}
-              variant={isActive ? 'secondary' : 'ghost'}
+              key={chip.value}
+              variant={isActive ? 'secondary' : 'outline'}
               size="sm"
-              className={`h-8 text-xs gap-1.5 ${opt.value === 'overdue' && count > 0 && !isActive ? 'text-destructive' : ''}`}
-              onClick={() => setDueFilter(opt.value)}
+              aria-pressed={isActive}
+              className={`h-8 text-xs gap-1.5 rounded-full ${!isActive && count > 0 ? chip.tone : ''}`}
+              onClick={() => setDueFilter(chip.value)}
             >
-              {opt.label}
-              {count > 0 && (
-                <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${
-                  isActive ? 'bg-background text-foreground' :
-                  opt.value === 'overdue' && count > 0 ? 'bg-destructive/10 text-destructive' :
-                  'bg-muted text-muted-foreground'
-                }`}>
-                  {count}
-                </span>
-              )}
+              {chip.label}
+              <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                isActive ? 'bg-background text-foreground' :
+                chip.value === 'overdue' && count > 0 ? 'bg-destructive/10 text-destructive' :
+                'bg-muted text-muted-foreground'
+              }`}>
+                {count}
+              </span>
             </Button>
           );
         })}
       </div>
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="relative flex-1 min-w-[200px] max-w-sm">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+          <Input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search tasks or clients..." aria-label="Search tasks" className="h-8 pl-8 text-xs" />
+        </div>
+        <Popover open={clientFilterOpen} onOpenChange={setClientFilterOpen}>
+          <PopoverTrigger asChild>
+            <Button variant="outline" role="combobox" aria-label="Filter by client" className="h-8 w-48 justify-between font-normal text-xs">
+              <span className="inline-flex items-center gap-2 truncate"><User className="w-4 h-4 shrink-0" /><span className="truncate">{clients.find(c => c.id === clientFilter)?.name ?? 'All clients'}</span></span>
+              <ChevronsUpDown className="w-3.5 h-3.5 opacity-50 shrink-0" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-64 p-0" align="start">
+            <Command>
+              <CommandInput placeholder="Search clients..." />
+              <CommandList>
+                <CommandEmpty>No clients with tasks.</CommandEmpty>
+                <CommandGroup>
+                  <CommandItem value="__all__ all clients" onSelect={() => { setClientFilter(''); setClientFilterOpen(false); }}>
+                    <Check className={`mr-2 h-4 w-4 ${clientFilter ? 'opacity-0' : 'opacity-100'}`} />All clients
+                  </CommandItem>
+                  {clients.map(c => (
+                    <CommandItem key={c.id} value={`${c.name} ${c.id}`} onSelect={() => { setClientFilter(c.id); setClientFilterOpen(false); }}>
+                      <Check className={`mr-2 h-4 w-4 ${clientFilter === c.id ? 'opacity-100' : 'opacity-0'}`} />{c.name}
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </CommandList>
+            </Command>
+          </PopoverContent>
+        </Popover>
+        <div className="flex items-center border rounded-md" role="group" aria-label="Acquire or Mortgage">
+          {SEGMENTS.map(option => (
+            <Button key={option.value} variant={segment === option.value ? 'secondary' : 'ghost'} size="sm" aria-pressed={segment === option.value}
+              className="h-8 px-3 text-xs" onClick={() => setSegment(option.value)}>{option.label}</Button>
+          ))}
+        </div>
+        {filtersOn && (
+          <Button variant="ghost" size="sm" className="h-8 text-xs text-muted-foreground" onClick={() => { setSearch(''); setClientFilter(''); setSegment('all'); setAssigneeFilter([]); }}>
+            <X className="w-3.5 h-3.5 mr-1" />Clear filters
+          </Button>
+        )}
+      </div>
 
       {/* View */}
       {viewMode === 'day' ? (
-        <TasksDayStripView tasks={displayed.filter(t => !t.completed)} onToggleComplete={toggleComplete} onOpenLead={onOpenLead} onReorder={reorderTasks} onTaskUpdated={fetchTasks} />
+        <TasksDayStripView tasks={viewTasks} onToggleComplete={toggleComplete} onOpenLead={onOpenLead} onReorder={reorderTasks} onTaskUpdated={() => { fetchTasks(); onTasksChanged?.(); }} />
       ) : viewMode === 'kanban' ? (
-        <TasksKanban tasks={displayed.filter(t => !t.completed)} onToggleComplete={toggleComplete} onOpenLead={onOpenLead} />
+        <TasksKanban tasks={viewTasks} onToggleComplete={toggleComplete} onOpenLead={onOpenLead} />
       ) : (
         <>
           {displayed.length === 0 ? (
             <p className="text-muted-foreground text-center py-12">
-              {dueFilter === 'all' ? 'No tasks yet — create one to get started' : `No ${dueFilter === 'no_date' ? 'unscheduled' : dueFilter} tasks`}
+              {filtersOn ? EMPTY_TRIAGE : dueFilter === 'all' ? 'No tasks yet — create one to get started' : `No ${TRIAGE_CHIPS.find(c => c.value === dueFilter)?.label.toLowerCase()} tasks`}
             </p>
           ) : (
             <div className="space-y-2">
               {displayed.map(task => {
-                const cat = getTaskDueCategory(task);
-                const isOverdue = !task.completed && cat === 'overdue';
-                const isDueToday = !task.completed && cat === 'today';
+                const bucket = dueBucket(task);
+                const isOverdue = bucket === 'overdue';
+                const isDueToday = bucket === 'today';
+                const acquire = !!task.lead_id && taskSegment(task.lead_source) === 'acquire';
                 return (
                   <Card key={task.id} className={`transition-opacity cursor-pointer hover:bg-muted/50 ${task.completed ? 'opacity-60' : ''} ${isOverdue ? 'border-destructive/50' : ''}`}
                     onClick={() => task.lead_id && onOpenLead?.(task.lead_id)}>
@@ -404,12 +570,15 @@ export function TasksPanel({ leads, onOpenLead }: TasksPanelProps) {
                           {task.due_date && (
                             <span className={`flex items-center gap-1 text-xs ${isOverdue ? 'text-destructive font-medium' : isDueToday ? 'text-primary font-medium' : 'text-muted-foreground'}`}>
                               <Calendar className="w-3 h-3" />
-                              {isOverdue ? 'Overdue — ' : isDueToday ? 'Today — ' : cat === 'tomorrow' ? 'Tomorrow — ' : ''}
+                              {isOverdue ? 'Overdue — ' : isDueToday ? 'Today — ' : isDueTomorrow(task) ? 'Tomorrow — ' : ''}
                               {format(new Date(task.due_date), 'dd MMM')}
                             </span>
                           )}
+                          {acquire && <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground border rounded px-1.5 py-0.5">Acquire</span>}
+                          {task.lead_wip_status && <span className="text-xs text-muted-foreground">{taskActions.stageLabel(task.lead_wip_status)}</span>}
                         </div>
                       </div>
+                      <TaskQuickActions task={task} />
                       <AssigneeBadge userId={task.assigned_to ?? null} />
                     </CardContent>
                   </Card>
@@ -419,7 +588,16 @@ export function TasksPanel({ leads, onOpenLead }: TasksPanelProps) {
           )}
         </>
       )}
+
+      {/* Opened from the "Send to workflow" action on the completed-task message */}
+      <Dialog open={!!workflowTask} onOpenChange={o => { if (!o) setWorkflowTask(null); }}>
+        <DialogContent className="max-w-md p-0 gap-0">
+          <DialogHeader className="px-4 pt-4 pb-2"><DialogTitle className="text-base">Send to workflow</DialogTitle></DialogHeader>
+          {workflowTask && <WorkflowPickList task={workflowTask} onDone={() => setWorkflowTask(null)} />}
+        </DialogContent>
+      </Dialog>
     </div>
+    </TaskActionsContext.Provider>
   );
 }
 

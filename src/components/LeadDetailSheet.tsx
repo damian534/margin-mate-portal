@@ -1259,7 +1259,7 @@ export function LeadDetailSheet({
         {simpleLead ? (<>
           <SheetHeader className="sr-only"><SheetTitle>{lead.first_name} {lead.last_name}</SheetTitle></SheetHeader>
           {lead.wip_status === 'meeting_booked' && (
-            <div className="flex justify-end px-6 pt-4 pr-14"><MarkNoShowButton leadId={lead.id} disabled={isPreviewMode} /></div>
+            <div className="flex justify-end px-6 pt-4 pr-14"><MarkNoShowButton leadId={lead.id} disabled={isPreviewMode} onMarked={() => onLeadChange({ ...lead, wip_status: 'no_show' })} /></div>
           )}
           <SimpleLeadCard
             key={lead.id}
@@ -1352,7 +1352,7 @@ export function LeadDetailSheet({
                   })() : (
                     <StatusBadge status={lead.status} statuses={statuses} />
                   )}
-                  {lead.wip_status === 'meeting_booked' && <MarkNoShowButton leadId={lead.id} disabled={isPreviewMode} />}
+                  {lead.wip_status === 'meeting_booked' && <MarkNoShowButton leadId={lead.id} disabled={isPreviewMode} onMarked={() => onLeadChange({ ...lead, wip_status: 'no_show' })} />}
                   {lead.loan_purpose && (
                     <span className="text-xs font-normal text-muted-foreground">
                       {LOAN_PURPOSE_OPTIONS.find(o => o.value === lead.loan_purpose)?.label || lead.loan_purpose}

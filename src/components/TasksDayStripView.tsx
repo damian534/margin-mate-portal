@@ -7,6 +7,7 @@ import { format, isSameDay, startOfDay, addDays, isToday, isPast } from 'date-fn
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, AlertTriangle, GripVertical } from 'lucide-react';
 import { AssigneeBadge } from '@/components/AssigneePicker';
 import { TaskDetailDialog } from '@/components/TaskDetailDialog';
+import { TaskQuickActions } from '@/components/tasks/TaskQuickActions';
 
 interface Task {
   id: string;
@@ -193,6 +194,7 @@ export function TasksDayStripView({ tasks, onToggleComplete, onOpenLead, onReord
                             <p className="text-xs text-muted-foreground line-clamp-2">{task.description}</p>
                           )}
                         </div>
+                        <TaskQuickActions task={task} />
                         <AssigneeBadge userId={task.assigned_to ?? null} />
                       </div>
                     </CardContent>

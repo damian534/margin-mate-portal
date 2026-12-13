@@ -4234,6 +4234,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: number
       }
+      enroll_lead_in_workflow: {
+        Args: { _lead_id: string; _workflow_id: string }
+        Returns: Json
+      }
       fact_find_save_draft: {
         Args: {
           _answers: Json

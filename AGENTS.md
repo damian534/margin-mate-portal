@@ -10,7 +10,7 @@
 - E-sign completion emails use the managed template sender with a document-specific idempotency key, trusted broker recipient and fresh all-signed check; conditional completion writes prevent duplicate activity during simultaneous signing.
 - CRM dashboard membership uses a shared pure stage classifier honoring cross-dashboard assignments; Leads projects processing columns with namespaced keys, and status management shares the parent hook so saves update membership immediately without duplicating deals or workflows.
 - LeadDetailSheet provides a lightweight Leads presentation using the same note/task handlers as the full WIP file, so both views share persisted activity without duplicate workflows.
-- Email workflows (no SMS step type): triggers enroll only into switched-on workflows; the cron-secret worker locks due runs, re-checks exits and opt-outs each step and sends once per log row. Email steps may attach PDFs (a missing file fails the step); brand follows the workflow name. Rules: _shared/workflowRules.ts.
+- Email workflows (no SMS step type): triggers enroll only into switched-on workflows; the cron-secret worker locks due runs, re-checks exits and opt-outs each step and sends once per log row. Email steps may attach PDFs (a missing file fails the step); brand follows the workflow name. Manual enrolment: enroll_lead_in_workflow. Rules: _shared/workflowRules.ts.
 - Native releases bundle web assets through Capacitor; a separate pure configuration helper permits hosted live reload only with explicit opt-in, preventing store builds from loading the editor preview.
 - New-lead SMS uses a lead-insert trigger and service-only unique jobs with one-use dispatch capabilities; Twilio calls stay server-side and settings/test actions verify broker ownership to prevent duplicate sends and cross-tenant access.
 - Automatic settlements are created only by the lead-date database trigger with a unique lead link; CRM stage changes write the settlement date instead of inserting another row, preventing dual-path duplicates.
@@ -36,4 +36,4 @@
 - Fact-find create/invite moves Leads-board deals to the Pending Fact Find stage via one shared pure rule in the fact-find function; the deal's pending/complete flag is derived live, never stored.
 - Component tests use happy-dom per file.
 - Rules for the fact-find screens live in src/components/standalone-fact-find/AGENTS.md.
-- Meta stage reporting: the lead trigger queues one job per lead and event; its stage mapping is duplicated in meta-capi-stage/rules.ts.
+- Meta stage reporting: one job per lead and event; mapping duplicated in meta-capi-stage/rules.ts.
