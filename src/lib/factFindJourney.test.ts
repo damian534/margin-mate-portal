@@ -55,6 +55,14 @@ describe('fact find journey stage — manual moves', () => {
     expect(dealFactFindState({ ...completed(), stage: 'fact_find_completed', stage_basis: 'documents_requested' })).toMatchObject({ key: 'awaiting_documents', pending: true });
     expect(dealFactFindState(docsIn())).toMatchObject({ key: 'complete', pending: false });
   });
+  it('the chip names what is outstanding now, never "Pending fact find" once signed', () => {
+    const chip = (row: FactFindRow) => { const state = dealFactFindState(row); return `${state.label} · ${state.detail}`; };
+    expect(chip(pending())).toBe('Pending fact find · In progress');
+    expect(chip(completed())).toBe('Pending documents · Documents requested');
+    expect(chip({ ...completed(), stage: 'fact_find_completed', stage_basis: 'documents_requested' })).toBe('Fact find completed · Awaiting documents');
+    expect(chip({ ...pending(), stage: 'documents_requested', stage_basis: 'pending_fact_find' })).toBe('Pending documents · Documents requested');
+    expect(dealFactFindState(docsIn()).label).toBe('Fact find complete');
+  });
 });
 
 describe('fact find kanban grouping', () => {

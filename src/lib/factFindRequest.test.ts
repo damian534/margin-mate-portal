@@ -23,7 +23,7 @@ describe('signing under the manual flow', () => {
     const signed = find([person()]);
     expect(derivedStage(signed)).toBe('fact_find_completed'); expect(journeyStage({ ...signed, ...atSigning })).toBe('fact_find_completed'); expect(awaitingReview(signed)).toBe(true);
     expect(keys(person())).toEqual(['passport', 'medicare']);
-    expect(dealFactFindState(signed).detail).toBe('Signed — awaiting review');
+    expect(dealFactFindState(signed).detail).toBe('Signed — awaiting review'); expect(dealFactFindState(signed).label).toBe('Fact find completed');
   });
   it('stays there even when the ID step is finished: nothing is complete until a broker has requested documents', () => expect(derivedStage(find([person({ document_requests: [file('passport'), file('medicare')] })]))).toBe('fact_find_completed'));
   it('is still Pending fact find while a co-applicant has not signed', () => expect(derivedStage(find([person(), person({ id: 'a2', display_order: 1, signed_at: null, doc_mode: null })]))).toBe('pending_fact_find'));

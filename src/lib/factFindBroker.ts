@@ -135,7 +135,9 @@ export function dealFactFindState(find: FactFindRow): DealFactFindState {
   const stage = journeyStage(find);
   const key = stage === 'documents_complete' ? 'complete' : stage === 'documents_requested' ? 'documents_requested' : stage === 'fact_find_completed' ? 'awaiting_documents' : overallStatus(find) === 'not_started' ? 'not_started' : 'in_progress';
   // Signed under the manual flow with nothing requested yet: the broker's review is what is outstanding, not documents.
-  return { key, pending: key !== 'complete', label: key === 'complete' ? 'Fact find complete' : 'Pending fact find', detail: key === 'awaiting_documents' && awaitingReview(find) ? 'Signed — awaiting review' : STATE_DETAIL[key] };
+  // The first words name what is outstanding now, so a signed fact find never still reads "Pending fact find".
+  const label = key === 'complete' ? 'Fact find complete' : key === 'documents_requested' ? 'Pending documents' : key === 'awaiting_documents' ? 'Fact find completed' : 'Pending fact find';
+  return { key, pending: key !== 'complete', label, detail: key === 'awaiting_documents' && awaitingReview(find) ? 'Signed — awaiting review' : STATE_DETAIL[key] };
 }
 
 export type AuditEvent = { at: string; text: string; kind: 'created' | 'link' | 'invite' | 'consent' | 'signed' | 'upload' | 'review' | 'stage' | 'request' };
