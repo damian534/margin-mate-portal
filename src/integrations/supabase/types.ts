@@ -1713,6 +1713,11 @@ export type Database = {
           doc_purpose: string | null
           id: string
           progress_pct: number
+          stage: string | null
+          stage_basis: string | null
+          stage_history: NonNullable<Json>
+          stage_set_at: string | null
+          stage_set_by: string | null
           status: string
           submitted_at: string | null
         }
@@ -1724,6 +1729,11 @@ export type Database = {
           doc_purpose?: string | null
           id?: string
           progress_pct?: number
+          stage?: string | null
+          stage_basis?: string | null
+          stage_history?: NonNullable<Json>
+          stage_set_at?: string | null
+          stage_set_by?: string | null
           status?: string
           submitted_at?: string | null
         }
@@ -1734,6 +1744,11 @@ export type Database = {
           doc_purpose?: string | null
           id?: string
           progress_pct?: number
+          stage?: string | null
+          stage_basis?: string | null
+          stage_history?: NonNullable<Json>
+          stage_set_at?: string | null
+          stage_set_by?: string | null
           status?: string
           submitted_at?: string | null
         }
@@ -4238,6 +4253,7 @@ export type Database = {
         Args: { _lead_id: string; _workflow_id: string }
         Returns: Json
       }
+      fact_find_delete: { Args: { _fact_find_id: string }; Returns: Json }
       fact_find_save_draft: {
         Args: {
           _answers: Json
@@ -4246,6 +4262,15 @@ export type Database = {
           _step: number
         }
         Returns: boolean
+      }
+      fact_find_set_stage: {
+        Args: {
+          _basis: string
+          _fact_find_id: string
+          _from: string
+          _stage: string
+        }
+        Returns: Json
       }
       fact_find_sign: {
         Args: {

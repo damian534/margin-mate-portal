@@ -48,6 +48,7 @@ const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('add_applicant'), fact_find_id: z.string().uuid(), ...person }),
   z.object({ action: z.literal('remove_applicant'), applicant_id: z.string().uuid() }),
   z.object({ action: z.literal('create'), deal_id: z.string().uuid() }),
+  z.object({ action: z.literal('delete'), fact_find_id: z.string().uuid() }),
   z.object({ action: z.literal('link'), applicant_id: z.string().uuid(), replace: z.boolean().optional() }),
   z.object({ action: z.literal('invite'), applicant_id: z.string().uuid() }),
   z.object({ action: z.literal('pack'), applicant_id: z.string().uuid() }),
@@ -452,6 +453,17 @@ Deno.serve(async req => {
       await db.from('fact_find_links').update({ sent_to: to }).eq('id', link.data.id);
       await placeInOnboarding(caller, find.deal_id);
       return reply({ ok: true, sent_to: to, invited_at: invitedAt });
+    }
+    if (body.action === 'delete') {
+      // One all-or-nothing database step, run as the caller so only someone who can manage the deal can delete its fact find.
+      // It removes the fact find, its applicants, consents, links and checklist items, never the client or deal.
+      const { data: removed, error } = await caller.rpc('fact_find_delete', { _fact_find_id: body.fact_find_id });
+      if (error || !removed?.deleted) return error?.code === '42501' ? reply({ error: 'You cannot access this fact find.' }, 403) : reply({ error: 'Could not delete this fact find. Nothing was removed.' }, 500);
+      // Stored files go after the records; a file left behind is unreachable and never undoes the deletion.
+      const paths: string[] = Array.isArray(removed.paths) ? removed.paths.filter((path: unknown) => typeof path === 'string' && path.startsWith(`${removed.deal_id}/`)) : [];
+      let filesLeft = 0;
+      if (paths.length) { const { error: storageError } = await db.storage.from('client-documents').remove(paths); if (storageError) { filesLeft = paths.length; console.error('Fact find files could not be removed', storageError.message); } }
+      return reply({ ok: true, applicants: removed.applicants, links: removed.links, items: removed.items, files: removed.files, files_left: filesLeft });
     }
     let applicantId: string;
     if (body.action === 'create') {

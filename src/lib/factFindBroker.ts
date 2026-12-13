@@ -15,7 +15,8 @@ export type FactFindApplicantRow = {
   document_requests?: FactFindRequestRow[]; fact_find_links?: FactFindLinkRow[];
   fact_find_consents: { typed_name: string; accepted_at: string; ip: string | null; privacy_version: string; privacy_text: string; user_agent: string }[];
 };
-export type FactFindRow = { id: string; deal_id: string; status: string; progress_pct: number; created_at?: string; doc_purpose?: string | null; leads?: { first_name: string | null; last_name: string | null; opportunity_name?: string | null } | null; fact_find_applicants: FactFindApplicantRow[] };
+export type StageMove = { at: string; by?: string | null; by_name?: string | null; from: string; to: string };
+export type FactFindRow = { id: string; deal_id: string; status: string; progress_pct: number; created_at?: string; doc_purpose?: string | null; /** Stage a broker set by hand; empty means it is worked out from signatures and documents. */ stage?: string | null; stage_basis?: string | null; stage_set_at?: string | null; stage_history?: StageMove[] | null; leads?: { first_name: string | null; last_name: string | null; opportunity_name?: string | null } | null; fact_find_applicants: FactFindApplicantRow[] };
 export const FACT_FIND_SELECT = '*,leads(first_name,last_name,opportunity_name),fact_find_applicants(*,fact_find_consents(*),fact_find_links(id,created_at,expires_at,revoked_at,sent_to),document_requests(id,name,fact_find_item,status,rejection_reason,reviewed_at,superseded_at,file_name,uploaded_at,document_request_files(id,file_name,file_path,uploaded_at)))';
 
 export const consentsOf = (applicant: FactFindApplicantRow) => Array.isArray(applicant.fact_find_consents) ? applicant.fact_find_consents : applicant.fact_find_consents ? [applicant.fact_find_consents as never] : [];
@@ -64,20 +65,70 @@ export function awaitingDocuments(find: FactFindRow) {
   return find.fact_find_applicants.some(applicant => { if (!applicant.signed_at) return false; const documents = applicantDocuments(applicant, find.doc_purpose); return !documents || documents.complete < documents.total; });
 }
 
-export type DealFactFindState = { key: 'not_started' | 'in_progress' | 'awaiting_documents' | 'complete'; pending: boolean; label: string; detail: string };
-const STATE_DETAIL = { not_started: 'Not started', in_progress: 'In progress', awaiting_documents: 'Awaiting documents', complete: 'Signed, documents in' } as const;
-/** The deal's fact-find state: pending until every applicant has signed AND every checklist is complete. */
+// ── Journey stage ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// Pending fact find → Fact find completed → Documents requested → Documents complete. The stage is worked out from the
+// saved records unless a broker moved it by hand; a manual stage holds until real progress overtakes it.
+export const JOURNEY_STAGES = ['pending_fact_find', 'fact_find_completed', 'documents_requested', 'documents_complete'] as const;
+export type JourneyStage = typeof JOURNEY_STAGES[number];
+export const JOURNEY_LABEL: Record<JourneyStage, string> = { pending_fact_find: 'Pending fact find', fact_find_completed: 'Fact find completed', documents_requested: 'Documents requested', documents_complete: 'Documents complete' };
+export const isJourneyStage = (value: unknown): value is JourneyStage => typeof value === 'string' && (JOURNEY_STAGES as readonly string[]).includes(value);
+const stageRank = (stage: JourneyStage) => JOURNEY_STAGES.indexOf(stage);
+const overallStatus = (find: FactFindRow) => dealProgress(find.fact_find_applicants.map(applicant => ({ ...applicant, consented: consentsOf(applicant).length > 0 }))).status;
+/** Where the records alone put a fact find: completed once every applicant has signed, documents complete once every checklist is in. Never "Documents requested", which only a broker sets. */
+export function derivedStage(find: FactFindRow): JourneyStage {
+  return overallStatus(find) !== 'signed' ? 'pending_fact_find' : awaitingDocuments(find) ? 'fact_find_completed' : 'documents_complete';
+}
+/**
+ * The stage to show. A manual move wins, so a reload never undoes it; automatic progress takes over only when the
+ * derived stage has changed since that move (`basis`) AND is further along than the manual stage.
+ */
+export function resolveStage(manual: unknown, basis: unknown, derived: JourneyStage): JourneyStage {
+  if (!isJourneyStage(manual)) return derived;
+  return stageRank(derived) > stageRank(manual) && derived !== basis ? derived : manual;
+}
+export const journeyStage = (find: FactFindRow) => resolveStage(find.stage, find.stage_basis, derivedStage(find));
+export const nextStage = (stage: JourneyStage): JourneyStage | null => JOURNEY_STAGES[stageRank(stage) + 1] ?? null;
+/** Kanban columns: every stage is present, in journey order, even when empty. */
+export function groupByStage(finds: FactFindRow[]) {
+  const columns = Object.fromEntries(JOURNEY_STAGES.map(stage => [stage, [] as FactFindRow[]])) as Record<JourneyStage, FactFindRow[]>;
+  for (const find of finds) columns[journeyStage(find)].push(find);
+  return columns;
+}
+/** The fact find as it reads straight after a manual move, mirroring what the database function saves. */
+export function applyStageMove(find: FactFindRow, to: JourneyStage, byName: string, at = new Date().toISOString()): FactFindRow {
+  const from = journeyStage(find);
+  if (from === to) return find;
+  return { ...find, stage: to, stage_basis: derivedStage(find), stage_set_at: at, stage_history: [...(find.stage_history ?? []), { at, by_name: byName, from, to }] };
+}
+/** Documents collected across every applicant who has a checklist, for cards and rows. */
+export function documentCount(find: FactFindRow) {
+  const all = find.fact_find_applicants.map(applicant => applicantDocuments(applicant, find.doc_purpose)).filter(Boolean) as NonNullable<ReturnType<typeof applicantDocuments>>[];
+  const complete = all.reduce((sum, docs) => sum + docs.complete, 0); const total = all.reduce((sum, docs) => sum + docs.total, 0);
+  const idReceived = all.length === find.fact_find_applicants.length && all.length > 0 && all.every(docs => docs.idReceived);
+  return { complete, total, idReceived, label: all.length ? `Docs ${complete} of ${total}` : find.fact_find_applicants.some(applicant => applicant.signed_at) ? 'Docs not started' : 'Docs after signing' };
+}
+/** What deleting a fact find takes with it, for the confirmation wording. */
+export function deletionSummary(find: FactFindRow) {
+  const requests = find.fact_find_applicants.flatMap(applicant => applicant.document_requests ?? []);
+  return { applicants: find.fact_find_applicants.length, links: find.fact_find_applicants.reduce((sum, applicant) => sum + (applicant.fact_find_links ?? []).length, 0), items: requests.length, files: requests.reduce((sum, request) => sum + (request.document_request_files ?? []).length, 0) };
+}
+
+export type DealFactFindState = { key: 'not_started' | 'in_progress' | 'awaiting_documents' | 'documents_requested' | 'complete'; pending: boolean; label: string; detail: string };
+const STATE_DETAIL = { not_started: 'Not started', in_progress: 'In progress', awaiting_documents: 'Awaiting documents', documents_requested: 'Documents requested', complete: 'Signed, documents in' } as const;
+/** The deal's fact-find state: pending until the journey stage reaches Documents complete (every applicant signed and every checklist in, or moved there by a broker). */
 export function dealFactFindState(find: FactFindRow): DealFactFindState {
-  const status = dealProgress(find.fact_find_applicants.map(applicant => ({ ...applicant, consented: consentsOf(applicant).length > 0 }))).status;
-  const key = status === 'signed' ? (awaitingDocuments(find) ? 'awaiting_documents' : 'complete') : status === 'not_started' ? 'not_started' : 'in_progress';
+  // Follows the journey stage, so a manual move shows the same on deal cards as on the Fact Finds page.
+  const stage = journeyStage(find);
+  const key = stage === 'documents_complete' ? 'complete' : stage === 'documents_requested' ? 'documents_requested' : stage === 'fact_find_completed' ? 'awaiting_documents' : overallStatus(find) === 'not_started' ? 'not_started' : 'in_progress';
   return { key, pending: key !== 'complete', label: key === 'complete' ? 'Fact find complete' : 'Pending fact find', detail: STATE_DETAIL[key] };
 }
 
-export type AuditEvent = { at: string; text: string; kind: 'created' | 'link' | 'invite' | 'consent' | 'signed' | 'upload' | 'review' };
+export type AuditEvent = { at: string; text: string; kind: 'created' | 'link' | 'invite' | 'consent' | 'signed' | 'upload' | 'review' | 'stage' };
 /** Everything that has happened on a fact find, newest first, read from the saved records themselves. */
 export function auditTrail(find: FactFindRow): AuditEvent[] {
   const events: AuditEvent[] = []; const many = find.fact_find_applicants.length > 1;
   if (find.created_at) events.push({ at: find.created_at, kind: 'created', text: 'Fact find created' });
+  for (const move of find.stage_history ?? []) if (move?.at) events.push({ at: move.at, kind: 'stage', text: `Stage moved: ${isJourneyStage(move.from) ? JOURNEY_LABEL[move.from] : move.from} → ${isJourneyStage(move.to) ? JOURNEY_LABEL[move.to] : move.to}${move.by_name ? ` — by ${move.by_name}` : ''}` });
   for (const applicant of find.fact_find_applicants) {
     const who = many ? ` — ${applicant.name}` : ''; const links = applicant.fact_find_links ?? [];
     for (const link of links) {
