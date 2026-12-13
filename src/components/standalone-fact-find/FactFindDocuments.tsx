@@ -4,7 +4,7 @@ import { Check, CircleDashed, ExternalLink, FileText, Loader2, Trash2, Upload } 
 import { Button } from '@/components/ui/button';
 import { factFindCall, type FactFindAnswers, type FactFindTeamMember } from '@/lib/factFindApi';
 import { TeamStatus } from './FactFindJoint';
-import { BANKSTATEMENTS_BUTTON, ID_TYPES, MAX_FILES_PER_ITEM, PURPOSES, bankStatementsHref, isBankStatementItem, documentChecklist, documentProgress, groupedChecklist, itemComplete, purposeLabel, supersededId, type DocItem, type DocState, type DocUpload } from '../../../supabase/functions/_shared/factFindDocuments';
+import { BANKSTATEMENTS_BUTTON, ID_TYPES, MAX_FILES_PER_ITEM, PURPOSES, bankStatementsHref, isBankStatementItem, awaitingRequest, checklistFor, documentProgress, groupedChecklist, itemComplete, purposeLabel, supersededId, type DocItem, type DocState, type DocUpload } from '../../../supabase/functions/_shared/factFindDocuments';
 import { Heading } from './FactFindSteps';
 import { Pipeline } from './FactFindLook';
 const JOURNEY = ['Consent', 'About you', 'Address', 'Income', 'Dependants', 'Position', 'Sign', 'Documents'] as const;
@@ -65,7 +65,9 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
     else apply((await factFindCall({ action: 'doc_remove', token, file_id: fileId })).documents);
   });
 
-  const items = documentChecklist(docs.purpose, docs.id_type, answers) ?? [];
+  const items = checklistFor({ purpose: docs.purpose, idType: docs.id_type, answers, mode: docs.mode, request: docs.request, uploads: docs.uploads }) ?? [];
+  // Signed under the broker-request flow with nothing requested yet: only the ID step is offered, and no checklist is shown as outstanding.
+  const review = awaitingRequest(docs);
   const idItems = items.filter(i => i.group === 'id' && !i.placeholder);
   const waived = Object.fromEntries((docs.waived ?? []).map(key => [key, true])); const isIn = (key: string) => key in waived || itemComplete(key, docs.uploads);
   const progress = documentProgress(items, docs.uploads, waived); const oldId = supersededId(docs.id_type, docs.uploads);
@@ -98,8 +100,9 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
       </>}
 
       {view === 'list' && <>
-        <Heading eyebrow="Documents" title={progress.complete === progress.total ? 'All done. Thank you.' : 'Your document checklist.'} hint={progress.complete === progress.total ? `${business} has everything on your list. You can still add or replace files here.` : 'Add what you have now. You can close this page and come back with the same link — your progress is kept.'} />
-        <div className="space-y-2" data-testid="doc-progress"><div className="flex justify-between items-baseline gap-3 text-sm font-medium"><span><span className="ff-head text-2xl font-bold tabular-nums">{progress.complete} of {progress.total}</span> in</span><span className="text-muted-foreground text-right">{purposeLabel(docs.purpose)} · <button type="button" className="underline underline-offset-4 min-h-11" onClick={() => setView('purpose')}>Change</button></span></div><div className="h-1.5 rounded-full bg-muted overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.complete}><div className="h-full bg-primary transition-all" style={{ width: `${progress.total ? progress.complete / progress.total * 100 : 0}%` }} /></div></div>
+        {review ? <><Heading eyebrow="Documents" title="Thank you — we have your fact find." hint={`${business} is reviewing your answers. Documents will be requested after review, so there is nothing more to send right now. You can come back to this page with the same link.`} /><p className="rounded-xl border border-border bg-card p-4 text-sm font-medium" data-testid="documents-after-review">Documents will be requested after review.</p></>
+          : <Heading eyebrow="Documents" title={progress.complete === progress.total ? 'All done. Thank you.' : 'Your document checklist.'} hint={progress.complete === progress.total ? `${business} has everything on your list. You can still add or replace files here.` : 'Add what you have now. You can close this page and come back with the same link — your progress is kept.'} />}
+        {!review && <div className="space-y-2" data-testid="doc-progress"><div className="flex justify-between items-baseline gap-3 text-sm font-medium"><span><span className="ff-head text-2xl font-bold tabular-nums">{progress.complete} of {progress.total}</span> in</span><span className="text-muted-foreground text-right">{purposeLabel(docs.purpose)} · <button type="button" className="underline underline-offset-4 min-h-11" onClick={() => setView('purpose')}>Change</button></span></div><div className="h-1.5 rounded-full bg-muted overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.complete}><div className="h-full bg-primary transition-all" style={{ width: `${progress.total ? progress.complete / progress.total * 100 : 0}%` }} /></div></div>}
         {groupedChecklist(items.filter(i => !i.placeholder)).map(group => { const counted = group.items.filter(i => !i.optional);
           return <div key={group.title} className="space-y-3" data-testid="doc-group" data-group={group.title}>
             <div className="flex items-baseline justify-between gap-3 border-b-2 border-foreground pb-2"><h2 className="ff-eyebrow !text-foreground">{group.title === 'Identity' ? 'Your ID' : group.title}</h2><span className="text-xs text-muted-foreground" data-testid="group-count">{counted.filter(i => isIn(i.key)).length} of {counted.length} in</span></div>

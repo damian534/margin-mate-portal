@@ -11,7 +11,7 @@ export const purposeLabel = (value?: string | null) => PURPOSES.find(p => p[0] =
 
 export type DocItem = { key: string; group: 'id' | 'docs'; name: string; hint: string; section: string; multiple: boolean; placeholder?: boolean; /** Asked for only if it applies; never counted as missing. */ optional?: boolean };
 export type DocUpload = { item: string | null; status?: string | null; rejection_reason?: string | null; /** The broker marked it received through the BankStatements link: no file is held. */ external?: boolean; files: { id: string; file_name?: string; uploaded_at?: string; test?: boolean }[] };
-export type DocState = { purpose: string | null; id_type: string | null; /** The brokerage's own BankStatements link, when it has one. */ bank_link?: string | null; uploads: DocUpload[]; /** Items the broker has said are not needed. */ waived?: string[] };
+export type DocState = { purpose: string | null; id_type: string | null; /** 'manual' when documents are asked for only after a broker's request. */ mode?: string | null; /** What the broker has requested, once they have. */ request?: { items?: string[] | null; custom?: { key: string; name: string }[] | null } | null; /** The brokerage's own BankStatements link, when it has one. */ bank_link?: string | null; uploads: DocUpload[]; /** Items the broker has said are not needed. */ waived?: string[] };
 type Job = { type?: string; also_other?: string; structure?: string; bas_registered?: string };
 type Answers = { addresses?: { living?: string }[]; jobs?: Job[]; properties?: { rented?: string }[] };
 /**
@@ -48,6 +48,37 @@ export const INCOME_STATEMENT_YEAR = 2025;
 
 const item = (key: string, group: DocItem['group'], name: string, hint: string, section: string, multiple = false): DocItem => ({ key, group, name, hint, section, multiple });
 
+/** Every document the brokerage's templates can ask for, worded for this applicant (ID type and business structure). */
+function templates(idType: string | null | undefined, answers: Answers | null | undefined) {
+  const company = answers?.jobs?.[0]?.structure === 'company_trust';
+  return {
+    photo: idType === 'licence'
+      ? [item('licence_front', 'id', 'Driver licence — front', 'A clear photo of the front of your current licence.', 'Identity'), item('licence_back', 'id', 'Driver licence — back', 'A clear photo of the back of the same licence.', 'Identity')]
+      : idType === 'passport'
+        ? [item('passport', 'id', 'Passport photo page', 'A clear photo of the page with your photo and details.', 'Identity')]
+        : [{ ...item(PHOTO_ID, 'id', 'Photo ID', 'Driver licence (front and back) or passport photo page.', 'Identity'), placeholder: true }],
+    medicare: item('medicare', 'id', 'Medicare card', 'A clear photo of your current Medicare card.', 'Identity'),
+    payslip_recent: item('payslip_recent', 'docs', 'Most recent payslip', 'Your latest payslip showing year-to-date income.', 'Income'),
+    payslip_previous: item('payslip_previous', 'docs', 'Previous payslip', 'The payslip from the pay period before your latest one.', 'Income'),
+    income_statement: item('income_statement', 'docs', `${INCOME_STATEMENT_YEAR} income statement`, `Your income statement (PAYG summary) for the financial year ending June ${INCOME_STATEMENT_YEAR}, from myGov or your employer.`, 'Income'),
+    bank_statements: item('bank_statements', 'docs', 'Everyday account statements — last 3 months', 'The account your income is paid into, covering the last 3 months.', 'Bank Statements', true),
+    bank_savings: item('bank_savings', 'docs', 'Savings account statements — last 3 months', 'Your savings account(s), covering the last 3 months.', 'Bank Statements', true),
+    tax_returns: company
+      ? item('tax_returns', 'docs', 'Individual tax returns and Notices of Assessment — last 2 years', 'Your personal tax returns and the ATO Notice of Assessment for each of the last two financial years.', 'Tax Returns', true)
+      : item('tax_returns', 'docs', 'Tax returns — last 2 years', 'Your tax returns for the last two financial years.', 'Tax Returns', true),
+    company_tax_returns: item('company_tax_returns', 'docs', 'Company / trust tax returns and Notices of Assessment — last 2 years', 'The company or trust tax returns, with any ATO Notices of Assessment, for the last two financial years.', 'Tax Returns', true),
+    noa: item('noa', 'docs', 'ATO Notices of Assessment', 'The Notice of Assessment the ATO sent for each of those two years.', 'Tax Returns', true),
+    bas: item('bas', 'docs', 'BAS statements — last 6 months', 'The business activity statements lodged over the last 6 months.', 'Tax Returns', true),
+    business_bank: item('business_bank', 'docs', 'Business bank statements — last 6 months', 'The business account(s), covering the last 6 months.', 'Bank Statements', true),
+    loan_statements: item('loan_statements', 'docs', 'Existing loan statements', 'Recent statements for each loan you want to refinance.', 'Bank Statements', true),
+    rates_notice: item('rates_notice', 'docs', 'Council rates notice', 'The latest rates notice for each property you own.', 'Additional', true),
+    rental_income: item('rental_income', 'docs', 'Rental income evidence', 'A current lease agreement or a recent rental statement from your agent for each property you rent out.', 'Additional', true),
+    rental_ledger: item('rental_ledger', 'docs', 'Rental ledger', 'A ledger from your agent or landlord showing your rent payments.', 'Additional', true),
+    contract_of_sale: item('contract_of_sale', 'docs', 'Contract of sale', 'The signed contract for the property you are buying, if you have it.', 'Additional', true),
+    company,
+  };
+}
+
 /**
  * The tailored checklist, following the brokerage's document templates: ID (photo ID plus Medicare),
  * the employee set and/or the business set from the current job, bank statements once, then the
@@ -55,50 +86,67 @@ const item = (key: string, group: DocItem['group'], name: string, hint: string, 
  */
 export function documentChecklist(purpose: string | null | undefined, idType: string | null | undefined, answers: Answers | null | undefined): DocItem[] | null {
   if (!PURPOSES.some(p => p[0] === purpose)) return null;
-  const a = answers ?? {};
-  const list: DocItem[] = idType === 'licence'
-    ? [item('licence_front', 'id', 'Driver licence — front', 'A clear photo of the front of your current licence.', 'Identity'), item('licence_back', 'id', 'Driver licence — back', 'A clear photo of the back of the same licence.', 'Identity')]
-    : idType === 'passport'
-      ? [item('passport', 'id', 'Passport photo page', 'A clear photo of the page with your photo and details.', 'Identity')]
-      : [{ ...item('photo_id', 'id', 'Photo ID', 'Driver licence (front and back) or passport photo page.', 'Identity'), placeholder: true }];
-  list.push(item('medicare', 'id', 'Medicare card', 'A clear photo of your current Medicare card.', 'Identity'));
+  const a = answers ?? {}; const t = templates(idType, a);
+  const list: DocItem[] = [...t.photo, t.medicare];
   // Only the current job decides the income documents. Someone with both a wage and a business gets both sets.
   const job = a.jobs?.[0]; const business = runsBusiness(job); const wage = earnsWage(job);
   // Business owners without a wage have no payslips: they are asked for tax returns and Notices of Assessment instead.
-  if (wage) list.push(
-    item('payslip_recent', 'docs', 'Most recent payslip', 'Your latest payslip showing year-to-date income.', 'Income'),
-    item('payslip_previous', 'docs', 'Previous payslip', 'The payslip from the pay period before your latest one.', 'Income'),
-    item('income_statement', 'docs', `${INCOME_STATEMENT_YEAR} income statement`, `Your income statement (PAYG summary) for the financial year ending June ${INCOME_STATEMENT_YEAR}, from myGov or your employer.`, 'Income'),
-  );
+  if (wage) list.push(t.payslip_recent, t.payslip_previous, t.income_statement);
   // Asked once per person, whatever mix of income they have.
-  list.push(
-    item('bank_statements', 'docs', 'Everyday account statements — last 3 months', 'The account your income is paid into, covering the last 3 months.', 'Bank Statements', true),
-    item('bank_savings', 'docs', 'Savings account statements — last 3 months', 'Your savings account(s), covering the last 3 months.', 'Bank Statements', true),
-  );
+  list.push(t.bank_statements, t.bank_savings);
   if (business) {
-    if (job?.structure === 'company_trust') list.push(
-      item('tax_returns', 'docs', 'Individual tax returns and Notices of Assessment — last 2 years', 'Your personal tax returns and the ATO Notice of Assessment for each of the last two financial years.', 'Tax Returns', true),
-      item('company_tax_returns', 'docs', 'Company / trust tax returns and Notices of Assessment — last 2 years', 'The company or trust tax returns, with any ATO Notices of Assessment, for the last two financial years.', 'Tax Returns', true),
-    );
-    else list.push(
-      item('tax_returns', 'docs', 'Tax returns — last 2 years', 'Your tax returns for the last two financial years.', 'Tax Returns', true),
-      item('noa', 'docs', 'ATO Notices of Assessment', 'The Notice of Assessment the ATO sent for each of those two years.', 'Tax Returns', true),
-    );
-    if (job?.bas_registered === 'yes') list.push(
-      item('bas', 'docs', 'BAS statements — last 6 months', 'The business activity statements lodged over the last 6 months.', 'Tax Returns', true),
-      item('business_bank', 'docs', 'Business bank statements — last 6 months', 'The business account(s), covering the last 6 months.', 'Bank Statements', true),
-    );
+    if (t.company) list.push(t.tax_returns, t.company_tax_returns);
+    else list.push(t.tax_returns, t.noa);
+    if (job?.bas_registered === 'yes') list.push(t.bas, t.business_bank);
     // Answers signed before the GST question existed: BAS is asked for only if it applies and never counts as missing.
     else if (job?.bas_registered !== 'no') list.push({ ...item('bas', 'docs', 'BAS statements (if applicable)', 'Only if you’re registered for GST: your BAS statements for the last 6 months. Skip this if it doesn’t apply.', 'Tax Returns', true), optional: true });
   }
-  if (purpose === 'refinancing') list.push(item('loan_statements', 'docs', 'Existing loan statements', 'Recent statements for each loan you want to refinance.', 'Bank Statements', true));
-  if ((a.properties ?? []).length > 0) list.push(item('rates_notice', 'docs', 'Council rates notice', 'The latest rates notice for each property you own.', 'Additional', true));
+  if (purpose === 'refinancing') list.push(t.loan_statements);
+  if ((a.properties ?? []).length > 0) list.push(t.rates_notice);
   // Asked once per person whatever their income mix, and only when they say a property is rented out.
-  if (hasRentalIncome(a)) list.push(item('rental_income', 'docs', 'Rental income evidence', 'A current lease agreement or a recent rental statement from your agent for each property you rent out.', 'Additional', true));
-  if (a.addresses?.[0]?.living === 'rent') list.push(item('rental_ledger', 'docs', 'Rental ledger', 'A ledger from your agent or landlord showing your rent payments.', 'Additional', true));
-  if (purpose === 'buying') list.push(item('contract_of_sale', 'docs', 'Contract of sale', 'The signed contract for the property you are buying, if you have it.', 'Additional', true));
+  if (hasRentalIncome(a)) list.push(t.rental_income);
+  if (a.addresses?.[0]?.living === 'rent') list.push(t.rental_ledger);
+  if (purpose === 'buying') list.push(t.contract_of_sale);
   return list;
 }
+
+// ── Broker-chosen document request ────────────────────────────────────────────────────────────────────────────────────
+// A fact find signed under the manual flow asks the client for nothing beyond their ID until a broker confirms a
+// request; the request then decides the checklist. Anything the client has already sent always stays on it.
+/** One key for the photo ID, whichever type the client picks (licence front and back, or passport). */
+export const PHOTO_ID = 'photo_id';
+/** Every template a broker can tick. The database function that saves a request accepts exactly these keys. */
+export const REQUEST_KEYS = [PHOTO_ID, 'medicare', 'payslip_recent', 'payslip_previous', 'income_statement', 'bank_statements', 'bank_savings', 'tax_returns', 'noa', 'company_tax_returns', 'bas', 'business_bank', 'loan_statements', 'rates_notice', 'rental_income', 'rental_ledger', 'contract_of_sale'] as const;
+export const MAX_CUSTOM_ITEMS = 10; export const CUSTOM_NAME_MAX = 120;
+export const isCustomKey = (key: string) => /^custom_[a-z0-9]{6,20}$/.test(key);
+export type CustomDoc = { key: string; name: string };
+export type DocRequest = { items?: string[] | null; custom?: CustomDoc[] | null; requested_at?: string | null; updated_at?: string | null };
+export const isManualMode = (mode: string | null | undefined) => mode === 'manual';
+export const hasRequest = (request: DocRequest | null | undefined): request is DocRequest => !!request && Array.isArray(request.items);
+/** The key a checklist item is requested under: the photo ID items share one. */
+export const requestKey = (entry: { key: string; group: string }) => entry.group === 'id' && entry.key !== 'medicare' ? PHOTO_ID : entry.key;
+const customItems = (request: DocRequest | null | undefined): DocItem[] => (request?.custom ?? []).filter(c => c && isCustomKey(c.key) && typeof c.name === 'string' && c.name.trim()).map(c => item(c.key, 'docs', c.name.trim(), 'Requested by your broker.', 'Additional', true));
+/** Everything a broker can request from this applicant, in checklist order, plus any items they added themselves. */
+export function documentCatalogue(idType: string | null | undefined, answers: Answers | null | undefined, request?: DocRequest | null): DocItem[] {
+  const t = templates(idType, answers);
+  return [...t.photo, t.medicare, t.payslip_recent, t.payslip_previous, t.income_statement, t.bank_statements, t.bank_savings, t.tax_returns, ...(t.company ? [] : [t.noa]), t.company_tax_returns, t.bas, t.business_bank, t.loan_statements, t.rates_notice, t.rental_income, t.rental_ledger, t.contract_of_sale, ...customItems(request)];
+}
+export type ChecklistSource = { purpose?: string | null; idType?: string | null; answers?: Answers | null; /** 'manual' once signed under the broker-request flow; anything else keeps the automatic checklist. */ mode?: string | null; request?: DocRequest | null; uploads?: DocUpload[] };
+/**
+ * The checklist one applicant sees and every broker view counts. Automatic records keep the tailored checklist.
+ * Manual records show only the ID step until a broker confirms a request, then exactly what was requested; an item
+ * that already holds a file (or a received mark) is never dropped, whatever the request says.
+ */
+export function checklistFor(source: ChecklistSource): DocItem[] | null {
+  if (!isManualMode(source.mode)) return documentChecklist(source.purpose, source.idType, source.answers);
+  const kept = new Set((source.uploads ?? []).filter(upload => held(upload)).map(upload => upload.item));
+  const all = documentCatalogue(source.idType, source.answers, source.request);
+  if (!hasRequest(source.request)) return all.filter(entry => entry.group === 'id' || kept.has(entry.key));
+  const asked = new Set(source.request.items);
+  return all.filter(entry => asked.has(requestKey(entry)) || kept.has(entry.key));
+}
+/** True while a manual record has had nothing requested yet: the client is told documents follow the review. */
+export const awaitingRequest = (source: { mode?: string | null; request?: DocRequest | null }) => isManualMode(source.mode) && !hasRequest(source.request);
 
 const held = (upload?: DocUpload) => !!upload && (upload.files.length > 0 || !!upload.external);
 /** An item is complete once it has a file (or was marked received through BankStatements) that the broker has not sent back. */
@@ -183,10 +231,10 @@ export function requestOnChecklist(name: string | null | undefined, keys: string
 }
 /** Each signed applicant's checklist item keys, by applicant order: the one list every view uses to spot duplicate deal documents. */
 export type ChecklistKeys = Record<number, string[]>;
-export function dealChecklistKeys(purpose: string | null | undefined, applicants: { display_order: number; signed_at?: string | null; doc_id_type?: string | null; answers?: unknown }[]): ChecklistKeys {
+export function dealChecklistKeys(purpose: string | null | undefined, applicants: { display_order: number; signed_at?: string | null; doc_id_type?: string | null; doc_mode?: string | null; doc_request?: DocRequest | null; answers?: unknown }[]): ChecklistKeys {
   const keys: ChecklistKeys = {};
   for (const person of applicants) {
-    const items = person.signed_at ? documentChecklist(purpose, person.doc_id_type, person.answers as Answers) : null;
+    const items = person.signed_at ? checklistFor({ purpose, idType: person.doc_id_type, answers: person.answers as Answers, mode: person.doc_mode, request: person.doc_request }) : null;
     if (items) keys[person.display_order] = items.filter(i => !i.placeholder).map(i => i.key);
   }
   return keys;

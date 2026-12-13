@@ -128,6 +128,9 @@
 .ff-paper h1 { font-weight: 700; }
 .ff-paper .rounded-xl, .ff-paper .rounded-2xl, .ff-paper .rounded-lg { border-radius: 0.5rem; }
 .ff-paper input:not([type='file']), .ff-paper select, .ff-paper textarea { background-color: hsl(var(--card)); }
+/* Leads dashboard: the same paper look; its large rounded, shadowed panels become flat 8px white cards. */
+.leads-paper .rounded-3xl { border-radius: 0.5rem; box-shadow: none; }
+.leads-paper .rounded-md { border-radius: 0.375rem; }
 .ff-card { background-color: hsl(var(--card)); border: 1px solid hsl(var(--border)); border-radius: 0.5rem; }
 .ff-eyebrow { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: hsl(var(--muted-foreground)); }
 .ff-glance { background-color: hsl(0 0% 7%); color: hsl(0 0% 100%); border-radius: 0.5rem; }

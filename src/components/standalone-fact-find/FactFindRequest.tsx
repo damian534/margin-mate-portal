@@ -1,0 +1,101 @@
+import { useEffect, useState } from 'react';
+import { ClipboardList, Copy, FileText, Loader2, Lock, Plus, X } from 'lucide-react';
+import { supabase } from '@/integrations/supabase/client';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { CUSTOM_NAME_MAX, MAX_CUSTOM_ITEMS } from '../../../supabase/functions/_shared/factFindDocuments';
+import { derivedStage, documentsRequested, findName, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
+import { applyRequest, basicPreset, cleanCustomName, fullPreset, newCustomKey, normalise, requestMessage, requestOptions, requestStatus, requestable, startingSelection, type Selection, type Selections } from '@/lib/factFindRequest';
+import { BankStatementsChip } from './FactFindWaitingOn';
+import { toast } from 'sonner';
+
+export type RequestResult = { changed: boolean; first: boolean; stageMoved: boolean; dealMoved: boolean };
+/** Saves the request through the database function, which checks access, keeps held items and writes the audit entries. Sends nothing to the client. */
+export async function saveRequest(find: FactFindRow, selections: Selections): Promise<RequestResult> {
+  const preview = applyRequest(find, selections, 'you');
+  const requests = requestable(find).filter(applicant => selections[applicant.id]).map(applicant => { const chosen = normalise(applicant, selections[applicant.id], find.doc_purpose); return { applicant_id: applicant.id, items: chosen.items, custom: chosen.custom }; });
+  const { data, error } = await supabase.rpc('fact_find_request_documents', { _fact_find_id: find.id, _from: preview.from, _basis: derivedStage(preview.find), _requests: requests });
+  if (error) throw new Error(error.code === '42501' ? 'You don’t have access to request documents on this fact find.' : error.code === '22023' ? error.message : 'Could not save the document request. Please try again.');
+  const saved = (data ?? {}) as { changed?: boolean; first?: boolean; stage_moved?: boolean; deal_moved?: boolean };
+  return { changed: !!saved.changed, first: !!saved.first, stageMoved: !!saved.stage_moved, dealMoved: !!saved.deal_moved };
+}
+const copy = async (text: string, done: string) => { try { await navigator.clipboard.writeText(text); toast.success(done); } catch { toast.success('Ready — copy it from the box'); } };
+
+/** One applicant's tick list: presets, grouped templates, held items locked, and the broker's own extra items. */
+function ApplicantPicker({ applicant, purpose, selection, showName, onChange }: { applicant: FactFindApplicantRow; purpose?: string | null; selection: Selection; showName: boolean; onChange: (next: Selection) => void }) {
+  const [extra, setExtra] = useState('');
+  const options = requestOptions(applicant, purpose, selection.custom); const sections = [...new Set(options.map(option => option.section))];
+  const set = (items: string[], custom = selection.custom) => onChange(normalise(applicant, { items, custom }, purpose));
+  const toggle = (key: string, on: boolean) => set(on ? [...selection.items, key] : selection.items.filter(item => item !== key));
+  const add = () => { const name = cleanCustomName(extra); if (!name || selection.custom.length >= MAX_CUSTOM_ITEMS) return; const key = newCustomKey(); setExtra(''); set([...selection.items, key], [...selection.custom, { key, name }]); };
+  const preset = 'h-10 sm:h-8 px-3 text-xs';
+  return <section className="space-y-3" data-testid="request-applicant" data-applicant={applicant.name} aria-label={`Documents for ${applicant.name}`}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="min-w-0">{showName && <h3 className="text-base font-semibold break-words">{applicant.name}<span className="font-normal text-sm text-muted-foreground"> · {applicant.display_order === 0 ? 'Primary applicant' : 'Co-applicant'}</span></h3>}<p className="text-xs text-muted-foreground" data-testid="request-count">{selection.items.length} selected</p></div>
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label={`Presets for ${applicant.name}`}>
+        <Button type="button" variant="outline" className={preset} data-testid="preset-basic" onClick={() => set(basicPreset(applicant))}>Basic</Button>
+        <Button type="button" variant="outline" className={preset} data-testid="preset-full" onClick={() => set(fullPreset(applicant, purpose))}>Full request</Button>
+        <Button type="button" variant="ghost" className={preset} data-testid="preset-clear" onClick={() => set([])}>Clear</Button>
+      </div>
+    </div>
+    {sections.map(section => <div key={section} className="space-y-1">
+      <p className="ff-eyebrow border-b-2 border-foreground pb-1.5 !text-foreground">{section}</p>
+      <ul>{options.filter(option => option.section === section).map(option => { const id = `req-${applicant.id}-${option.key}`; const checked = selection.items.includes(option.key);
+        return <li key={option.key} className="flex items-start gap-3 border-b border-border py-2.5 min-h-11" data-testid={`request-option-${option.key}`} data-locked={option.locked}>
+          <Checkbox id={id} className="mt-0.5 h-5 w-5" checked={checked} disabled={option.locked} onCheckedChange={value => toggle(option.key, value === true)} />
+          <label htmlFor={id} className="min-w-0 flex-1 text-sm leading-5 break-words cursor-pointer">{option.name}
+            <span className="flex flex-wrap items-center gap-1.5 pt-1 empty:hidden">{option.bank && <BankStatementsChip />}{option.locked && <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-semibold"><Lock className="w-3 h-3" aria-hidden />Already received — kept</span>}{option.suggested && !option.locked && <span className="text-[11px] text-muted-foreground">Suggested from their answers</span>}{option.custom && <span className="text-[11px] text-muted-foreground">Added by you</span>}</span>
+          </label>
+          {option.custom && !option.locked && <Button type="button" variant="ghost" size="icon" className="h-9 w-9 shrink-0 text-muted-foreground" aria-label={`Remove ${option.name}`} onClick={() => set(selection.items.filter(item => item !== option.key), selection.custom.filter(entry => entry.key !== option.key))}><X className="w-4 h-4" /></Button>}
+        </li>; })}</ul>
+    </div>)}
+    <div className="flex gap-2"><Input aria-label={`Add another document for ${applicant.name}`} className="h-11 sm:h-9" placeholder="Add another document, e.g. Gift letter" maxLength={CUSTOM_NAME_MAX} value={extra} onChange={event => setExtra(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add(); } }} /><Button type="button" variant="outline" className="h-11 sm:h-9 gap-1.5 shrink-0" disabled={!cleanCustomName(extra) || selection.custom.length >= MAX_CUSTOM_ITEMS} data-testid="add-custom" onClick={add}><Plus className="w-4 h-4" />Add</Button></div>
+  </section>;
+}
+
+/**
+ * Detail view: what has been requested from each applicant, and the flow to request documents or change the request.
+ * Nothing reaches the client until the broker confirms, and Connect never sends a message: the text is there to copy.
+ */
+export function RequestPanel({ find, onConfirm, disabled }: { find: FactFindRow; /** Saves the request (or applies it on screen in sample mode); returns what happened, or null if it failed. */ onConfirm: (find: FactFindRow, selections: Selections) => Promise<RequestResult | null>; disabled?: boolean }) {
+  const [open, setOpen] = useState(false); const [selections, setSelections] = useState<Selections>({}); const [busy, setBusy] = useState(false); const [message, setMessage] = useState(''); const [done, setDone] = useState<RequestResult | null>(null);
+  const people = requestable(find); const requested = documentsRequested(find); const all = [...find.fact_find_applicants].sort((a, b) => a.display_order - b.display_order);
+  useEffect(() => { setMessage(''); }, [find.id]);
+  const start = () => { setSelections(Object.fromEntries(people.map(applicant => [applicant.id, startingSelection(applicant, find.doc_purpose)]))); setDone(null); setOpen(true); };
+  const total = people.reduce((sum, applicant) => sum + (selections[applicant.id]?.items.length ?? 0), 0);
+  const confirm = async () => {
+    setBusy(true);
+    try { const result = await onConfirm(find, selections); if (result) { setDone(result); setMessage(requestMessage(find, selections)); } }
+    finally { setBusy(false); }
+  };
+  return <section className="ff-card p-4 space-y-3" aria-label="Document request" data-testid="request-panel" data-requested={requested}>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><h2 className="ff-eyebrow">Document request</h2><span className="text-xs text-muted-foreground">{requested ? 'Requested — the client sees exactly these items' : people.length ? 'Review the answers below, then choose what to ask for' : 'Available once the client has signed'}</span></div>
+    <ul className="space-y-1 text-sm">{all.map(applicant => <li key={applicant.id} data-testid="request-status" className="flex flex-wrap gap-x-2"><span className="font-medium break-words min-w-0">{applicant.name}</span><span className="text-muted-foreground">{requestStatus(applicant).label}</span></li>)}</ul>
+    <div className="flex flex-wrap gap-2">
+      <Button className="h-11 sm:h-10 gap-2" disabled={disabled || !people.length} data-testid="request-documents" onClick={start}><ClipboardList className="w-4 h-4" />{requested ? 'Change document request' : 'Request documents'}</Button>
+      {requested && <Button variant="outline" className="h-11 sm:h-10 gap-2" data-testid="copy-request-message" onClick={() => { const text = requestMessage(find); setMessage(text); void copy(text, 'Client message copied'); }}><Copy className="w-4 h-4" />Copy client message</Button>}
+    </div>
+    {message && !open && <textarea readOnly aria-label="Client message to copy" data-testid="request-message" rows={Math.min(12, message.split('\n').length + 1)} className="w-full rounded-md border border-input px-3 py-2 text-sm" value={message} onFocus={event => event.target.select()} />}
+    <p className="text-xs text-muted-foreground">Confirming moves the fact find to Documents requested and the deal to Pending Documents (forwards only, from an earlier Onboarding column). Nothing is emailed or texted and no workflow starts — copy the message and send it yourself. Items the client has already sent are always kept.</p>
+    <Dialog open={open} onOpenChange={next => { if (!busy) setOpen(next); }}>
+      <DialogContent className="ff-paper sm:max-w-2xl max-h-[92dvh] overflow-y-auto p-4 sm:p-6" data-testid="request-dialog">
+        {done ? <>
+          <DialogHeader><DialogTitle>{done.changed ? (done.first ? 'Documents requested' : 'Request updated') : 'Nothing changed'}</DialogTitle>
+            <DialogDescription>{done.changed ? `${findName(find)}’s checklist now shows what you chose.${done.stageMoved ? ' The fact find moved to Documents requested.' : ''}${done.dealMoved ? ' The deal moved to Pending Documents on the Onboarding board.' : ''} Nothing was sent — copy the message below and send it yourself.` : 'This is the same request as before, so nothing new was recorded.'}</DialogDescription></DialogHeader>
+          <textarea readOnly aria-label="Client message to copy" data-testid="request-message" rows={Math.min(14, message.split('\n').length + 1)} className="w-full rounded-md border border-input px-3 py-2 text-sm" value={message} onFocus={event => event.target.select()} />
+          <DialogFooter className="gap-2"><Button variant="ghost" className="h-11 sm:h-10" onClick={() => setOpen(false)}>Close</Button><Button className="h-11 sm:h-10 gap-2" data-testid="copy-message" onClick={() => void copy(message, 'Client message copied')}><Copy className="w-4 h-4" />Copy message</Button></DialogFooter>
+        </> : <>
+          <DialogHeader><DialogTitle>{requested ? 'Change document request' : 'Request documents'} — {findName(find)}</DialogTitle>
+            <DialogDescription>Tick what you need{people.length > 1 ? ' from each applicant' : ''}. The client sees these only after you confirm. Unticking removes an outstanding request; anything already received stays.</DialogDescription></DialogHeader>
+          <div className="space-y-8">{people.map(applicant => <ApplicantPicker key={applicant.id} applicant={applicant} purpose={find.doc_purpose} showName={all.length > 1} selection={selections[applicant.id] ?? { items: [], custom: [] }} onChange={next => setSelections(current => ({ ...current, [applicant.id]: next }))} />)}</div>
+          {all.length > people.length && <p className="text-xs text-muted-foreground">{all.filter(applicant => !applicant.signed_at).map(applicant => applicant.name).join(', ')} {all.length - people.length === 1 ? 'has' : 'have'} not signed yet, so nothing can be requested from them here.</p>}
+          <DialogFooter className="gap-2 sm:items-center"><span className="text-xs text-muted-foreground sm:mr-auto" data-testid="request-total"><FileText className="inline w-3.5 h-3.5 mr-1" aria-hidden />{total} document{total === 1 ? '' : 's'} in this request</span>
+            <Button variant="ghost" className="h-11 sm:h-10" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
+            <Button className="h-11 sm:h-10 gap-2" disabled={busy || !people.length} data-testid="confirm-request" onClick={() => void confirm()}>{busy && <Loader2 className="w-4 h-4 animate-spin" />}{requested ? 'Update request' : 'Request documents'}</Button></DialogFooter>
+        </>}
+      </DialogContent>
+    </Dialog>
+  </section>;
+}

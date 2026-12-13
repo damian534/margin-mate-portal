@@ -8,7 +8,7 @@ import { AppHeader } from '@/components/AppHeader';
 import { AppSideNav } from '@/components/AppSideNav';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { FACT_FIND_SELECT, JOURNEY_LABEL, applyStageMove, journeyStage, type JourneyStage, auditTrail, dealFactFindState, awaitingDocuments, consentsOf, daysSince, applicantRequested, factFindPercent, findName, lastActivity, linkState, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
+import { FACT_FIND_SELECT, JOURNEY_LABEL, applyStageMove, awaitingReview, journeyStage, type JourneyStage, auditTrail, dealFactFindState, awaitingDocuments, consentsOf, daysSince, applicantRequested, factFindPercent, findName, lastActivity, linkState, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
 import { STATUS_LABEL, applicantStatus } from '../../supabase/functions/_shared/factFindAnswers';
 import { purposeLabel } from '../../supabase/functions/_shared/factFindDocuments';
 import { AddCoApplicant, CombinedPosition, FactFindApplicantPanel, FactFindStatusBadge, factFindOverview, mintLink, sendInvitation, useFactFindAutoRefresh } from '@/components/standalone-fact-find/FactFindApplicantPanel';
@@ -17,6 +17,8 @@ import { WaitingOn } from '@/components/standalone-fact-find/FactFindWaitingOn';
 import { NewFactFindDialog, type FactFindDealOption } from '@/components/standalone-fact-find/NewFactFindDialog';
 import { FactFindStateBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
 import { DeleteFactFindDialog, FactFindKanban, StageChip, StagePanel, StageSelect, deleteFactFind, saveStage } from '@/components/standalone-fact-find/FactFindStage';
+import { RequestPanel, saveRequest, type RequestResult } from '@/components/standalone-fact-find/FactFindRequest';
+import { applyRequest, requestToast, type Selections } from '@/lib/factFindRequest';
 import { sampleFactFinds } from '@/lib/factFindSamples';
 import { toast } from 'sonner';
 
@@ -31,7 +33,8 @@ const BROKER_STAGES = ['Created', 'Link sent', 'Consent', 'Answers', 'Signed', '
 /** How far the whole fact find has got, for the pipeline pills. */
 function brokerStage(find: FactFindRow) {
   const people = find.fact_find_applicants;
-  if (people.length && people.every(a => a.signed_at)) return awaitingDocuments(find) ? 5 : 6;
+  // Signed with nothing requested yet: the broker's review comes before the documents step.
+  if (people.length && people.every(a => a.signed_at)) return awaitingReview(find) ? 4 : awaitingDocuments(find) ? 5 : 6;
   if (people.some(a => consentsOf(a).length)) return 3;
   return people.some(applicantRequested) ? 2 : 1;
 }
@@ -97,6 +100,20 @@ export default function FactFind() {
     try { const saved = await saveStage(find, to); toast.success(`${name} moved to ${JOURNEY_LABEL[to]}`, saved.dealMoved ? { description: 'The deal also moved to Pending Documents on the Onboarding board.' } : undefined); refreshDeals(); await load(true); }
     catch (e) { setItems(before); toast.error((e as Error).message); await load(true); }
   };
+  /** Confirms a document request. Sample mode applies it on this screen only; otherwise the database function saves it, moves the stage and the deal, and records it. Nothing is sent. */
+  const requestDocuments = async (find: FactFindRow, selections: Selections): Promise<RequestResult | null> => {
+    if (isPreviewMode) {
+      const applied = applyRequest(find, selections, 'Sample Broker');
+      if (applied.changed) setItems(list => list.map(item => item.id === find.id ? applied.find : item));
+      toast.success(applied.changed ? requestToast(find, applied) : 'Nothing changed — this is the same request', { description: 'Sample mode — nothing was saved or sent.' });
+      return { changed: applied.changed, first: applied.first, stageMoved: applied.stageMoved, dealMoved: false };
+    }
+    try {
+      const saved = await saveRequest(find, selections);
+      toast.success(saved.changed ? requestToast(find, saved) : 'Nothing changed — this is the same request', saved.dealMoved ? { description: 'The deal also moved to Pending Documents on the Onboarding board.' } : undefined);
+      refreshDeals(); await load(true); return saved;
+    } catch (e) { toast.error((e as Error).message); await load(true); return null; }
+  };
   const confirmDelete = async (find: FactFindRow) => {
     const name = findName(find); const done = () => { setItems(list => list.filter(item => item.id !== find.id)); setDeleting(null); if (selected === find.id) open(); };
     if (isPreviewMode) { done(); toast.success(`Fact find for ${name} deleted`, { description: 'Sample mode — nothing was saved.' }); return; }
@@ -121,6 +138,7 @@ export default function FactFind() {
           <Pipeline stages={BROKER_STAGES} current={brokerStage(current)} label="Fact find progress" />
         </header>
         <StagePanel find={current} onMove={(find, to) => void moveStage(find, to)} disabled={busy} />
+        <RequestPanel find={current} onConfirm={requestDocuments} disabled={busy} />
         <CombinedPosition find={current} />
         {ordered(current).map(applicant => <FactFindApplicantPanel key={applicant.id} applicant={applicant} purpose={current.doc_purpose} enteredByName={current.fact_find_applicants.find(other => other.id === applicant.entered_by_applicant_id)?.name} onChanged={reload} disabled={busy} readOnly={isPreviewMode} />)}
         <AddCoApplicant findId={current.id} disabled={busy || isPreviewMode} onAdded={reload} />

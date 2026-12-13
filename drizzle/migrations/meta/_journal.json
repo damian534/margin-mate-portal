@@ -218,6 +218,13 @@
       "when": 1797191340299,
       "tag": "0030_fact_find_moves_deal_to_pending_documents",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797193416188,
+      "tag": "0031_fact_find_manual_document_request",
+      "breakpoints": true
     }
   ]
 }

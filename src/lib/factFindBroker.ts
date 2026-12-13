@@ -1,7 +1,7 @@
 // Pure helpers behind the broker Fact Finds list, detail and deal card: link state, document states,
 // overall progress and the audit trail are all derived from saved records, never stored separately.
 import { LAST_STEP, dealProgress, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
-import { BANKSTATEMENTS_RECEIVED, documentChecklist, documentProgress, itemState, stateWaiting, type DocItem, type DocStateKey, type DocUpload } from '../../supabase/functions/_shared/factFindDocuments';
+import { BANKSTATEMENTS_RECEIVED, checklistFor, documentCatalogue, documentProgress, hasRequest, isManualMode, itemState, stateWaiting, type DocItem, type DocRequest, type DocStateKey, type DocUpload } from '../../supabase/functions/_shared/factFindDocuments';
 
 export type FactFindLinkRow = { id: string; created_at: string; expires_at: string; revoked_at: string | null; sent_to: string | null };
 export type FactFindFileRow = { id: string; file_name: string; file_path?: string; uploaded_at: string };
@@ -11,12 +11,14 @@ export type FactFindApplicantRow = {
   signed_at: string | null; signature_name: string | null; declaration_text: string | null; signature_ip: string | null;
   added_by_applicant_id?: string | null; entered_by_applicant_id?: string | null; partner_entered_at?: string | null;
   email?: string | null; invited_at?: string | null; invited_to?: string | null; pack_path?: string | null; pack_generated_at?: string | null;
-  doc_id_type?: string | null; doc_waived?: Record<string, { at?: string } | unknown> | null;
+  doc_id_type?: string | null; /** 'manual' once signed under the broker-request flow; empty keeps the automatic checklist. */ doc_mode?: string | null; /** What the broker has requested from this applicant. */ doc_request?: DocRequest | null; doc_waived?: Record<string, { at?: string } | unknown> | null;
   document_requests?: FactFindRequestRow[]; fact_find_links?: FactFindLinkRow[];
   fact_find_consents: { typed_name: string; accepted_at: string; ip: string | null; privacy_version: string; privacy_text: string; user_agent: string }[];
 };
 export type StageMove = { at: string; by?: string | null; by_name?: string | null; from: string; to: string; /** Made by the system when the last applicant signed (or when existing signed records were first placed). */ auto?: boolean; reason?: string; /** Set when the deal was also moved on the Onboarding board. */ deal_from?: string | null; deal_to?: string | null };
-export type FactFindRow = { id: string; deal_id: string; status: string; progress_pct: number; created_at?: string; doc_purpose?: string | null; /** Stage a broker set by hand; empty means it is worked out from signatures and documents. */ stage?: string | null; stage_basis?: string | null; stage_set_at?: string | null; stage_history?: StageMove[] | null; leads?: { first_name: string | null; last_name: string | null; opportunity_name?: string | null } | null; fact_find_applicants: FactFindApplicantRow[] };
+/** One confirmed document request or change to it, as the database function records it. */
+export type RequestEntry = { at: string; by?: string | null; by_name?: string | null; first?: boolean; applicants?: { applicant: string; added?: string[]; removed?: string[] }[]; stage_from?: string | null; stage_to?: string | null; deal_from?: string | null; deal_to?: string | null };
+export type FactFindRow = { id: string; deal_id: string; status: string; progress_pct: number; created_at?: string; doc_purpose?: string | null; /** Stage a broker set by hand; empty means it is worked out from signatures and documents. */ stage?: string | null; stage_basis?: string | null; stage_set_at?: string | null; stage_history?: StageMove[] | null; request_history?: RequestEntry[] | null; leads?: { first_name: string | null; last_name: string | null; opportunity_name?: string | null } | null; fact_find_applicants: FactFindApplicantRow[] };
 export const FACT_FIND_SELECT = '*,leads(first_name,last_name,opportunity_name),fact_find_applicants(*,fact_find_consents(*),fact_find_links(id,created_at,expires_at,revoked_at,sent_to),document_requests(id,name,fact_find_item,status,rejection_reason,reviewed_at,superseded_at,file_name,uploaded_at,document_request_files(id,file_name,file_path,uploaded_at)))';
 
 export const consentsOf = (applicant: FactFindApplicantRow) => Array.isArray(applicant.fact_find_consents) ? applicant.fact_find_consents : applicant.fact_find_consents ? [applicant.fact_find_consents as never] : [];
@@ -28,9 +30,9 @@ export type DocLine = { item: DocItem; state: DocStateKey; files: FactFindFileRo
 /** One applicant's checklist with a state per item, or null until they have signed and a purpose is chosen. */
 export function applicantDocuments(applicant: FactFindApplicantRow, purpose?: string | null) {
   if (!applicant.signed_at) return null;
-  const items = documentChecklist(purpose, applicant.doc_id_type, applicant.answers);
-  if (!items) return null;
   const uploads = applicantUploads(applicant); const requested = applicantRequested(applicant);
+  const items = checklistFor({ purpose, idType: applicant.doc_id_type, answers: applicant.answers, mode: applicant.doc_mode, request: applicant.doc_request, uploads });
+  if (!items) return null;
   const lines: DocLine[] = items.map(item => {
     const upload = uploads.find(u => u.item === item.key);
     return { item, state: item.placeholder ? (requested ? 'requested' : 'needed') : itemState(item.key, uploads, { waived: applicant.doc_waived, requested }), files: (upload?.files ?? []) as FactFindFileRow[], reason: upload?.rejection_reason, external: !!upload?.external };
@@ -74,13 +76,21 @@ export const JOURNEY_LABEL: Record<JourneyStage, string> = { pending_fact_find: 
 export const isJourneyStage = (value: unknown): value is JourneyStage => typeof value === 'string' && (JOURNEY_STAGES as readonly string[]).includes(value);
 const stageRank = (stage: JourneyStage) => JOURNEY_STAGES.indexOf(stage);
 const overallStatus = (find: FactFindRow) => dealProgress(find.fact_find_applicants.map(applicant => ({ ...applicant, consented: consentsOf(applicant).length > 0 }))).status;
+/** Signed under the manual flow: documents are asked for only once a broker confirms a request. */
+export const manualFlow = (find: FactFindRow) => find.fact_find_applicants.some(applicant => !!applicant.signed_at && isManualMode(applicant.doc_mode));
+/** A broker has confirmed a document request for at least one applicant. */
+export const documentsRequested = (find: FactFindRow) => find.fact_find_applicants.some(applicant => hasRequest(applicant.doc_request));
+/** Signed and waiting for the broker to review it and choose what to ask for. */
+export const awaitingReview = (find: FactFindRow) => manualFlow(find) && !documentsRequested(find);
 /**
- * Where the records alone put a fact find: Documents requested as soon as every applicant has signed, Documents complete
- * once every checklist is in. "Fact find completed" is only ever a broker's own choice. The database makes the same move
- * (and records it) at the moment of signing; this keeps every screen right even for a record that move never touched.
+ * Where the records alone put a fact find. Once every applicant has signed it is Fact find completed until a broker
+ * requests documents, then Documents requested, then Documents complete once every requested item is in. Records
+ * signed before the manual flow keep their automatic checklist, so they read Documents requested as soon as signed.
  */
 export function derivedStage(find: FactFindRow): JourneyStage {
-  return overallStatus(find) !== 'signed' ? 'pending_fact_find' : awaitingDocuments(find) ? 'documents_requested' : 'documents_complete';
+  if (overallStatus(find) !== 'signed') return 'pending_fact_find';
+  if (awaitingReview(find)) return 'fact_find_completed';
+  return awaitingDocuments(find) ? 'documents_requested' : 'documents_complete';
 }
 /**
  * The stage to show. A manual move wins, so a reload never undoes it; automatic progress takes over only when the
@@ -124,15 +134,23 @@ export function dealFactFindState(find: FactFindRow): DealFactFindState {
   // Follows the journey stage, so a manual move shows the same on deal cards as on the Fact Finds page.
   const stage = journeyStage(find);
   const key = stage === 'documents_complete' ? 'complete' : stage === 'documents_requested' ? 'documents_requested' : stage === 'fact_find_completed' ? 'awaiting_documents' : overallStatus(find) === 'not_started' ? 'not_started' : 'in_progress';
-  return { key, pending: key !== 'complete', label: key === 'complete' ? 'Fact find complete' : 'Pending fact find', detail: STATE_DETAIL[key] };
+  // Signed under the manual flow with nothing requested yet: the broker's review is what is outstanding, not documents.
+  return { key, pending: key !== 'complete', label: key === 'complete' ? 'Fact find complete' : 'Pending fact find', detail: key === 'awaiting_documents' && awaitingReview(find) ? 'Signed — awaiting review' : STATE_DETAIL[key] };
 }
 
-export type AuditEvent = { at: string; text: string; kind: 'created' | 'link' | 'invite' | 'consent' | 'signed' | 'upload' | 'review' | 'stage' };
+export type AuditEvent = { at: string; text: string; kind: 'created' | 'link' | 'invite' | 'consent' | 'signed' | 'upload' | 'review' | 'stage' | 'request' };
+const list = (names?: string[]) => (names ?? []).join(', ');
+/** One line for a confirmed request or a change to it: who, what was added or removed, and any stage or deal move it caused. */
+export function requestEntryText(entry: RequestEntry, many = true) {
+  const parts = (entry.applicants ?? []).map(person => { const changes = [person.added?.length ? `added ${list(person.added)}` : '', person.removed?.length ? `removed ${list(person.removed)}` : ''].filter(Boolean).join('; ') || 'nothing beyond what is already in'; return many ? `${person.applicant}: ${changes}` : changes; });
+  return `${entry.first ? 'Documents requested' : 'Document request changed'}${parts.length ? ` — ${parts.join(' · ')}` : ''}${entry.by_name ? ` — by ${entry.by_name}` : ''}${entry.stage_to && isJourneyStage(entry.stage_to) ? ` · stage: ${isJourneyStage(entry.stage_from) ? JOURNEY_LABEL[entry.stage_from] : entry.stage_from ?? '—'} → ${JOURNEY_LABEL[entry.stage_to]}` : ''}${entry.deal_to ? ` · deal moved on the Onboarding board: ${entry.deal_from ?? '—'} → ${entry.deal_to}` : ''}`;
+}
 /** Everything that has happened on a fact find, newest first, read from the saved records themselves. */
 export function auditTrail(find: FactFindRow): AuditEvent[] {
   const events: AuditEvent[] = []; const many = find.fact_find_applicants.length > 1;
   if (find.created_at) events.push({ at: find.created_at, kind: 'created', text: 'Fact find created' });
   for (const move of find.stage_history ?? []) if (move?.at) events.push({ at: move.at, kind: 'stage', text: `Stage moved${move.auto ? ' automatically' : ''}: ${isJourneyStage(move.from) ? JOURNEY_LABEL[move.from] : move.from} → ${isJourneyStage(move.to) ? JOURNEY_LABEL[move.to] : move.to}${move.auto ? (move.reason === 'signed' ? ' — fact find signed' : ' — already signed') : move.by_name ? ` — by ${move.by_name}` : ''}${move.deal_to ? ` · deal moved on the Onboarding board: ${move.deal_from ?? '—'} → ${move.deal_to}` : ''}` });
+  for (const entry of find.request_history ?? []) if (entry?.at) events.push({ at: entry.at, kind: 'request', text: requestEntryText(entry, many) });
   for (const applicant of find.fact_find_applicants) {
     const who = many ? ` — ${applicant.name}` : ''; const links = applicant.fact_find_links ?? [];
     for (const link of links) {
@@ -154,7 +172,7 @@ export function auditTrail(find: FactFindRow): AuditEvent[] {
       for (const file of request.document_request_files ?? []) events.push({ at: file.uploaded_at, kind: 'upload', text: `Document uploaded: ${name} (${file.file_name})${who}` });
       if (request.reviewed_at && (request.status === 'approved' || request.status === 'rejected')) events.push({ at: request.reviewed_at, kind: 'review', text: `${request.status === 'approved' ? 'Checked OK' : 'Flagged'}: ${name}${request.status === 'rejected' && request.rejection_reason ? ` — ${request.rejection_reason}` : ''}${who}` });
     }
-    const items = documentChecklist(find.doc_purpose, applicant.doc_id_type, applicant.answers) ?? [];
+    const items = documentCatalogue(applicant.doc_id_type, applicant.answers, applicant.doc_request);
     for (const [key, entry] of Object.entries(applicant.doc_waived ?? {})) { const at = (entry as { at?: string } | null)?.at; if (at) events.push({ at, kind: 'review', text: `Waived: ${items.find(item => item.key === key)?.name ?? key}${who}` }); }
   }
   return events.sort((a, b) => b.at.localeCompare(a.at));

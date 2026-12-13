@@ -1437,6 +1437,8 @@ export type Database = {
           declaration_text: string | null
           display_order: number
           doc_id_type: string | null
+          doc_mode: string | null
+          doc_request: Json | null
           doc_waived: NonNullable<Json>
           email: string
           entered_by_applicant_id: string | null
@@ -1465,6 +1467,8 @@ export type Database = {
           declaration_text?: string | null
           display_order?: number
           doc_id_type?: string | null
+          doc_mode?: string | null
+          doc_request?: Json | null
           doc_waived?: NonNullable<Json>
           email?: string
           entered_by_applicant_id?: string | null
@@ -1492,6 +1496,8 @@ export type Database = {
           declaration_text?: string | null
           display_order?: number
           doc_id_type?: string | null
+          doc_mode?: string | null
+          doc_request?: Json | null
           doc_waived?: NonNullable<Json>
           email?: string
           entered_by_applicant_id?: string | null
@@ -1713,6 +1719,7 @@ export type Database = {
           doc_purpose: string | null
           id: string
           progress_pct: number
+          request_history: NonNullable<Json>
           stage: string | null
           stage_basis: string | null
           stage_history: NonNullable<Json>
@@ -1729,6 +1736,7 @@ export type Database = {
           doc_purpose?: string | null
           id?: string
           progress_pct?: number
+          request_history?: NonNullable<Json>
           stage?: string | null
           stage_basis?: string | null
           stage_history?: NonNullable<Json>
@@ -1744,6 +1752,7 @@ export type Database = {
           doc_purpose?: string | null
           id?: string
           progress_pct?: number
+          request_history?: NonNullable<Json>
           stage?: string | null
           stage_basis?: string | null
           stage_history?: NonNullable<Json>
@@ -4258,6 +4267,15 @@ export type Database = {
         Returns: string
       }
       fact_find_delete: { Args: { _fact_find_id: string }; Returns: Json }
+      fact_find_request_documents: {
+        Args: {
+          _basis: string
+          _fact_find_id: string
+          _from: string
+          _requests: Json
+        }
+        Returns: Json
+      }
       fact_find_save_draft: {
         Args: {
           _answers: Json

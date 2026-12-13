@@ -6,7 +6,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { supabase } from '@/integrations/supabase/client';
 import { factFindCall } from '@/lib/factFindApi';
 import { applicantDocuments, type DocLine, type FactFindApplicantRow, type FactFindFileRow } from '@/lib/factFindBroker';
-import { BANKSTATEMENTS_CHIP, FACT_FIND_CHANGED, groupedChecklist, isBankStatementItem, purposeLabel } from '../../../supabase/functions/_shared/factFindDocuments';
+import { BANKSTATEMENTS_CHIP, FACT_FIND_CHANGED, awaitingRequest, groupedChecklist, isBankStatementItem, purposeLabel } from '../../../supabase/functions/_shared/factFindDocuments';
 import { StateChip } from './FactFindLook';
 import { toast } from 'sonner';
 
@@ -57,6 +57,7 @@ export function WaitingOn({ applicant, purpose, review = false, limit, dense = f
       <IdIndicator received={documents.idReceived} />
       {purpose && <span className="text-xs text-muted-foreground">{purposeLabel(purpose)}</span>}
     </div>
+    {awaitingRequest({ mode: applicant.doc_mode, request: applicant.doc_request }) && <p className="text-muted-foreground" data-testid="awaiting-request">No documents requested yet — the client only sees the ID step until you request documents from the Fact Finds page.</p>}
     {documents.waiting.length ? <div className="space-y-1.5"><p className="ff-eyebrow">Waiting on</p><ul className="flex flex-wrap gap-x-4 gap-y-1.5" data-testid="waiting-items">{shown.map(line => <li key={line.item.key} className="inline-flex items-center gap-1.5 min-w-0"><span className="break-words">{line.item.name}</span><StateChip state={line.state} /></li>)}{more > 0 && <li className="text-muted-foreground">+ {more} more</li>}</ul></div>
       : <p className="inline-flex items-center gap-1.5 text-success font-medium"><CircleCheck className="w-4 h-4" />Nothing outstanding — everything on the checklist is in or waived.</p>}
     {review && <div className="space-y-5 pt-2" data-testid="document-checklist">{groups.map(group => { const lines = group.items.map(item => documents.lines.find(line => line.item.key === item.key)!); const counted = lines.filter(line => !line.item.optional);

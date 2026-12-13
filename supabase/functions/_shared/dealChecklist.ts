@@ -1,9 +1,9 @@
 // Finds the deal documents that duplicate a fact-find checklist item and hold nothing yet, so the client upload page,
 // the reminder emails and the board progress bars all leave out the same ones. Works with the server or browser client.
 
-import { askedThroughChecklist, dealChecklistKeys, requestChecklistItem, type ChecklistKeys } from './factFindDocuments.ts';
+import { askedThroughChecklist, dealChecklistKeys, requestChecklistItem, type ChecklistKeys, type DocRequest } from './factFindDocuments.ts';
 
-type Find = { deal_id: string; doc_purpose?: string | null; fact_find_applicants?: { display_order: number; signed_at?: string | null; doc_id_type?: string | null; answers?: unknown }[] | null };
+type Find = { deal_id: string; doc_purpose?: string | null; fact_find_applicants?: { display_order: number; signed_at?: string | null; doc_id_type?: string | null; doc_mode?: string | null; doc_request?: DocRequest | null; answers?: unknown }[] | null };
 type LeadApplicant = { id: string; lead_id: string; display_order: number | null };
 export type DealDocument = { lead_id: string; requested_at?: string | null; name?: string | null; applicant_id?: string | null; status?: string | null; is_mir?: boolean | null; file_name?: string | null; files?: unknown[] | null; fact_find_item?: string | null };
 
@@ -28,7 +28,7 @@ type Db = { from: (table: string) => any };
 export async function loadChecklistDuplicates(db: Db, leadIds?: string[]) {
   try {
     const finds: Find[] = [];
-    const select = 'deal_id,doc_purpose,fact_find_applicants(display_order,signed_at,doc_id_type,answers)';
+    const select = 'deal_id,doc_purpose,fact_find_applicants(display_order,signed_at,doc_id_type,doc_mode,doc_request,answers)';
     if (leadIds) {
       for (let i = 0; i < leadIds.length; i += CHUNK) {
         const { data, error } = await db.from('fact_finds').select(select).in('deal_id', leadIds.slice(i, i + CHUNK));

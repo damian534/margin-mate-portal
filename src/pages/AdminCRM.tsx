@@ -742,7 +742,8 @@ export default function AdminCRM() {
         />
 
 
-      <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 xl:px-10 pt-4 pb-8 space-y-4">
+      {/* The Leads dashboard shares the Fact Finds look (paper, white cards, red accent); other dashboards keep their own. */}
+      <main data-testid="crm-main" className={`flex-1 min-w-0 px-4 sm:px-6 lg:px-8 xl:px-10 pt-4 pb-8 space-y-4 ${activeTab === 'leads' ? 'ff-paper leads-paper min-h-screen' : ''}`}>
         {/* Monthly Pipeline KPIs */}
         {(() => {
           const now = new Date();
@@ -788,9 +789,14 @@ export default function AdminCRM() {
 
 
           <TabsContent value="leads" className="space-y-3 mt-0">
+            <header className="space-y-1 pt-1" data-testid="leads-header">
+              <p className="ff-eyebrow">Pipeline</p>
+              <h2 className="text-2xl font-bold leading-tight">Leads</h2>
+              <p className="text-sm text-muted-foreground">Every open lead: who to call next, what’s due and where each one sits.</p>
+            </header>
             {/* Toolbar */}
-            <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
-              <div className="relative flex-1">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 items-stretch sm:items-center" data-testid="leads-toolbar">
+              <div className="relative flex-1 sm:min-w-[240px]">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                 <Input placeholder="Search leads or referrer..." value={search} onChange={(e) => setSearch(e.target.value)} className="pl-10" />
               </div>
@@ -805,16 +811,13 @@ export default function AdminCRM() {
               </Select>
               <AssigneeFilter value={assigneeFilter} onChange={setAssigneeFilter} />
               {/* View toggle */}
-              <div className="flex items-center border rounded-md">
-                <Button variant={leadsView === 'priority' ? 'secondary' : 'ghost'} size="sm" className="h-8 px-2" onClick={() => setLeadsView('priority')} title="Priority list">
-                  <ListTodo className="w-4 h-4" />
-                </Button>
-                <Button variant={leadsView === 'table' ? 'secondary' : 'ghost'} size="sm" className="h-8 px-2" onClick={() => setLeadsView('table')} title="Table view">
-                  <List className="w-4 h-4" />
-                </Button>
-                <Button variant={leadsView === 'kanban' ? 'secondary' : 'ghost'} size="sm" className="h-8 px-2" onClick={() => setLeadsView('kanban')}>
-                  <Columns className="w-4 h-4" />
-                </Button>
+              <div role="group" aria-label="View" className="flex sm:inline-flex shrink-0 rounded-lg border border-border bg-card p-0.5">
+                {([['priority', 'Priority', ListTodo, 'Priority list'], ['table', 'Table', List, 'Table view'], ['kanban', 'Board', Columns, 'Board view']] as const).map(([key, label, Icon, title]) => (
+                  <button key={key} type="button" title={title} aria-pressed={leadsView === key} data-testid={`leads-view-${key}`} onClick={() => setLeadsView(key)}
+                    className={`inline-flex flex-1 sm:flex-none justify-center h-10 sm:h-8 items-center gap-1.5 rounded-md px-2 sm:px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${leadsView === key ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted'}`}>
+                    <Icon className="w-3.5 h-3.5" aria-hidden />{label}
+                  </button>
+                ))}
               </div>
               <StatusSettings
                 statuses={statuses}
@@ -848,8 +851,8 @@ export default function AdminCRM() {
             </div>
 
             {/* Task due date filter */}
-            <div className="flex items-center gap-1 flex-wrap">
-              <CalendarClock className="w-4 h-4 text-muted-foreground mr-1" />
+            <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Filter by task due date">
+              <CalendarClock className="w-4 h-4 text-muted-foreground mr-0.5" aria-hidden />
               {(() => {
                 // Count against the same base set that the leads board uses (excludes WIP, respects search/status/assignee)
                 // so the badge always matches what the user will see after clicking it.
@@ -884,14 +887,15 @@ export default function AdminCRM() {
                 return (
                   <Button
                     key={opt.value}
-                    variant={taskDueFilter === opt.value ? 'secondary' : 'ghost'}
+                    variant="ghost"
                     size="sm"
-                    className={`h-7 text-xs gap-1.5 ${opt.value === 'overdue' && count > 0 && taskDueFilter !== opt.value ? 'text-destructive' : ''}`}
+                    aria-pressed={taskDueFilter === opt.value}
+                    className={`h-9 sm:h-7 rounded-full border px-3 text-xs gap-1.5 ${taskDueFilter === opt.value ? 'border-foreground bg-foreground text-background hover:bg-foreground hover:text-background' : opt.value === 'overdue' && count > 0 ? 'border-destructive/30 bg-card text-destructive hover:bg-destructive/10 hover:text-destructive' : 'border-border bg-card text-foreground hover:bg-muted'}`}
                     onClick={() => setTaskDueFilter(opt.value)}
                   >
                     {opt.label}
                     {count > 0 && (
-                      <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded-full tabular-nums ${
                         taskDueFilter === opt.value ? 'bg-background text-foreground' :
                         opt.value === 'overdue' && count > 0 ? 'bg-destructive/10 text-destructive' :
                         'bg-muted text-muted-foreground'

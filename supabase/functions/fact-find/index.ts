@@ -3,7 +3,7 @@ import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { CONSENT_VERSION, consentIntro, consentText, validConsent } from '../_shared/factFindRules.ts';
 import { DECLARATION, LAST_STEP, LINK_TOKEN, PARTNER_FIELDS, firstIncompleteStep, sydneyToday } from '../_shared/factFindAnswers.ts';
-import { BANKSTATEMENTS_RECEIVED, ID_ITEMS, MAX_FILES_PER_ITEM, SUPERSEDED_SUFFIX, bankStatementsHref, documentChecklist, isBankStatementItem } from '../_shared/factFindDocuments.ts';
+import { BANKSTATEMENTS_RECEIVED, ID_ITEMS, MAX_FILES_PER_ITEM, SUPERSEDED_SUFFIX, bankStatementsHref, documentCatalogue, documentChecklist, isBankStatementItem, isManualMode } from '../_shared/factFindDocuments.ts';
 import { factFindPack, sydneyDateTime } from '../_shared/factFindPack.ts';
 import { PENDING_FACT_FIND_STAGE, movesToPendingFactFind } from '../_shared/factFindStage.ts';
 import { sendTemplateEmail } from '../_shared/transactional-email-templates/send-email.ts';
@@ -70,14 +70,22 @@ async function openLink(db: Db, token: string) {
 const BAD_LINK = 'This link is invalid or has expired. Please ask your broker for a new link.';
 /** The applicant's document stage: purpose, ID choice and what they have uploaded per checklist item. */
 async function documentsState(db: Db, applicantId: string, purpose: string | null, idType: string | null) {
-  const { data: who } = await db.from('fact_find_applicants').select('doc_waived,fact_finds(broker_id)').eq('id', applicantId).maybeSingle();
+  const { data: who } = await db.from('fact_find_applicants').select('doc_waived,doc_mode,doc_request,fact_finds(broker_id)').eq('id', applicantId).maybeSingle();
   const brokerId = one(who?.fact_finds)?.broker_id;
   const { data: broker } = brokerId ? await db.from('profiles').select('bankstatements_url').eq('user_id', brokerId).maybeSingle() : { data: null };
   const { data } = await db.from('document_requests').select('fact_find_item,status,rejection_reason,file_name,document_request_files(id,file_name,uploaded_at)').eq('fact_find_applicant_id', applicantId);
   // deno-lint-ignore no-explicit-any
   const uploads = (data ?? []).map((row: any) => ({ item: row.fact_find_item, status: row.status, rejection_reason: row.rejection_reason, external: row.file_name === BANKSTATEMENTS_RECEIVED, files: [...(row.document_request_files ?? [])].sort((x, y) => String(x.uploaded_at).localeCompare(String(y.uploaded_at))) }));
-  return { purpose, id_type: idType, bank_link: bankStatementsHref(broker?.bankstatements_url), uploads, waived: Object.keys(who?.doc_waived ?? {}) };
+  return { purpose, id_type: idType, mode: who?.doc_mode ?? null, request: who?.doc_request ? { items: who.doc_request.items ?? [], custom: who.doc_request.custom ?? [] } : null, bank_link: bankStatementsHref(broker?.bankstatements_url), uploads, waived: Object.keys(who?.doc_waived ?? {}) };
 }
+/**
+ * The item a file or review may be saved against. Automatic records: their tailored checklist. Manual records: any
+ * template or broker-added item, so a file is never refused because the request changed while the client's page was open.
+ */
+// deno-lint-ignore no-explicit-any
+const checklistItem = (find: any, applicant: any, key: string) => (isManualMode(applicant.doc_mode)
+  ? documentCatalogue(applicant.doc_id_type, applicant.answers, applicant.doc_request)
+  : documentChecklist(find.doc_purpose, applicant.doc_id_type, applicant.answers))?.find(entry => entry.key === key && !entry.placeholder);
 /** The document request for one checklist item, created the first time it is needed (an upload, or the broker marking it received). */
 // deno-lint-ignore no-explicit-any
 async function ensureRequest(db: Db, find: { deal_id: string }, applicant: { id: string; name: string; display_order: number; source_applicant_id?: string | null }, item: { key: string; name: string; hint: string; section: string }): Promise<any> {
@@ -254,7 +262,7 @@ Deno.serve(async req => {
       if (!opened) return reply({ error: BAD_LINK }, 403);
       const { applicant, find } = opened;
       if (!applicant.signed_at) return reply({ error: 'Please sign your fact find before uploading documents.' }, 409);
-      const item = documentChecklist(find.doc_purpose, applicant.doc_id_type, applicant.answers)?.find(entry => entry.key === itemKey && !entry.placeholder);
+      const item = checklistItem(find, applicant, itemKey);
       if (!item) return reply({ error: 'This document is not on your checklist.' }, 400);
       const request = await ensureRequest(db, find, applicant, item);
       if (!request) throw new Error('Could not save your document. Please try again.');
@@ -385,10 +393,10 @@ Deno.serve(async req => {
     }
     if (body.action === 'doc_review') {
       // Read through the caller's own access, so a broker can only review documents on their own deals.
-      const { data: row } = await caller.from('fact_find_applicants').select('id,name,display_order,source_applicant_id,answers,doc_id_type,doc_waived,signed_at,fact_finds(id,deal_id,doc_purpose)').eq('id', body.applicant_id).maybeSingle();
+      const { data: row } = await caller.from('fact_find_applicants').select('id,name,display_order,source_applicant_id,answers,doc_id_type,doc_mode,doc_request,doc_waived,signed_at,fact_finds(id,deal_id,doc_purpose)').eq('id', body.applicant_id).maybeSingle();
       const find = one(row?.fact_finds);
       if (!row || !find) return reply({ error: 'You cannot access this applicant.' }, 403);
-      const item = documentChecklist(find.doc_purpose, row.doc_id_type, row.answers)?.find(entry => entry.key === body.item && !entry.placeholder);
+      const item = checklistItem(find, row, body.item);
       if (!item) return reply({ error: 'This document is not on their checklist.' }, 400);
       const waived = { ...(row.doc_waived ?? {}) } as Record<string, unknown>;
       const { data: request } = await db.from('document_requests').select('id,status,file_name,document_request_files(id)').eq('fact_find_applicant_id', row.id).eq('fact_find_item', item.key).maybeSingle();

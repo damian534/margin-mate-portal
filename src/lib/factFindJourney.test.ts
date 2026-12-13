@@ -15,7 +15,7 @@ const pending = () => find([applicant()]);
 const completed = () => find([applicant(signed)]);
 const docsIn = () => find([applicant({ ...signed, document_requests: allDocs() })]);
 
-describe('fact find journey stage — worked out from the records', () => {
+describe('fact find journey stage — worked out from the records (signed before the manual request flow)', () => {
   it('has the four stages in journey order with the agreed names', () => expect(JOURNEY_STAGES.map(stage => JOURNEY_LABEL[stage])).toEqual(['Pending fact find', 'Fact find completed', 'Documents requested', 'Documents complete']));
   it('is Pending fact find until every applicant has signed', () => { expect(derivedStage(pending())).toBe('pending_fact_find'); expect(derivedStage(find([applicant(signed), applicant({ id: 'a2', display_order: 1 })]))).toBe('pending_fact_find'); });
   it('moves to Documents requested by itself once everyone has signed', () => expect(derivedStage(completed())).toBe('documents_requested'));
@@ -24,7 +24,7 @@ describe('fact find journey stage — worked out from the records', () => {
 });
 
 const auto = { stage: 'documents_requested', stage_basis: 'documents_requested', stage_history: [{ at: '2026-12-10T02:00:00Z', auto: true, reason: 'signed', from: 'pending_fact_find', to: 'documents_requested' }] };
-describe('fact find journey stage — automatic move on signing', () => {
+describe('fact find journey stage — the earlier automatic move on signing (records it already touched)', () => {
   it('shows Documents requested after the server moved it at signing', () => expect(journeyStage({ ...completed(), ...auto })).toBe('documents_requested'));
   it('still reaches Documents complete when the documents all come in', () => expect(journeyStage({ ...docsIn(), ...auto })).toBe('documents_complete'));
   it('lists the automatic move once in the audit trail', () => expect(auditTrail({ ...completed(), ...auto }).filter(event => event.kind === 'stage').map(event => event.text)).toEqual(['Stage moved automatically: Pending fact find → Documents requested — fact find signed']));
