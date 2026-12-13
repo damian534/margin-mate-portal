@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { factFindCall, type FactFindAnswers, type FactFindTeamMember } from '@/lib/factFindApi';
 import { TeamStatus } from './FactFindJoint';
 import { BANKSTATEMENTS_BUTTON, ID_TYPES, MAX_FILES_PER_ITEM, PURPOSES, bankStatementsHref, isBankStatementItem, awaitingRequest, checklistFor, documentProgress, groupedChecklist, itemComplete, purposeLabel, supersededId, type DocItem, type DocState, type DocUpload } from '../../../supabase/functions/_shared/factFindDocuments';
+import { sampleDemoRequest } from '@/lib/factFindRequest';
 import { Heading } from './FactFindSteps';
 import { Pipeline } from './FactFindLook';
 const JOURNEY = ['Consent', 'About you', 'Address', 'Income', 'Dependants', 'Position', 'Sign', 'Documents'] as const;
@@ -65,9 +66,11 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
     else apply((await factFindCall({ action: 'doc_remove', token, file_id: fileId })).documents);
   });
 
-  const items = checklistFor({ purpose: docs.purpose, idType: docs.id_type, answers, mode: docs.mode, request: docs.request, uploads: docs.uploads }) ?? [];
+  // The test preview always follows the manual flow, as every new signing does: nothing but the ID step until a (sample) broker request.
+  const mode = demo ? 'manual' : docs.mode;
+  const items = checklistFor({ purpose: docs.purpose, idType: docs.id_type, answers, mode, request: docs.request, uploads: docs.uploads }) ?? [];
   // Signed under the broker-request flow with nothing requested yet: only the ID step is offered, and no checklist is shown as outstanding.
-  const review = awaitingRequest(docs);
+  const review = awaitingRequest({ mode, request: docs.request });
   const idItems = items.filter(i => i.group === 'id' && !i.placeholder);
   const waived = Object.fromEntries((docs.waived ?? []).map(key => [key, true])); const isIn = (key: string) => key in waived || itemComplete(key, docs.uploads);
   const progress = documentProgress(items, docs.uploads, waived); const oldId = supersededId(docs.id_type, docs.uploads);
@@ -100,6 +103,14 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
       </>}
 
       {view === 'list' && <>
+        {demo && <div className="rounded-xl border border-dashed border-warning/60 bg-card p-4 space-y-3" data-testid="demo-request-switch" data-state={review ? 'before' : 'after'}>
+          <p className="ff-eyebrow !text-warning">Test preview · broker’s side</p>
+          <p className="text-sm text-muted-foreground">{review ? 'This is what a client sees after signing, before you request documents. Nothing is asked for beyond their ID.' : 'Sample — after a broker request. The client sees only the items the broker chose (made-up selection), plus anything already added.'}</p>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Test preview state">
+            <Button type="button" variant={review ? 'default' : 'outline'} className="h-11" aria-pressed={review} data-testid="demo-before-request" disabled={!!busy} onClick={() => apply({ ...latest.current, mode: 'manual', request: null })}>Before request</Button>
+            <Button type="button" variant={review ? 'outline' : 'default'} className="h-11" aria-pressed={!review} data-testid="demo-after-request" disabled={!!busy} onClick={() => apply({ ...latest.current, mode: 'manual', request: sampleDemoRequest(answers) })}>Sample: after broker request</Button>
+          </div>
+        </div>}
         {review ? <><Heading eyebrow="Documents" title="Thank you — we have your fact find." hint={`${business} is reviewing your answers. Any documents we need will be requested after that review. In the meantime you can add your ID below, and come back to this page any time with the same link.`} /><p className="rounded-xl border border-border bg-card p-4 text-sm font-medium" data-testid="documents-after-review">Documents will be requested after review.</p></>
           : <Heading eyebrow="Documents" title={progress.complete === progress.total ? 'All done. Thank you.' : 'Your document checklist.'} hint={progress.complete === progress.total ? `${business} has everything on your list. You can still add or replace files here.` : 'Add what you have now. You can close this page and come back with the same link — your progress is kept.'} />}
         {!review && <div className="space-y-2" data-testid="doc-progress"><div className="flex justify-between items-baseline gap-3 text-sm font-medium"><span><span className="ff-head text-2xl font-bold tabular-nums">{progress.complete} of {progress.total}</span> in</span><span className="text-muted-foreground text-right">{purposeLabel(docs.purpose)} · <button type="button" className="underline underline-offset-4 min-h-11" onClick={() => setView('purpose')}>Change</button></span></div><div className="h-1.5 rounded-full bg-muted overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.complete}><div className="h-full bg-primary transition-all" style={{ width: `${progress.total ? progress.complete / progress.total * 100 : 0}%` }} /></div></div>}

@@ -101,3 +101,5 @@ export function requestMessage(find: FactFindRow, selections?: Selections) {
   }).filter(Boolean).join('\n\n');
 }
 export const requestToast = (find: FactFindRow, result: { first: boolean; stageMoved: boolean }) => `${result.first ? 'Documents requested for' : 'Document request updated for'} ${findName(find)}${result.stageMoved ? ` — moved to ${JOURNEY_LABEL.documents_requested}` : ''}`;
+/** Client test preview only: a made-up broker request (ID, core income evidence, everyday statements) so the "after request" checklist can be tried. Never saved. */
+export const sampleDemoRequest = (answers: { jobs?: unknown[] } | null | undefined) => ({ items: [PHOTO_ID, 'medicare', ...(earnsWage(answers?.jobs?.[0] as Parameters<typeof earnsWage>[0]) ? ['payslip_recent', 'payslip_previous'] : ['tax_returns']), 'bank_statements'], custom: [] as CustomDoc[] });

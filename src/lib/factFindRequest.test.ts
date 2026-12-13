@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { PHOTO_ID, REQUEST_KEYS, awaitingRequest, checklistFor, dealChecklistKeys, documentCatalogue, documentChecklist, isBankStatementItem } from '../../supabase/functions/_shared/factFindDocuments';
 import { applicantDocuments, auditTrail, awaitingReview, dealFactFindState, derivedStage, documentCount, groupByStage, journeyStage, type FactFindApplicantRow, type FactFindRow } from './factFindBroker';
-import { applyRequest, basicPreset, fullPreset, lockedKeys, normalise, requestMessage, requestOptions, requestStatus, requestable, startingSelection } from './factFindRequest';
+import { applyRequest, basicPreset, fullPreset, lockedKeys, normalise, requestMessage, requestOptions, requestStatus, requestable, sampleDemoRequest, startingSelection } from './factFindRequest';
 import { sampleFactFinds } from './factFindSamples';
 
 const wage = { jobs: [{ type: 'full_time' }] } as never;
@@ -155,4 +155,15 @@ describe('sample mode', () => {
     expect(groupByStage([after]).documents_requested).toHaveLength(1); expect(lockedKeys(review.fact_find_applicants[0])).toEqual([PHOTO_ID]);
   });
   it('keeps the earlier samples where they were', () => expect(samples.slice(0, 5).map(journeyStage)).toEqual(['pending_fact_find', 'pending_fact_find', 'fact_find_completed', 'documents_requested', 'documents_complete']));
+});
+
+describe('client test preview', () => {
+  it('before a request shows only the ID step', () => expect(checklistFor({ purpose: 'buying', idType: 'passport', answers: wage, mode: 'manual', request: null })!.map(item => item.key)).toEqual(['passport', 'medicare']));
+  it('the sample "after broker request" state shows only the chosen items, with a bank statement item for the BankStatements button', () => {
+    const items = checklistFor({ purpose: 'buying', idType: 'passport', answers: wage, mode: 'manual', request: sampleDemoRequest(wage) })!;
+    expect(items.map(item => item.key)).toEqual(['passport', 'medicare', 'payslip_recent', 'payslip_previous', 'bank_statements']);
+    expect(items.filter(isBankStatementItem).map(item => item.key)).toEqual(['bank_statements']);
+    expect(sampleDemoRequest(soleTrader).items).toEqual([PHOTO_ID, 'medicare', 'tax_returns', 'bank_statements']);
+    expect(sampleDemoRequest(wage).items.every(key => (REQUEST_KEYS as readonly string[]).includes(key))).toBe(true);
+  });
 });
