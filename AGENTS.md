@@ -37,4 +37,3 @@
 - Component tests use happy-dom per file.
 - Rules for the fact-find screens live in src/components/standalone-fact-find/AGENTS.md.
 - Meta stage reporting: one job per lead and event; mapping duplicated in meta-capi-stage/rules.ts.
-- Calendly bookings match a fixed list of accepted event types plus optional configured extras (exact match) and known booking-page slugs, so an unset or stale secret never drops bookings; {{booking_link}} is resolved per workflow from its entry filter by one shared helper used by the worker, dry run, preview and test email.
