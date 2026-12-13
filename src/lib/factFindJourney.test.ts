@@ -85,3 +85,17 @@ describe('deleting a fact find', () => {
   it('checks the caller can manage the deal before deleting or moving a stage', () => { for (const name of ['fact_find_delete', 'fact_find_set_stage']) { const body = sql.slice(sql.indexOf(`FUNCTION public.${name}`)); expect(body.indexOf('can_manage_lead(_find.deal_id)')).toBeGreaterThan(0); expect(body.indexOf('can_manage_lead(_find.deal_id)')).toBeLessThan(body.search(/\n\s+(UPDATE|DELETE FROM) public\./)); } });
   it('is not callable without signing in', () => expect(sql).toMatch(/REVOKE ALL ON FUNCTION public\.fact_find_delete\(uuid\) FROM PUBLIC, anon/));
 });
+
+describe('the deal follows the fact find to Pending Documents', () => {
+  const sql = readFileSync('drizzle/migrations/0030_fact_find_moves_deal_to_pending_documents.sql', 'utf8');
+  const helper = sql.slice(sql.indexOf('FUNCTION public.fact_find_deal_to_pending_documents'), sql.indexOf('-- 3.'));
+  it('only moves a deal that sits in an earlier Onboarding column', () => expect(helper).toMatch(/_current\.dashboard <> 'onboarding' OR _current\.display_order >= _target\.display_order THEN RETURN NULL/));
+  it('never moves a parked, lost or settled deal, or one with no column', () => { expect(helper).toMatch(/dashboard IN \('parked', 'lost', 'settled'\)/); expect(helper).toMatch(/_lead\.wip_status IS NULL THEN RETURN NULL/); });
+  it('switches workflow enrolment off around the one write and only ever writes Pending Documents', () => {
+    expect(helper).toMatch(/set_config\('app\.fact_find_stage_move', 'on', true\);\s+UPDATE public\.leads SET wip_status = 'pending_documents' WHERE id = _deal_id;\s+PERFORM set_config\('app\.fact_find_stage_move', 'off', true\)/);
+    expect([...sql.matchAll(/UPDATE public\.leads SET ([^;]*);/g)]).toHaveLength(1);
+  });
+  it('workflow enrolment is skipped on this path but running workflows still re-check their exits', () => expect(sql).toMatch(/app\.fact_find_stage_move', true\) = 'on' THEN[\s\S]*?SET recheck = true[\s\S]*?RETURN NEW;/));
+  it('moves the deal only when the fact find reaches Documents requested, never on a move back', () => expect(sql).toMatch(/IF _stage = 'documents_requested' THEN _deal_from := public\.fact_find_deal_to_pending_documents/));
+  it('shows the deal move in the fact find audit trail', () => expect(auditTrail({ ...completed(), stage: 'documents_requested', stage_basis: 'documents_requested', stage_history: [{ at: '2026-12-10T02:00:00Z', auto: true, reason: 'signed', from: 'pending_fact_find', to: 'documents_requested', deal_from: 'Pending Fact Find', deal_to: 'Pending Documents' }] })[0].text).toBe('Stage moved automatically: Pending fact find → Documents requested — fact find signed · deal moved on the Onboarding board: Pending Fact Find → Pending Documents'));
+});

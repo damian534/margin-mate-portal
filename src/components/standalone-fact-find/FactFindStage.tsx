@@ -11,8 +11,10 @@ import { IdIndicator } from './FactFindWaitingOn';
 
 /** Saves a manual stage move through the database function, which checks access and writes the audit entries. Sends nothing to the client. */
 export async function saveStage(find: FactFindRow, to: JourneyStage) {
-  const { error } = await supabase.rpc('fact_find_set_stage', { _fact_find_id: find.id, _stage: to, _from: journeyStage(find), _basis: derivedStage(find) });
+  const { data, error } = await supabase.rpc('fact_find_set_stage', { _fact_find_id: find.id, _stage: to, _from: journeyStage(find), _basis: derivedStage(find) });
   if (error) throw new Error(error.code === '42501' ? 'You don’t have access to move this fact find.' : 'Could not move this fact find. Please try again.');
+  // The deal follows to Pending Documents only when it was in an earlier Onboarding column.
+  return { dealMoved: !!(data as { deal_moved?: boolean } | null)?.deal_moved };
 }
 /** Deletes the fact find and its checklist items in one all-or-nothing step; the client and deal are kept. */
 export const deleteFactFind = (find: FactFindRow) => factFindCall({ action: 'delete', fact_find_id: find.id }) as Promise<{ ok: boolean; items: number; files: number; links: number; files_left: number }>;
@@ -38,7 +40,7 @@ export function StagePanel({ find, onMove, disabled }: { find: FactFindRow; onMo
       {next && <Button className="h-11 sm:h-10 gap-2" disabled={disabled} data-testid="stage-next" onClick={() => onMove(find, next)}>Move to {JOURNEY_LABEL[next]}<ArrowRight className="w-4 h-4" /></Button>}
       <StageSelect find={find} onMove={onMove} disabled={disabled} className="h-11 sm:h-10 w-full sm:w-56" />
     </div>
-    <p className="text-xs text-muted-foreground">Moving a stage is recorded in the audit trail and on the deal’s timeline. Nothing is sent to the client and the deal stays in its board column.</p>
+    <p className="text-xs text-muted-foreground">Moving a stage is recorded in the audit trail and on the deal’s timeline. Nothing is sent to the client and no workflow is started. Reaching Documents requested also moves the deal to Pending Documents on the Onboarding board when it is still in an earlier Onboarding column; moving back never moves the deal.</p>
   </section>;
 }
 

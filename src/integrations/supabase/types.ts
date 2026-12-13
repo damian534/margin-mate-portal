@@ -4253,6 +4253,10 @@ export type Database = {
         Args: { _lead_id: string; _workflow_id: string }
         Returns: Json
       }
+      fact_find_deal_to_pending_documents: {
+        Args: { _deal_id: string }
+        Returns: string
+      }
       fact_find_delete: { Args: { _fact_find_id: string }; Returns: Json }
       fact_find_save_draft: {
         Args: {

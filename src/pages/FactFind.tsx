@@ -94,7 +94,7 @@ export default function FactFind() {
     const name = findName(find); const before = items;
     setItems(list => list.map(item => item.id === find.id ? applyStageMove(item, to, isPreviewMode ? 'Sample Broker' : 'you') : item));
     if (isPreviewMode) { toast.success(`${name} moved to ${JOURNEY_LABEL[to]}`, { description: 'Sample mode — nothing was saved.' }); return; }
-    try { await saveStage(find, to); toast.success(`${name} moved to ${JOURNEY_LABEL[to]}`); refreshDeals(); await load(true); }
+    try { const saved = await saveStage(find, to); toast.success(`${name} moved to ${JOURNEY_LABEL[to]}`, saved.dealMoved ? { description: 'The deal also moved to Pending Documents on the Onboarding board.' } : undefined); refreshDeals(); await load(true); }
     catch (e) { setItems(before); toast.error((e as Error).message); await load(true); }
   };
   const confirmDelete = async (find: FactFindRow) => {
