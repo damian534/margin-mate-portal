@@ -1,7 +1,10 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
-import { authorisedKey, enquiryConsent, isSubmissionDuplicate, leadCapiInput, mapWebflowLead } from "./mapping.ts";
+import {
+  ACQUIRE_SOURCE, authorisedKey, enquiryConsent, escapeLike, isSubmissionDuplicate, leadCapiInput, mapWebflowLead, mergeRepeatSubmission,
+  pickAcquireLead, repeatSubmissionNote, submissionRecorded,
+} from "./mapping.ts";
 import { emailOptedOut } from "../_shared/workflowEmail.ts";
 import { sendMetaCapiEvent } from "../_shared/metaCapi.ts";
 
@@ -42,19 +45,64 @@ Deno.serve(async req => {
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     if (!url || !serviceKey) return json({ error: "Intake is not configured" }, 503);
     const db = createClient(url, serviceKey);
-    const { data: existing, error: lookupError } = await db.from("leads")
-      .select("id").eq("webflow_submission_id", parsed.data.payload.id).maybeSingle();
-    if (lookupError) return json({ error: "Could not check submission" }, 500);
-    if (existing) return json({ ok: true });
+    const submissionId = parsed.data.payload.id;
+    // Already processed: the lead's original submission, or one merged into a lead as a repeat.
+    const [original, merged] = await Promise.all([
+      db.from("leads").select("id").eq("webflow_submission_id", submissionId).limit(1),
+      db.from("leads").select("id").contains("metadata", { submission_history: [{ submission_id: submissionId }] }).limit(1),
+    ]);
+    if (original.error || merged.error) return json({ error: "Could not check submission" }, 500);
+    if (original.data?.length || merged.data?.length) return json({ ok: true });
 
     const lead = mapWebflowLead(parsed.data, DEFAULT_BROKER_ID);
+    const reportLead = async () => {
+      // Every genuine submission is reported to Meta; a reporting problem never changes the response.
+      try {
+        await sendMetaCapiEvent(leadCapiInput(lead, submissionId));
+      } catch {
+        console.error("Meta CAPI Lead event failed");
+      }
+    };
+
+    // A repeat enquiry from the same email is merged into the existing Acquire lead instead of creating another.
+    if (lead.email) {
+      const LEAD = "id, email, source, created_at, updated_at, wip_status, webflow_submission_id, phone, loan_purpose, metadata, custom_fields, broker_id";
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const { data: candidates, error: matchError } = await db.from("leads").select(LEAD)
+          .eq("source", ACQUIRE_SOURCE).ilike("email", escapeLike(lead.email)).order("created_at", { ascending: false }).limit(200);
+        if (matchError) return json({ error: "Could not check existing lead" }, 500);
+        const target = pickAcquireLead(candidates ?? [], lead.email);
+        if (!target) break;
+        if (submissionRecorded(target, submissionId)) return json({ ok: true });
+        const update = mergeRepeatSubmission(target, lead);
+        // Only writes if nothing else (such as a Calendly booking) changed the lead since it was read; otherwise read again.
+        const { data: updated, error: mergeError } = await db.from("leads")
+          .update(update).eq("id", target.id).eq("updated_at", target.updated_at).select("id");
+        if (mergeError) {
+          console.error("Webflow lead merge failed", mergeError.code);
+          return json({ error: "Could not update lead" }, 500);
+        }
+        if (!updated?.length) {
+          if (attempt < 2) continue;
+          console.error("Webflow lead merge kept colliding");
+          return json({ error: "Could not update lead" }, 500);
+        }
+        const { error: noteError } = await db.from("notes")
+          .insert({ lead_id: target.id, content: repeatSubmissionNote(update.metadata), author_id: target.broker_id });
+        if (noteError) console.error("Webflow repeat submission note failed", noteError.code);
+        console.log("Webflow repeat submission merged", target.id);
+        await reportLead();
+        return json({ ok: true });
+      }
+    }
+
     const { data: created, error } = await db.from("leads").insert(lead).select("id").single();
     if (error) {
       // A concurrent delivery may have inserted this submission after our lookup.
       if (isSubmissionDuplicate(error)) {
         const { data: duplicate, error: duplicateError } = await db.from("leads")
-          .select("id").eq("webflow_submission_id", parsed.data.payload.id).maybeSingle();
-        if (!duplicateError && duplicate) return json({ ok: true });
+          .select("id").eq("webflow_submission_id", submissionId).limit(1);
+        if (!duplicateError && duplicate?.length) return json({ ok: true });
       }
       console.error("Webflow lead insert failed", error.code);
       return json({ error: "Could not create lead" }, 500);
@@ -69,12 +117,7 @@ Deno.serve(async req => {
     } catch {
       console.error("Webflow lead consent failed");
     }
-    // Only a newly created lead is reported to Meta; a reporting problem never changes the response.
-    try {
-      await sendMetaCapiEvent(leadCapiInput(lead, parsed.data.payload.id));
-    } catch {
-      console.error("Meta CAPI Lead event failed");
-    }
+    await reportLead();
     return json({ ok: true });
   } catch {
     console.error("Webflow lead intake failed");

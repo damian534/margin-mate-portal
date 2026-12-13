@@ -111,3 +111,115 @@ export function enquiryConsent(leadId: string, payload: { id: string; name: stri
     notes: optedOut ? "This email address had already opted out when the enquiry arrived." : null,
   };
 }
+
+// ---------- Repeat submissions: merge into the existing lead ----------
+export const ACQUIRE_SOURCE = "Margin Acquire landing page";
+const SUBMISSION_HISTORY_LIMIT = 20;
+
+export function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, character => `\\${character}`);
+}
+
+const record = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+const filled = (value: unknown): boolean => Object.keys(record(value)).length > 0;
+const cleanEmail = (value: unknown): string => typeof value === "string" ? value.trim().toLowerCase() : "";
+type Answer = { question: string; answer: string };
+type HistoryEntry = { submitted_at: string; submission_id: string; form_name: string; utm: Record<string, string>; lead_event_id: string | null };
+const historyOf = (metadata: unknown): HistoryEntry[] => {
+  const history = record(metadata).submission_history;
+  return Array.isArray(history) ? history.filter(entry => entry && typeof entry === "object") as HistoryEntry[] : [];
+};
+
+export interface ExistingLead {
+  id: string; email: string | null; source: string | null; created_at: string; wip_status: string | null;
+  webflow_submission_id?: string | null; phone?: string | null; loan_purpose?: string | null;
+  metadata?: unknown; custom_fields?: unknown;
+}
+
+/** The Acquire lead a repeat submission belongs to: exact email, a lead already in a stage first, then the newest. */
+export function pickAcquireLead<T extends ExistingLead>(leads: T[], email: string | null): T | null {
+  const wanted = cleanEmail(email);
+  if (!wanted) return null;
+  return leads
+    .filter(lead => lead.source === ACQUIRE_SOURCE && cleanEmail(lead.email) === wanted)
+    .sort((a, b) => Number(Boolean(b.wip_status)) - Number(Boolean(a.wip_status)) || Date.parse(b.created_at) - Date.parse(a.created_at))[0] ?? null;
+}
+
+/** True when this Webflow submission is already on the lead, as its original or as a merged repeat. */
+export function submissionRecorded(lead: Pick<ExistingLead, "webflow_submission_id" | "metadata">, submissionId: string): boolean {
+  return lead.webflow_submission_id === submissionId || historyOf(lead.metadata).some(entry => entry.submission_id === submissionId);
+}
+
+/** Answers from the new form replace the same question's answer; blank answers never remove an existing one. */
+function mergeAnswers(existing: unknown, incoming: Answer[]): Answer[] {
+  const merged: Answer[] = Array.isArray(existing)
+    ? existing.filter(item => item && typeof item === "object" && typeof (item as Answer).question === "string").map(item => ({ ...(item as Answer) }))
+    : [];
+  for (const { question, answer } of incoming) {
+    if (!answer) continue;
+    const found = merged.find(item => item.question === question);
+    if (found) found.answer = answer; else merged.push({ question, answer });
+  }
+  return merged;
+}
+
+/**
+ * Columns to write when a repeat submission is merged into its existing lead.
+ * Only the keys named here change: stage, owner, dates, the original submission id and every calendly_* key stay as they are.
+ */
+export function mergeRepeatSubmission(existing: ExistingLead, incoming: ReturnType<typeof mapWebflowLead>) {
+  const base = record(existing.metadata);
+  const next = incoming.metadata;
+  const utm = next.utm ?? {};
+  const metadata: Record<string, unknown> = { ...base };
+
+  // First touch is written once, from what the lead already held, and never replaced.
+  const firstTouch: [string, unknown, unknown, boolean][] = [
+    ["first_touch_utm", base.utm, next.utm, filled(base.utm) || filled(next.utm)],
+    ["first_touch_submitted_at", record(base.webflow).submitted_at, next.webflow.submitted_at, true],
+    ["first_touch_webflow", filled(base.webflow) ? base.webflow : undefined, next.webflow, true],
+    ["first_touch_meta_tracking", base.meta_tracking, next.meta_tracking, filled(base.meta_tracking) || filled(next.meta_tracking)],
+  ];
+  for (const [key, current, fallback, known] of firstTouch) {
+    if (!(key in base) && known) metadata[key] = (key === "first_touch_submitted_at" ? current : filled(current) ? current : undefined) ?? fallback;
+  }
+
+  metadata.webflow = next.webflow;
+  if (filled(next.utm)) metadata.utm = next.utm;
+  if (filled(next.meta_tracking)) metadata.meta_tracking = next.meta_tracking;
+  metadata.form_answers = mergeAnswers(base.form_answers, next.form_answers);
+  metadata.submission_history = [...historyOf(base), {
+    submitted_at: next.webflow.submitted_at, submission_id: next.webflow.submission_id, form_name: next.webflow.form_name,
+    utm, lead_event_id: next.meta_tracking?.lead_event_id ?? null,
+  }].slice(-SUBMISSION_HISTORY_LIMIT);
+
+  const fields = record(existing.custom_fields);
+  const custom_fields: Record<string, unknown> = { ...fields, form_answers: mergeAnswers(fields.form_answers, incoming.custom_fields.form_answers) };
+  if (utm.utm_campaign) custom_fields.ad_attribution = { ...record(fields.ad_attribution), campaign: utm.utm_campaign };
+
+  return {
+    metadata, custom_fields,
+    ...(incoming.phone ? { phone: incoming.phone } : {}),
+    ...(incoming.loan_purpose ? { loan_purpose: incoming.loan_purpose } : {}),
+  };
+}
+
+function melbourne(iso: string): string {
+  const date = new Date(iso);
+  if (!iso || Number.isNaN(date.getTime())) return "an unknown time";
+  return new Intl.DateTimeFormat("en-AU", {
+    timeZone: "Australia/Melbourne", weekday: "short", day: "numeric", month: "short", year: "numeric",
+    hour: "numeric", minute: "2-digit", hour12: true, timeZoneName: "short",
+  }).format(date);
+}
+
+/** Note left on the lead for a merged repeat submission, built from the merged metadata. */
+export function repeatSubmissionNote(metadata: Record<string, unknown>): string {
+  const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim().slice(0, 200) : "";
+  const latest = historyOf(metadata).at(-1);
+  const utm = record(latest?.utm);
+  const term = text(utm.utm_term);
+  const first = text(record(metadata.first_touch_utm).utm_content) || "unknown ad";
+  return `Repeat form submission from ${text(utm.utm_content) || "unknown ad"}${term ? ` (${term})` : ""} at ${melbourne(latest?.submitted_at ?? "")}. First touch remains ${first}.`;
+}

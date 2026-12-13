@@ -1,5 +1,5 @@
 # Architecture rules
-- Webflow form intake validates a query-key secret server-side, routes to the existing brokerage as a new lead on the Leads dashboard (no processing stage), and uses a unique lead submission reference so concurrent deliveries cannot create duplicates.
+- Webflow form intake validates a query-key secret server-side, routes to the existing brokerage as a new lead on the Leads dashboard (no processing stage), and uses a unique lead submission reference so concurrent deliveries cannot create duplicates; repeat emails merge into the existing Acquire lead (updated_at guard).
 - CRM uses opt-in compact header and KPI variants to bring boards higher without changing other pages' presentation.
 - E-sign initial sends and post-sign retries invite all requested unsigned parties immediately while preserving signing order; later additions require explicit broker submission on active documents, automatic invitations dedupe per signer, and failures never undo signatures or report success.
 - Deal revenue uses a shared pure estimate helper and a persisted lead mandate fee; both sheet presentations share the summary, while split-backed loan totals stay read-only and empty split loads preserve manual estimates.
@@ -10,7 +10,7 @@
 - E-sign completion emails use the managed template sender with a document-specific idempotency key, trusted broker recipient and fresh all-signed check; conditional completion writes prevent duplicate activity during simultaneous signing.
 - CRM dashboard membership uses a shared pure stage classifier honoring cross-dashboard assignments; Leads projects processing columns with namespaced keys, and status management shares the parent hook so saves update membership immediately without duplicating deals or workflows.
 - LeadDetailSheet provides a lightweight Leads presentation using the same note/task handlers as the full WIP file, so both views share persisted activity without duplicate workflows.
-- Email workflows (no SMS step type): triggers enroll only into switched-on workflows; the cron-secret worker locks due runs, re-checks exits and opt-outs before every step and must win a unique log row per send. Rules: pure _shared/workflowRules.ts.
+- Email workflows (no SMS step type): triggers enroll only into switched-on workflows; the cron-secret worker locks due runs, re-checks exits and opt-outs each step and sends once per unique log row. Rules: pure _shared/workflowRules.ts.
 - Native releases bundle web assets through Capacitor; a separate pure configuration helper permits hosted live reload only with explicit opt-in, preventing store builds from loading the editor preview.
 - New-lead SMS uses a lead-insert trigger and service-only unique jobs with one-use dispatch capabilities; Twilio calls stay server-side and settings/test actions verify broker ownership to prevent duplicate sends and cross-tenant access.
 - Automatic settlements are created only by the lead-date database trigger with a unique lead link; CRM stage changes write the settlement date instead of inserting another row, preventing dual-path duplicates.
@@ -36,4 +36,4 @@
 - Fact-find create/invite moves Leads-board deals to the Pending Fact Find stage via one shared pure rule in the fact-find function; the deal's pending/complete flag is derived live, never stored.
 - Component tests use happy-dom per file (jsdom cannot load in the sandbox).
 - Rules for the fact-find screens live in src/components/standalone-fact-find/AGENTS.md.
-- Meta stage reporting: a lead trigger queues one job per lead and Meta event; its stage mapping is duplicated in meta-capi-stage/rules.ts, so change both; queue failures never block a stage move.
+- Meta stage reporting: the lead trigger queues one job per lead and event; its stage mapping is duplicated in meta-capi-stage/rules.ts, so change both.
