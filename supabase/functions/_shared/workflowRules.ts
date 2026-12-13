@@ -122,7 +122,7 @@ export function formatMelbourne(iso: string | null | undefined): string {
   if (!iso || Number.isNaN(date.getTime())) return "";
   const p = melbourneParts(date);
   const hour = Number(p.hour) % 24;
-  return `${p.weekday} ${p.day} ${p.month}, ${hour % 12 || 12}:${p.minute}${hour < 12 ? "am" : "pm"} ${p.timeZoneName}`;
+  return `${p.weekday} ${p.day} ${p.month.slice(0, 3)}, ${hour % 12 || 12}:${p.minute}${hour < 12 ? "am" : "pm"} ${p.timeZoneName}`;
 }
 
 /** Emails wait until 7am Melbourne time when they fall between 9pm and 7am; otherwise the time is returned unchanged. */
@@ -171,7 +171,7 @@ export function renderEmailHtml(body: string, values: Record<string, string>, un
   return `<!doctype html><html><body style="margin:0;padding:0;background:#ffffff;font-family:Poppins,Arial,Helvetica,sans-serif;color:#1a1a1a">`
     + `<div style="max-width:560px;margin:0 auto;padding:32px 24px">`
     + `<div style="font-weight:700;font-size:18px;letter-spacing:-0.01em;padding-bottom:20px;border-bottom:2px solid #c8102e">Margin Finance</div>`
-    + `<div style="font-size:15px;line-height:1.65;padding:24px 0">${safe}</div>`
+    + `<div style="font-size:15px;line-height:1.65;padding:24px 0;word-break:break-word;overflow-wrap:anywhere">${safe}</div>`
     + `<div style="font-size:12px;line-height:1.5;color:#8a8a8a;border-top:1px solid #e5e5e5;padding-top:16px">`
     + `You're receiving this because you enquired with Margin Finance.<br>${footer}</div></div></body></html>`;
 }

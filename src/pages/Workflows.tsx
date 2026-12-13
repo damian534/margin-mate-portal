@@ -75,7 +75,7 @@ export default function Workflows() {
   const list = useQuery({
     queryKey: ['workflows', effectiveBrokerId], enabled: !!effectiveBrokerId && !isPreviewMode,
     queryFn: async () => {
-      const { data, error } = await supabase.from('workflows').select('*, workflow_steps(*)').eq('broker_id', effectiveBrokerId!).order('created_at');
+      const { data, error } = await supabase.from('workflows').select('*, workflow_steps(*)').eq('broker_id', effectiveBrokerId!).order('name');
       if (error) throw error;
       return (data as unknown as Row[]).map(toDraft);
     },
