@@ -789,11 +789,12 @@ export default function AdminCRM() {
 
 
           <TabsContent value="leads" className="space-y-3 mt-0">
-            <header className="space-y-1 pt-1" data-testid="leads-header">
+            {/* The priority list carries its own title, so the page title shows on the table and board only. */}
+            {leadsView !== 'priority' && <header className="space-y-1 pt-1" data-testid="leads-header">
               <p className="ff-eyebrow">Pipeline</p>
               <h2 className="text-2xl font-bold leading-tight">Leads</h2>
-              <p className="text-sm text-muted-foreground">Every open lead: who to call next, what’s due and where each one sits.</p>
-            </header>
+              <p className="text-sm text-muted-foreground">Every open lead: what’s due and where each one sits.</p>
+            </header>}
             {/* Toolbar */}
             <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 items-stretch sm:items-center" data-testid="leads-toolbar">
               <div className="relative flex-1 sm:min-w-[240px]">
