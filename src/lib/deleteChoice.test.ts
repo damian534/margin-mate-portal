@@ -60,7 +60,8 @@ describe('the three options and their confirmations', () => {
   });
   it('lead only: says honestly that the fact find goes with the lead, in the option and in the confirmation', () => {
     const o = option('lead');
-    expect(o.summary).toContain('A fact find cannot exist without its lead, so the fact find is deleted with it — the same records as “Delete both”');
+    expect(o.summary).toContain('A fact find cannot exist without its lead, so the fact find is deleted with it, uploaded files included — the same as “Delete both”');
+    expect(o.removes.at(-1)).toMatch(/1 document checklist item, including 1 uploaded file; its uploaded files are cleared from storage too$/);
     expect(o.removes.at(-1)).toMatch(/^the fact find as well, because a fact find cannot exist without its lead: answers, consent and signature records for 1 applicant; 1 personal link/);
     expect(all('lead')).not.toMatch(/fact find (is|stays|will be) kept/i);
     expect(o.keeps.join(' ')).not.toMatch(/fact find/i);
@@ -90,7 +91,23 @@ describe('running the chosen deletion with the existing delete paths', () => {
     return { calls, deleteFactFind: vi.fn(async () => { calls.push('fact_find'); return (patch.ff ?? (async () => ({ files_left: 0 })))(); }), deleteLead: vi.fn(async (id: string) => { calls.push(`lead:${id}`); return (patch.lead ?? (async () => {}))(); }) };
   };
   it('fact find only never touches the lead', async () => { const a = api(); expect(await performDelete('fact_find', find(), a)).toEqual({ factFindDeleted: true, leadDeleted: false, filesLeft: 0, error: null }); expect(a.calls).toEqual(['fact_find']); });
-  it('lead only uses the lead deletion alone, and the fact find is gone with it', async () => { const a = api(); expect(await performDelete('lead', find(), a)).toEqual({ factFindDeleted: true, leadDeleted: true, filesLeft: 0, error: null }); expect(a.calls).toEqual(['lead:d1']); });
+  it('lead only runs the fact-find deletion first, so its storage cleanup clears the uploaded files, then the lead', async () => { const a = api(); expect(await performDelete('lead', find(), a)).toEqual({ factFindDeleted: true, leadDeleted: true, filesLeft: 0, error: null }); expect(a.calls).toEqual(['fact_find', 'lead:d1']); expect(a.deleteFactFind).toHaveBeenCalledTimes(1); });
+  it('the fact-find deletion that lead only reuses is the one that clears storage', () => {
+    expect(read('src/components/standalone-fact-find/FactFindStage.tsx')).toMatch(/deleteFactFind = \(find: FactFindRow\) => factFindCall\(\{ action: 'delete'/);
+    expect(read('supabase/functions/fact-find/index.ts')).toMatch(/body\.action === 'delete'[\s\S]{0,1200}storage\.from\('client-documents'\)\.remove\(paths\)[\s\S]{0,300}files_left: filesLeft/);
+  });
+  it('lead only: files that could not be cleared stop the lead deletion and are reported, never swallowed', async () => {
+    const a = api({ ff: async () => ({ files_left: 2 }) }); const outcome = await performDelete('lead', find(), a);
+    expect(a.calls).toEqual(['fact_find']); expect(a.deleteLead).not.toHaveBeenCalled();
+    expect(outcome).toEqual({ factFindDeleted: true, leadDeleted: false, filesLeft: 2, error: '2 uploaded files could not be cleared from storage, so the lead was not deleted. Delete the lead again once storage is working.' });
+    const said = deleteToast('lead', 'Dummy', outcome);
+    expect(said.ok).toBe(false); expect(said.title).toBe('Only the fact find for Dummy was deleted'); expect(said.description).toContain('2 uploaded files could not be cleared from storage');
+  });
+  it('lead only: when the cleanup step itself fails nothing is deleted and the error is shown', async () => {
+    const a = api({ ff: async () => { throw new Error('Could not delete this fact find. Nothing was removed.'); } }); const outcome = await performDelete('lead', find(), a);
+    expect(a.deleteLead).not.toHaveBeenCalled(); expect(outcome).toMatchObject({ factFindDeleted: false, leadDeleted: false, error: 'Could not delete this fact find. Nothing was removed.' });
+    expect(deleteToast('lead', 'Dummy', outcome)).toEqual({ ok: false, title: 'Nothing was deleted for Dummy', description: 'Could not delete this fact find. Nothing was removed.' });
+  });
   it('both deletes the fact find first, then the lead', async () => { const a = api(); expect(await performDelete('both', find(), a)).toMatchObject({ factFindDeleted: true, leadDeleted: true, error: null }); expect(a.calls).toEqual(['fact_find', 'lead:d1']); });
   it('both: when the fact find step fails nothing else runs and nothing is reported deleted', async () => {
     const a = api({ ff: async () => { throw new Error('Could not delete this fact find.'); } }); const outcome = await performDelete('both', find(), a);
@@ -103,14 +120,15 @@ describe('running the chosen deletion with the existing delete paths', () => {
     const said = deleteToast('both', 'Dummy B', outcome);
     expect(said.ok).toBe(false); expect(said.title).toBe('Only the fact find for Dummy B was deleted'); expect(said.description).toContain('still on the board');
   });
-  it('lead only: a failure reports nothing deleted', async () => {
+  it('lead only: when the lead step fails the toast says only the fact find went, never a success', async () => {
     const outcome = await performDelete('lead', find(), api({ lead: async () => { throw new Error('no access'); } }));
-    expect(outcome).toMatchObject({ factFindDeleted: false, leadDeleted: false, error: 'no access' }); expect(deleteToast('lead', 'X', outcome).ok).toBe(false);
+    expect(outcome).toMatchObject({ factFindDeleted: true, leadDeleted: false, error: 'no access' });
+    expect(deleteToast('lead', 'X', outcome)).toEqual({ ok: false, title: 'Only the fact find for X was deleted', description: 'The lead was not deleted and is still on the board. no access' });
   });
   it('the success toast names what was deleted', () => {
     const done = (choice: DeleteChoice) => deleteToast(choice, 'Dummy A', { factFindDeleted: true, leadDeleted: choice !== 'fact_find', filesLeft: 0, error: null });
     expect(done('fact_find')).toEqual({ ok: true, title: 'Fact find for Dummy A deleted', description: 'The lead was kept.' });
-    expect(done('lead')).toEqual({ ok: true, title: 'Lead for Dummy A deleted', description: 'Its fact find was deleted with it. The contact in Contacts was kept.' });
+    expect(done('lead')).toEqual({ ok: true, title: 'Lead for Dummy A deleted', description: 'Its fact find and uploaded files were deleted with it. The contact in Contacts was kept.' });
     expect(done('both')).toEqual({ ok: true, title: 'Fact find and lead for Dummy A deleted', description: 'The contact in Contacts was kept.' });
   });
 });
