@@ -13,7 +13,7 @@ import { toast } from 'sonner';
 /** Shown on bank-statement items: these are requested through the brokerage's BankStatements link, and the broker records their arrival. */
 export const BankStatementsChip = () => <span data-testid="bank-chip" className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/5 text-primary px-2 py-0.5 text-[11px] font-semibold"><Landmark className="w-3 h-3" aria-hidden />{BANKSTATEMENTS_CHIP}</span>;
 
-/** ID received, from the real upload records. */
+/** ID received, from the real upload records. Shown in the fact find's detail view only, never on board cards or list rows. */
 export const IdIndicator = ({ received }: { received: boolean }) => <span data-testid="id-received" data-received={received} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${received ? 'bg-success/10 text-success border-success/30' : 'bg-muted text-foreground border-border'}`}><IdCard className="w-3 h-3" aria-hidden />ID {received ? 'received' : 'not received'}</span>;
 
 /**
@@ -29,7 +29,6 @@ export function WaitingOn({ applicant, purpose, review = false, limit, dense = f
     const waiting = documents?.waiting ?? []; const first = limit ? waiting.slice(0, limit) : waiting; const rest = waiting.length - first.length;
     return <div className="contents" data-testid="waiting-on">
       <span className="font-medium" data-testid="documents-count">{documents ? `Docs ${documents.complete} of ${documents.total}` : applicant.signed_at ? 'Docs not started' : 'Docs after signing'}</span>
-      <IdIndicator received={!!documents?.idReceived} />
       {documents && (waiting.length ? <><span className="text-muted-foreground">Waiting on:</span><ul className="contents" data-testid="waiting-items">{first.map(line => <li key={line.item.key} className="inline-flex items-center gap-1 min-w-0 list-none"><span className="break-words">{line.item.name}</span><StateChip state={line.state} /></li>)}{rest > 0 && <li className="list-none text-muted-foreground">+{rest} more</li>}</ul></>
         : <span className="inline-flex items-center gap-1 text-success font-medium"><CircleCheck className="w-3.5 h-3.5" />Nothing outstanding</span>)}
     </div>;
@@ -57,7 +56,7 @@ export function WaitingOn({ applicant, purpose, review = false, limit, dense = f
       <IdIndicator received={documents.idReceived} />
       {purpose && <span className="text-xs text-muted-foreground">{purposeLabel(purpose)}</span>}
     </div>
-    {awaitingRequest({ mode: applicant.doc_mode, request: applicant.doc_request }) && <p className="text-muted-foreground" data-testid="awaiting-request">No documents requested yet — the client only sees the ID step until you request documents from the Fact Finds page.</p>}
+    {awaitingRequest({ mode: applicant.doc_mode, request: applicant.doc_request }) && <p className="text-muted-foreground" data-testid="awaiting-request">No documents requested yet — the client only sees the ID step until you request documents from their fact find.</p>}
     {documents.waiting.length ? <div className="space-y-1.5"><p className="ff-eyebrow">Waiting on</p><ul className="flex flex-wrap gap-x-4 gap-y-1.5" data-testid="waiting-items">{shown.map(line => <li key={line.item.key} className="inline-flex items-center gap-1.5 min-w-0"><span className="break-words">{line.item.name}</span><StateChip state={line.state} /></li>)}{more > 0 && <li className="text-muted-foreground">+ {more} more</li>}</ul></div>
       : <p className="inline-flex items-center gap-1.5 text-success font-medium"><CircleCheck className="w-4 h-4" />Nothing outstanding — everything on the checklist is in or waived.</p>}
     {review && <div className="space-y-5 pt-2" data-testid="document-checklist">{groups.map(group => { const lines = group.items.map(item => documents.lines.find(line => line.item.key === item.key)!); const counted = lines.filter(line => !line.item.optional);

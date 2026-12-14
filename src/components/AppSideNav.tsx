@@ -62,7 +62,6 @@ export function AppSideNav({ activeTab, onSelectTab, pendingReferralsCount = 0 }
   const links = [
     ...(isBrokerOrAdmin
       ? [
-          { label: 'Fact Finds', icon: ClipboardCheck, path: '/fact-find', onClick: () => navigate(`/fact-find${suffix}`) },
           { label: 'Workflows', icon: Workflow, path: '/workflows', onClick: () => navigate(`/workflows${suffix}`) },
           { label: 'Settlements', icon: Landmark, path: '/admin/settlements', onClick: () => navigate(`/admin/settlements${suffix}`) },
           { label: 'Settings', icon: Settings2, path: '/admin/settings', onClick: () => navigate(`/admin/settings${suffix}`) },
@@ -175,7 +174,8 @@ export function AppSideNav({ activeTab, onSelectTab, pendingReferralsCount = 0 }
 
       <nav className="px-2 pb-6 space-y-1">
         {CRM_NAV_TABS.map(tab => {
-          const isActive = onCrm && activeTab === tab.value;
+          // A fact find's own page belongs to the Onboarding board.
+          const isActive = (onCrm && activeTab === tab.value) || (tab.value === 'onboarding' && pathname === '/fact-find');
           const showBadge = tab.value === 'broker_referrals' && pendingReferralsCount > 0;
           return (
             <div key={tab.value} className={rowClass(isActive)}>

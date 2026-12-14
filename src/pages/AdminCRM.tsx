@@ -6,7 +6,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { useLeadStatuses } from '@/hooks/useLeadStatuses';
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { SAMPLE_LEADS_WITH_REFERRERS, SAMPLE_NOTES, SAMPLE_COMPANIES, SAMPLE_REFERRERS } from '@/lib/sample-data';
-import { sampleLeads, sampleLeadTasks } from '@/lib/leadSamples';
+import { sampleLeads, sampleLeadTasks, sampleOnboardingLeads } from '@/lib/leadSamples';
+import { OnboardingBoard } from '@/components/OnboardingBoard';
 import { AppHeader } from '@/components/AppHeader';
 import { AppSideNav } from '@/components/AppSideNav';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -217,7 +218,7 @@ export default function AdminCRM() {
   useEffect(() => {
     if (isPreviewMode) {
       // Sample mode shows made-up leads and follow-ups only; nothing is read from or written to the database.
-      setLeads([...(SAMPLE_LEADS_WITH_REFERRERS as Lead[]), ...(sampleLeads() as unknown as Lead[])]);
+      setLeads([...(SAMPLE_LEADS_WITH_REFERRERS as Lead[]), ...(sampleLeads() as unknown as Lead[]), ...(sampleOnboardingLeads() as unknown as Lead[])]);
       setLeadTasks(sampleLeadTasks());
       setCompanies(SAMPLE_COMPANIES as Company[]);
       setReferrers(SAMPLE_REFERRERS as ReferrerProfileData[]);
@@ -745,8 +746,8 @@ export default function AdminCRM() {
         />
 
 
-      {/* The Leads dashboard shares the Fact Finds look (paper, white cards, red accent); other dashboards keep their own. */}
-      <main data-testid="crm-main" className={`flex-1 min-w-0 px-4 sm:px-6 lg:px-8 xl:px-10 pt-4 pb-8 space-y-4 ${activeTab === 'leads' ? 'ff-paper leads-paper min-h-screen' : ''}`}>
+      {/* The Leads and Onboarding dashboards share the fact-find look (paper, white cards, red accent); other dashboards keep their own. */}
+      <main data-testid="crm-main" className={`flex-1 min-w-0 px-4 sm:px-6 lg:px-8 xl:px-10 pt-4 pb-8 space-y-4 ${activeTab === 'leads' ? 'ff-paper leads-paper min-h-screen' : activeTab === 'onboarding' ? 'ff-paper min-h-screen' : ''}`}>
         {/* Monthly Pipeline KPIs */}
         {(() => {
           const now = new Date();
@@ -1136,9 +1137,34 @@ export default function AdminCRM() {
             </TabsContent>
           ))}
 
-          {(['onboarding', 'wip'] as const).map(dashboard => (
+          {/* Onboarding and Fact Finds are one board: every Onboarding deal, with its fact find on the card. */}
+          <TabsContent value="onboarding" className="mt-0">
+            <OnboardingBoard
+              deals={dashboardLeads.onboarding}
+              allDeals={leads}
+              wipStatuses={wipStatuses}
+              loading={loading}
+              onOpenDeal={deal => openLead(deal as Lead)}
+              onMoveDeal={updateWipStatus}
+              onDealsChanged={() => { if (!isPreviewMode) return fetchLeads(); }}
+              tasksByLead={tasksByLead}
+              docsByLead={docsByLead}
+              addDeal={<AddLeadDialog
+                leadSources={leadSources}
+                referrers={referrers}
+                contacts={contacts}
+                isPreviewMode={isPreviewMode}
+                onLeadAdded={() => { if (!isPreviewMode) fetchLeads(); }}
+                onContactCreated={() => { if (!isPreviewMode) fetchContacts(); }}
+                onReferrerCreated={() => { if (!isPreviewMode) fetchReferrers(); }}
+                defaultWipStatus="onboarding"
+              />}
+            />
+          </TabsContent>
+
+          {(['wip'] as const).map(dashboard => (
           <TabsContent key={dashboard} value={dashboard} className="mt-4">
-            <h2 className="text-xl font-semibold mb-4">{dashboard === 'onboarding' ? 'Onboarding' : 'WIP'}</h2>
+            <h2 className="text-xl font-semibold mb-4">WIP</h2>
             <div className="flex justify-end mb-3">
               <AddLeadDialog
                 leadSources={leadSources}
@@ -1148,7 +1174,7 @@ export default function AdminCRM() {
                 onLeadAdded={() => { if (!isPreviewMode) fetchLeads(); }}
                 onContactCreated={() => { if (!isPreviewMode) fetchContacts(); }}
                 onReferrerCreated={() => { if (!isPreviewMode) fetchReferrers(); }}
-                defaultWipStatus={dashboard === 'onboarding' ? 'onboarding' : (wipStatuses.find(s => !stageDashboard(s.name, wipStatuses))?.name || 'researching')}
+                defaultWipStatus={wipStatuses.find(s => !stageDashboard(s.name, wipStatuses))?.name || 'researching'}
               />
             </div>
             <WIPDashboard

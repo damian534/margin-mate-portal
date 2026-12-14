@@ -30,3 +30,23 @@ export function sampleLeadTasks(now = Date.now()) {
     { id: 'sample-task-3', lead_id: 'sample-lead-4', due_date: day(now, 3), completed: false },
   ];
 }
+
+/** The made-up deal a sample fact find belongs to on the Onboarding board. */
+export const sampleOnboardingDealId = (factFindId: string) => `sample-lead-ob-${factFindId.replace('sample-', '')}`;
+/**
+ * Made-up Onboarding deals for sample mode: six carry the sample fact finds (one per journey stage, plus two awaiting
+ * review) and four have no fact find, so every merged column has a card to look at and move.
+ */
+export function sampleOnboardingLeads(now = Date.now()) {
+  const deal = (n: number, first: string, last: string, wip: string, amount: number | null, daysAgo: number) => ({
+    ...BASE, id: `sample-lead-ob-${n}`, first_name: first, last_name: `${last} (Sample)`, email: `sample.ob${n}@example.com`, phone: null, loan_amount: amount, loan_purpose: null, status: 'in_progress', source: 'client_referral',
+    wip_status: wip, created_at: iso(now, daysAgo + 4), updated_at: iso(now, 1), stage_entered_at: iso(now, daysAgo),
+  });
+  return [
+    deal(1, 'Alex', 'Pilot', 'pending_fact_find', 650_000, 6), deal(2, 'Bianca', 'Trial', 'pending_fact_find', 480_000, 5),
+    deal(3, 'Chris', 'Demo', 'pending_fact_find', 920_000, 3), deal(6, 'Frankie', 'Review', 'pending_fact_find', 310_000, 1),
+    deal(4, 'Dana', 'Example', 'pending_documents', 1_250_000, 3), deal(5, 'Eli', 'Mock', 'pending_documents', 540_000, 2),
+    deal(7, 'Harper', 'NoFactFind', 'pending_documents', 700_000, 8), deal(8, 'Indi', 'Extras', 'pending_additional_docs', 830_000, 4),
+    deal(9, 'Jules', 'Handover', 'sent_for_onboarding', 415_000, 2), deal(10, 'Kai', 'Starter', 'onboarding', null, 1),
+  ];
+}

@@ -1,13 +1,10 @@
-import { useState, type DragEvent } from 'react';
 import { ArrowRight, Loader2, Trash2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { factFindCall } from '@/lib/factFindApi';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
-import { JOURNEY_LABEL, JOURNEY_STAGES, daysSince, deletionSummary, derivedStage, documentCount, factFindPercent, findName, groupByStage, journeyStage, lastActivity, nextStage, type FactFindRow, type JourneyStage } from '@/lib/factFindBroker';
-import { FactFindStatusBadge, factFindOverview } from './FactFindApplicantPanel';
-import { IdIndicator } from './FactFindWaitingOn';
+import { JOURNEY_LABEL, JOURNEY_STAGES, deletionSummary, derivedStage, findName, journeyStage, nextStage, type FactFindRow, type JourneyStage } from '@/lib/factFindBroker';
 
 /** Saves a manual stage move through the database function, which checks access and writes the audit entries. Sends nothing to the client. */
 export async function saveStage(find: FactFindRow, to: JourneyStage) {
@@ -65,35 +62,4 @@ export function DeleteFactFindDialog({ find, busy, onCancel, onConfirm }: { find
         <Button variant="destructive" className="h-11 sm:h-10 gap-2" disabled={busy || !find} data-testid="confirm-delete-fact-find" onClick={() => { if (find) onConfirm(find); }}>{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}Delete fact find</Button></AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;
-}
-
-/** Board of the four journey stages. Cards drag between columns, and each also carries the stage selector for touch and keyboard. */
-export function FactFindKanban({ finds, onOpen, onMove, onDelete, disabled }: { finds: FactFindRow[]; onOpen: (id: string) => void; onMove: (find: FactFindRow, to: JourneyStage) => void; onDelete: (find: FactFindRow) => void; disabled?: boolean }) {
-  const [dragging, setDragging] = useState<string | null>(null); const [over, setOver] = useState<JourneyStage | null>(null);
-  const columns = groupByStage(finds);
-  const drop = (event: DragEvent, stage: JourneyStage) => {
-    event.preventDefault(); const id = event.dataTransfer.getData('text/plain') || dragging; setDragging(null); setOver(null);
-    const find = finds.find(item => item.id === id);
-    if (find && !disabled && journeyStage(find) !== stage) onMove(find, stage);
-  };
-  return <div className="-mx-4 px-4 md:mx-0 md:px-0 overflow-x-auto pb-2" data-testid="fact-find-kanban">
-    <div className="flex gap-3 min-w-max md:min-w-0">{JOURNEY_STAGES.map(stage => <section key={stage} aria-label={`${JOURNEY_LABEL[stage]} (${columns[stage].length})`} data-testid={`kanban-column-${stage}`} data-over={over === stage}
-      onDragOver={event => { if (dragging) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; if (over !== stage) setOver(stage); } }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(current => current === stage ? null : current); }} onDrop={event => drop(event, stage)}
-      className={`w-[272px] md:w-auto md:flex-1 md:min-w-[220px] shrink-0 rounded-lg border p-2 space-y-2 transition-colors ${over === stage ? 'border-primary bg-primary/5' : 'border-border bg-muted/40'}`}>
-      <header className="flex items-center justify-between gap-2 border-b-2 border-foreground px-1 pb-2"><h2 className="ff-eyebrow !text-foreground">{JOURNEY_LABEL[stage]}</h2><span data-testid="kanban-count" className="ff-head inline-flex min-w-6 justify-center rounded-full bg-foreground px-1.5 text-xs font-bold tabular-nums text-background">{columns[stage].length}</span></header>
-      {columns[stage].length ? <ul className="space-y-2">{columns[stage].map(find => { const pct = factFindPercent(find); const docs = documentCount(find); const overview = factFindOverview(find); const name = findName(find);
-        return <li key={find.id}><article data-testid="kanban-card" draggable={!disabled} onDragStart={event => { event.dataTransfer.setData('text/plain', find.id); event.dataTransfer.effectAllowed = 'move'; setDragging(find.id); }} onDragEnd={() => { setDragging(null); setOver(null); }}
-          className={`ff-card p-3 space-y-2 ${disabled ? '' : 'cursor-grab active:cursor-grabbing'} ${dragging === find.id ? 'opacity-50' : ''}`}>
-          <div className="flex items-start justify-between gap-2"><h3 className="text-sm font-semibold min-w-0 break-words"><button type="button" className="text-left hover:underline underline-offset-4 min-h-9 sm:min-h-0" onClick={() => onOpen(find.id)}>{name}</button></h3>
-            <Button variant="ghost" size="icon" className="h-9 w-9 sm:h-7 sm:w-7 shrink-0 text-muted-foreground hover:text-destructive" disabled={disabled} aria-label={`Delete fact find for ${name}`} title="Delete fact find" onClick={() => onDelete(find)}><Trash2 className="w-3.5 h-3.5" /></Button></div>
-          <div className="flex flex-wrap items-center gap-1.5"><FactFindStatusBadge status={overview.status} /><IdIndicator received={docs.idReceived} /></div>
-          <div className="flex items-center justify-between gap-2 text-xs"><span className="font-medium tabular-nums" data-testid="card-percent">{pct}% complete</span><span className="text-muted-foreground" data-testid="card-docs">{docs.label}</span></div>
-          <div className="h-1 rounded-full bg-muted overflow-hidden" role="progressbar" aria-label={`${name} progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}><div className="h-full bg-primary" style={{ width: `${pct}%` }} /></div>
-          {overview.label && <p className="text-xs text-muted-foreground">{overview.label}</p>}
-          <p className="text-xs text-muted-foreground">{daysSince(lastActivity(find))}</p>
-          <StageSelect find={find} onMove={onMove} disabled={disabled} className="h-9 text-xs" />
-        </article></li>; })}</ul>
-        : <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground" data-testid="kanban-empty">No fact finds at this stage</p>}
-    </section>)}</div>
-  </div>;
 }
