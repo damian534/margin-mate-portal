@@ -90,6 +90,12 @@ export function requestStatus(applicant: FactFindApplicantRow) {
   if (hasRequest(applicant.doc_request)) { const count = (applicant.doc_request.items ?? []).length; return { state: 'requested' as const, label: `${count} document${count === 1 ? '' : 's'} requested${applicant.doc_request.requested_at ? ` · ${new Date(applicant.doc_request.requested_at).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}` }; }
   return applicant.doc_mode === 'manual' ? { state: 'review' as const, label: 'Signed — nothing requested yet. The client only sees the ID step.' } : { state: 'automatic' as const, label: 'On the automatic checklist — open the request to change what is asked for' };
 }
+/** The display labels of what is currently requested from one applicant, in checklist order: the list a document request email carries. */
+export function requestedLabels(applicant: FactFindApplicantRow, purpose?: string | null) {
+  if (!applicant.signed_at) return [];
+  const chosen = normalise(applicant, { items: savedItems(applicant), custom: applicant.doc_request?.custom ?? [] }, purpose);
+  return requestOptions(applicant, purpose, chosen.custom).filter(option => chosen.items.includes(option.key)).map(option => option.name);
+}
 /** Copy-ready text for the broker to send themselves (nothing is sent by Connect). One block per applicant. */
 export function requestMessage(find: FactFindRow, selections?: Selections) {
   return requestable(find).map(applicant => {

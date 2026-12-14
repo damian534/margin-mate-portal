@@ -33,6 +33,7 @@ import {
 import { DocumentCollectionPanel } from '@/components/factfind/DocumentCollectionPanel';
 import { ReferLeadDialog } from '@/components/ReferLeadDialog';
 import { SendMilestoneEmailDialog } from '@/components/SendMilestoneEmailDialog';
+import { SendClientEmailButton } from '@/components/ConnectEmailComposer';
 import { StatusBadge } from '@/components/StatusBadge';
 import { CoApplicantPicker } from '@/components/CoApplicantPicker';
 import { ProfessionalContactsSection } from '@/components/ProfessionalContactsSection';
@@ -1427,6 +1428,11 @@ export function LeadDetailSheet({
                   leadName={`${lead.first_name} ${lead.last_name}`}
                 />
               )}
+              <SendClientEmailButton
+                leadId={lead.id}
+                clientName={`${lead.first_name} ${lead.last_name}`.trim()}
+                sample={isPreviewMode ? { clientEmail: lead.email || 'sample.client@example.com', firstName: lead.first_name || '', brokerName: 'Sample Broker', linkAvailable: true } : null}
+              />
               {!isPreviewMode && lead.email && (
                 <SendMilestoneEmailDialog lead={lead as any} />
               )}

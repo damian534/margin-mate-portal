@@ -225,6 +225,20 @@
       "when": 1797193416188,
       "tag": "0031_fact_find_manual_document_request",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797206454795,
+      "tag": "0032_connect_email_record",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797206543693,
+      "tag": "0033_connect_email_record_link_flag",
+      "breakpoints": true
     }
   ]
 }

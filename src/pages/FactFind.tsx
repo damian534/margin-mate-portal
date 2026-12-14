@@ -18,7 +18,9 @@ import { NewFactFindDialog, type FactFindDealOption } from '@/components/standal
 import { FactFindStateBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
 import { DeleteFactFindDialog, FactFindKanban, StageChip, StagePanel, StageSelect, deleteFactFind, saveStage } from '@/components/standalone-fact-find/FactFindStage';
 import { RequestPanel, saveRequest, type RequestResult } from '@/components/standalone-fact-find/FactFindRequest';
-import { applyRequest, requestToast, type Selections } from '@/lib/factFindRequest';
+import { applyRequest, requestToast, requestedLabels, type Selections } from '@/lib/factFindRequest';
+import { ConnectEmailComposer } from '@/components/ConnectEmailComposer';
+import type { ConnectEmailKind } from '../../supabase/functions/_shared/connectEmail';
 import { sampleFactFinds } from '@/lib/factFindSamples';
 import { toast } from 'sonner';
 
@@ -67,6 +69,7 @@ export default function FactFind() {
   const [items, setItems] = useState<FactFindRow[]>([]); const [leads, setLeads] = useState<FactFindDealOption[]>([]); const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState(''); const [filter, setFilter] = useState<Filter>('all'); const [busy, setBusy] = useState(false); const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState<FactFindRow | null>(null); const [removing, setRemoving] = useState(false);
+  const [emailing, setEmailing] = useState<ConnectEmailKind | null>(null);
   const selected = params.get('id') ?? undefined;
   // The view is part of the address and remembered for next time; the list stays the default.
   const view: 'list' | 'kanban' = (params.get('view') ?? (typeof localStorage !== 'undefined' ? localStorage.getItem('ff-view') : null)) === 'kanban' ? 'kanban' : 'list';
@@ -135,10 +138,11 @@ export default function FactFind() {
           <p className="ff-eyebrow">Fact find</p>
           <div className="flex flex-wrap items-center gap-3"><h1 className="text-3xl leading-tight break-words min-w-0">{findName(current)}</h1><FactFindStatusBadge status={factFindOverview(current).status} /><FactFindStateBadge state={dealFactFindState(current)} className="!text-xs !px-2" />{factFindOverview(current).label && <span className="text-sm text-muted-foreground" data-testid="applicants-signed">{factFindOverview(current).label}</span>}</div>
           <p className="text-sm text-muted-foreground">{[purposeLabel(current.doc_purpose), `${factFindPercent(current)}% complete`, daysSince(lastActivity(current)), `Created ${shortDate(current.created_at)}`].filter(Boolean).join(' · ')}</p>
+          <Button variant="outline" className="h-11 sm:h-10 gap-2" data-testid="email-client" onClick={() => setEmailing('general')}><Mail className="w-4 h-4" />Send email</Button>
           <Pipeline stages={BROKER_STAGES} current={brokerStage(current)} label="Fact find progress" />
         </header>
         <StagePanel find={current} onMove={(find, to) => void moveStage(find, to)} disabled={busy} />
-        <RequestPanel find={current} onConfirm={requestDocuments} disabled={busy} />
+        <RequestPanel find={current} onConfirm={requestDocuments} onEmail={() => setEmailing('document_request')} disabled={busy} />
         <CombinedPosition find={current} />
         {ordered(current).map(applicant => <FactFindApplicantPanel key={applicant.id} applicant={applicant} purpose={current.doc_purpose} enteredByName={current.fact_find_applicants.find(other => other.id === applicant.entered_by_applicant_id)?.name} onChanged={reload} disabled={busy} readOnly={isPreviewMode} />)}
         <AddCoApplicant findId={current.id} disabled={busy || isPreviewMode} onAdded={reload} />
@@ -147,6 +151,12 @@ export default function FactFind() {
           <ol>{auditTrail(current).map((event, i) => <li key={`${event.at}-${i}`} data-kind={event.kind} className="flex flex-col sm:flex-row sm:gap-4 border-b border-border last:border-b-0 py-2.5 text-sm"><time className="text-muted-foreground tabular-nums sm:w-44 shrink-0" dateTime={event.at}>{new Date(event.at).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })}</time><span className="break-words min-w-0">{event.text}</span></li>)}</ol>
           <p className="text-xs text-muted-foreground">Read from the saved records. Files a client removed and invitations sent before 11 Dec 2026 (other than the latest) are not listed.</p>
         </section>
+        {(() => { const primary = ordered(current)[0]; const others = ordered(current).slice(1).some(applicant => requestedLabels(applicant, current.doc_purpose).length > 0);
+          return <ConnectEmailComposer open={!!emailing} onOpenChange={next => { if (!next) setEmailing(null); }} kind={emailing ?? 'general'} clientName={findName(current)} target={{ factFindId: current.id }}
+            items={primary ? requestedLabels(primary, current.doc_purpose) : []}
+            note={emailing === 'document_request' && others ? `This email lists ${primary?.name ?? 'the main applicant'}’s documents and carries their link. Co-applicants upload through their own link.` : undefined}
+            sample={isPreviewMode ? { clientEmail: primary?.email || 'sample.client@example.com', firstName: (primary?.name ?? '').split(' ')[0], brokerName: 'Sample Broker', linkAvailable: linkState(primary?.fact_find_links).state === 'active' } : null}
+            onSent={() => void load(true)} />; })()}
         <section className="ff-card p-5 space-y-3" aria-label="Delete fact find">
           <h2 className="text-lg font-semibold">Delete this fact find</h2>
           <p className="text-sm text-muted-foreground">Removes the fact find and its document checklist items for good. The client and deal record are kept.</p>

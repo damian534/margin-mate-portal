@@ -1717,6 +1717,7 @@ export type Database = {
           created_at: string
           deal_id: string
           doc_purpose: string | null
+          email_history: NonNullable<Json>
           id: string
           progress_pct: number
           request_history: NonNullable<Json>
@@ -1734,6 +1735,7 @@ export type Database = {
           created_at?: string
           deal_id: string
           doc_purpose?: string | null
+          email_history?: NonNullable<Json>
           id?: string
           progress_pct?: number
           request_history?: NonNullable<Json>
@@ -1750,6 +1752,7 @@ export type Database = {
           created_at?: string
           deal_id?: string
           doc_purpose?: string | null
+          email_history?: NonNullable<Json>
           id?: string
           progress_pct?: number
           request_history?: NonNullable<Json>
@@ -4238,6 +4241,20 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
+      }
+      connect_email_record: {
+        Args: {
+          _actor: string
+          _fact_find_id: string
+          _kind: string
+          _lead_id: string
+          _link_id: string
+          _off_file: boolean
+          _resend_id: string
+          _subject: string
+          _to: string
+        }
+        Returns: Json
       }
       create_chat_conversation: {
         Args: {

@@ -1,0 +1,94 @@
+// Sends an email a broker wrote in Connect to a client, through the same Resend account, verified domain and
+// sender as the milestone emails. Nothing here sends by itself: every email is one explicit "Confirm send".
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
+import { z } from 'npm:zod@3';
+import { sendWorkflowEmail } from '../_shared/workflowEmail.ts';
+import { handleConnectEmail, type Deps } from './handler.ts';
+
+const PUBLIC_URL = 'https://connect.margin.com.au';
+const url = Deno.env.get('SUPABASE_URL')!; const anon = Deno.env.get('SUPABASE_ANON_KEY')!; const service = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const hex = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes)).map(b => b.toString(16).padStart(2, '0')).join('');
+const sha256 = async (value: string) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
+/** The link for one send attempt: unguessable without the server's key, and the same every time that attempt is retried. */
+async function attemptToken(applicantId: string, attemptId: string) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(service), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`connect-email-link:${applicantId}:${attemptId}`)));
+}
+const Body = z.object({
+  action: z.enum(['prepare', 'send']), lead_id: z.string().uuid().optional(), fact_find_id: z.string().uuid().optional(),
+  kind: z.enum(['document_request', 'general']).optional(), to: z.string().max(254).optional(), subject: z.string().max(400).optional(),
+  body: z.string().max(10_000).optional(), attempt_id: z.string().uuid().optional(),
+}).strict();
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+// deno-lint-ignore no-explicit-any
+const one = (value: any) => Array.isArray(value) ? value[0] ?? null : value ?? null;
+
+Deno.serve(async req => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  if (req.method !== 'POST') return json(405, { error: 'Method not allowed' });
+  try {
+    const parsed = Body.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) return json(400, { error: 'Check the email and try again.', fields: parsed.error.flatten().fieldErrors });
+    const auth = req.headers.get('Authorization') ?? '';
+    const caller = createClient(url, anon, { global: { headers: { Authorization: auth } } });
+    const db = createClient(url, service);
+    const deps: Deps = {
+      async caller() {
+        if (!auth.startsWith('Bearer ')) return null;
+        const { data: { user } } = await caller.auth.getUser();
+        if (!user) return null;
+        const [{ data: roles }, { data: profile }] = await Promise.all([db.from('user_roles').select('role').eq('user_id', user.id), db.from('profiles').select('full_name,email').eq('user_id', user.id).maybeSingle()]);
+        return { id: user.id, email: profile?.email || user.email || null, name: profile?.full_name || null, roles: (roles ?? []).map(row => String(row.role)) };
+      },
+      async context(target) {
+        // Read through the caller's own access, so a broker only ever reaches their own brokerage's deals.
+        let leadId = target.leadId ?? ''; let factFindId: string | null = null;
+        if (target.factFindId) {
+          const { data: find } = await caller.from('fact_finds').select('id,deal_id').eq('id', target.factFindId).maybeSingle();
+          if (!find) return null;
+          leadId = find.deal_id; factFindId = find.id;
+        }
+        const { data: allowed } = await caller.rpc('can_manage_lead', { _lead_id: leadId });
+        if (!allowed) return null;
+        const { data: lead } = await caller.from('leads').select('id,first_name,email').eq('id', leadId).maybeSingle();
+        if (!lead) return null;
+        const { data: find } = await db.from('fact_finds').select('id,fact_find_applicants(id,display_order,fact_find_links(expires_at,revoked_at))').eq('deal_id', lead.id).maybeSingle();
+        // deno-lint-ignore no-explicit-any
+        const primary = (find?.fact_find_applicants ?? []).find((applicant: any) => applicant.display_order === 0) as any;
+        // deno-lint-ignore no-explicit-any
+        const live = (primary?.fact_find_links ?? []).filter((row: any) => !row.revoked_at && new Date(row.expires_at).getTime() > Date.now()).map((row: any) => String(row.expires_at)).sort();
+        return {
+          leadId: lead.id, factFindId, clientEmail: (lead.email ?? '').trim() || null, clientFirstName: (lead.first_name ?? '').trim() || null,
+          link: find && primary && live.length ? { factFindId: find.id, applicantId: primary.id, expiresAt: live.at(-1)! } : null,
+        };
+      },
+      async mintLink(link, attemptId) {
+        // Raw links are never stored, so the client's existing link cannot be read back. This adds one more working
+        // link with the same expiry; nothing is cancelled or extended, and it happens only on Confirm send.
+        const token = await attemptToken(link.applicantId, attemptId); const tokenHash = await sha256(token);
+        const made = await db.from('fact_find_links').insert({ applicant_id: link.applicantId, token_hash: tokenHash, expires_at: link.expiresAt }).select('id').single();
+        if (made.data) return { id: made.data.id, url: `${PUBLIC_URL}/fact-find/${token}`, created: true };
+        if (made.error?.code !== '23505') throw new Error('link');
+        const existing = one((await db.from('fact_find_links').select('id,revoked_at').eq('token_hash', tokenHash).eq('applicant_id', link.applicantId).maybeSingle()).data);
+        if (!existing || existing.revoked_at) throw new Error('link');
+        return { id: existing.id, url: `${PUBLIC_URL}/fact-find/${token}`, created: false };
+      },
+      async dropLink(id) { await db.from('fact_find_links').delete().eq('id', id); },
+      async send(email) {
+        const result = await sendWorkflowEmail({ to: email.to, subject: email.subject, html: email.html, text: email.text, from: email.from, replyTo: email.replyTo, idempotencyKey: email.idempotencyKey });
+        return result.ok === true ? { ok: true, id: result.id } : { ok: false, status: result.detail === 'Email sending is not configured' ? 500 : result.status, detail: result.status ? `The email service answered: ${result.detail}` : result.detail };
+      },
+      async record(entry) {
+        const { data, error } = await db.rpc('connect_email_record', { _lead_id: entry.leadId, _fact_find_id: entry.factFindId, _actor: entry.actor, _kind: entry.kind, _to: entry.to, _subject: entry.subject, _resend_id: entry.resendId, _link_id: entry.linkId, _off_file: entry.offFile });
+        if (error) { console.error('Connect email record failed', error.code); return false; }
+        return !!data?.recorded || !!data?.duplicate;
+      },
+    };
+    const result = await handleConnectEmail(parsed.data, deps);
+    return json(result.status, result.body);
+  } catch (error) {
+    console.error('send-connect-email failed', error instanceof Error ? error.name : 'error');
+    return json(500, { error: 'Something went wrong before the email was sent. Please try again.', sent: false });
+  }
+});
