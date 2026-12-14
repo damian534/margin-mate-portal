@@ -12,6 +12,7 @@ import { usePersistedState } from '@/hooks/usePersistedState';
 import type { LeadStatus } from '@/hooks/useLeadStatuses';
 import type { WipStatus } from '@/hooks/useWipStatuses';
 import { hasOverdueTask } from '@/lib/dealTaskUrgency';
+import { FF } from '@/lib/ffLook';
 
 interface StageLead {
   id: string; first_name: string; last_name: string; email: string | null; phone: string | null;
@@ -94,36 +95,38 @@ export function StageDashboard<T extends StageLead>({ stage, leads, loading, onO
   };
 
   return (
-    <section className="space-y-6" aria-label={`${title} dashboard`}>
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b pb-5">
-        <div className="flex items-center gap-3">
-          <span className={`w-9 h-9 rounded-xl flex items-center justify-center ${iconClass}`}>
-            <Icon className="h-5 w-5" />
-          </span>
-          <h2 className="text-xl font-semibold">{title}</h2>
-          <span className="text-sm tabular-nums text-muted-foreground">{visible.length} deals</span>
+    <section className="space-y-6" aria-label={`${title} dashboard`} data-testid={`stage-dashboard-${stage}`}>
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-1">
+          <p className="ff-eyebrow">Pipeline</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className={`${FF.pageTitle} flex items-center gap-2`}><Icon className="h-6 w-6 text-primary" aria-hidden />{title}</h2>
+            <span className={FF.count} data-testid="stage-count">{visible.length}</span>
+            <span className={FF.pageLead}>deal{visible.length === 1 ? '' : 's'}</span>
+          </div>
         </div>
-        <p className="text-lg font-semibold tabular-nums">${visible.reduce((sum, lead) => sum + (lead.loan_amount || 0), 0).toLocaleString('en-AU')}</p>
-      </div>
+        <p className="ff-head text-2xl font-bold tabular-nums">${visible.reduce((sum, lead) => sum + (lead.loan_amount || 0), 0).toLocaleString('en-AU')}</p>
+      </header>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1 max-w-lg">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input aria-label={`Search ${title.toLowerCase()} deals`} placeholder={`Search ${title.toLowerCase()} deals…`} value={search} onChange={e => setSearch(e.target.value)} className="pl-10" />
+          <Search className={FF.searchIcon} aria-hidden />
+          <Input aria-label={`Search ${title.toLowerCase()} deals`} placeholder={`Search ${title.toLowerCase()} deals…`} value={search} onChange={e => setSearch(e.target.value)} className={FF.search} />
         </div>
         <AssigneeFilter value={assignees} onChange={setAssignees} />
-        <div className="flex rounded-lg border p-0.5 sm:ml-auto" role="group" aria-label={`${title} view`}>
-          <Button variant={view === 'list' ? 'secondary' : 'ghost'} size="sm" className="h-7 gap-1.5" onClick={() => setView('list')} aria-pressed={view === 'list'}>
-            <List className="h-3.5 w-3.5" /> List
-          </Button>
-          <Button variant={view === 'board' ? 'secondary' : 'ghost'} size="sm" className="h-7 gap-1.5" onClick={() => setView('board')} aria-pressed={view === 'board'}>
-            <LayoutGrid className="h-3.5 w-3.5" /> Board
-          </Button>
+        <div className={`${FF.viewGroup} self-start sm:ml-auto`} role="group" aria-label={`${title} view`}>
+          <button type="button" className={`${FF.viewButton} ${view === 'list' ? FF.viewOn : FF.viewOff}`} onClick={() => setView('list')} aria-pressed={view === 'list'}>
+            <List className="h-3.5 w-3.5" aria-hidden /> List
+          </button>
+          <button type="button" className={`${FF.viewButton} ${view === 'board' ? FF.viewOn : FF.viewOff}`} onClick={() => setView('board')} aria-pressed={view === 'board'}>
+            <LayoutGrid className="h-3.5 w-3.5" aria-hidden /> Board
+          </button>
         </div>
       </div>
       {loading ? <p className="py-12 text-center text-muted-foreground">Loading deals…</p> : visible.length === 0 ? (
-        <p className="py-12 text-center text-muted-foreground">{search || assignees.length ? 'No matching deals' : `No ${title.toLowerCase()} deals`}</p>
+        <p className={FF.empty}>{search || assignees.length ? 'No matching deals' : `No ${title.toLowerCase()} deals`}</p>
       ) : view === 'board' ? (
         <LeadsKanban
+          look="factFind"
           leads={boardLeads}
           colourMode={stage === 'settled' || stage === 'preapproved' ? 'overdue' : 'aging'}
           statuses={groupStatuses}
@@ -140,7 +143,7 @@ export function StageDashboard<T extends StageLead>({ stage, leads, loading, onO
           onDownloadDocs={onDownloadDocs}
         />
       ) : (
-        <Table>
+        <div className={`${FF.list} overflow-x-auto`}><Table>
           <TableHeader><TableRow>
             <TableHead>Client</TableHead><TableHead>Contact</TableHead><TableHead>Source / referrer</TableHead>
             <TableHead>Amount</TableHead><TableHead>Assignee</TableHead><TableHead>{stage === 'settled' ? 'Settlement date' : `${title} since`}</TableHead><TableHead className="w-10" />
@@ -156,7 +159,7 @@ export function StageDashboard<T extends StageLead>({ stage, leads, loading, onO
               <TableCell><ChevronRight className="h-4 w-4 text-muted-foreground" /></TableCell>
             </TableRow>
           ))}</TableBody>
-        </Table>
+        </Table></div>
       )}
     </section>
   );

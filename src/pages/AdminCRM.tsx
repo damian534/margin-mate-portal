@@ -6,7 +6,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useLeadStatuses } from '@/hooks/useLeadStatuses';
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { SAMPLE_LEADS_WITH_REFERRERS, SAMPLE_NOTES, SAMPLE_COMPANIES, SAMPLE_REFERRERS } from '@/lib/sample-data';
-import { sampleLeads, sampleLeadTasks, sampleOnboardingLeads } from '@/lib/leadSamples';
+import { sampleLeads, sampleLeadTasks, sampleOnboardingLeads, sampleStageLeads } from '@/lib/leadSamples';
 import { OnboardingBoard } from '@/components/OnboardingBoard';
 import { AppHeader } from '@/components/AppHeader';
 import { AppSideNav } from '@/components/AppSideNav';
@@ -218,7 +218,7 @@ export default function AdminCRM() {
   useEffect(() => {
     if (isPreviewMode) {
       // Sample mode shows made-up leads and follow-ups only; nothing is read from or written to the database.
-      setLeads([...(SAMPLE_LEADS_WITH_REFERRERS as Lead[]), ...(sampleLeads() as unknown as Lead[]), ...(sampleOnboardingLeads() as unknown as Lead[])]);
+      setLeads([...(SAMPLE_LEADS_WITH_REFERRERS as Lead[]), ...(sampleLeads() as unknown as Lead[]), ...(sampleOnboardingLeads() as unknown as Lead[]), ...(sampleStageLeads() as unknown as Lead[])]);
       setLeadTasks(sampleLeadTasks());
       setCompanies(SAMPLE_COMPANIES as Company[]);
       setReferrers(SAMPLE_REFERRERS as ReferrerProfileData[]);
@@ -746,8 +746,8 @@ export default function AdminCRM() {
         />
 
 
-      {/* The Leads and Onboarding dashboards share the fact-find look (paper, white cards, red accent); other dashboards keep their own. */}
-      <main data-testid="crm-main" className={`flex-1 min-w-0 px-4 sm:px-6 lg:px-8 xl:px-10 pt-4 pb-8 space-y-4 ${activeTab === 'leads' ? 'ff-paper leads-paper min-h-screen' : activeTab === 'onboarding' ? 'ff-paper min-h-screen' : ''}`}>
+      {/* Every CRM dashboard shares the fact-find look (paper, white cards, red accent) through the scoped tokens. */}
+      <main data-testid="crm-main" className={`flex-1 min-w-0 px-4 sm:px-6 lg:px-8 xl:px-10 pt-4 pb-8 space-y-4 ff-paper min-h-screen ${activeTab === 'onboarding' ? '' : 'leads-paper'}`}>
         {/* Monthly Pipeline KPIs */}
         {(() => {
           const now = new Date();
@@ -769,7 +769,7 @@ export default function AdminCRM() {
           ];
           return (
             <div>
-              <h1 className="text-xl font-semibold mb-3">Account Overview Dashboard</h1>
+              <p className="ff-eyebrow leading-4 mb-2">Account overview</p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 {items.map((s) => (
                   <PipelineKpiCard
@@ -1164,7 +1164,7 @@ export default function AdminCRM() {
 
           {(['wip'] as const).map(dashboard => (
           <TabsContent key={dashboard} value={dashboard} className="mt-4">
-            <h2 className="text-xl font-semibold mb-4">WIP</h2>
+            <header className="space-y-1 mb-4" data-testid="wip-header"><p className="ff-eyebrow">Pipeline</p><h2 className="text-2xl font-bold leading-tight">WIP</h2><p className="text-sm text-muted-foreground">Every deal in progress, by loan stage.</p></header>
             <div className="flex justify-end mb-3">
               <AddLeadDialog
                 leadSources={leadSources}

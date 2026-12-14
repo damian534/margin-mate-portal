@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { FF } from './ffLook';
+import { FF, FF_STAT } from './ffLook';
 
 const read = (path: string) => readFileSync(path, 'utf8');
 const board = read('src/components/OnboardingBoard.tsx');
@@ -20,6 +20,24 @@ describe('the Onboarding board and the Leads cards share one card look', () => {
   it('the Leads cards carry no initials circle, which the Onboarding cards do not have', () => {
     expect(read('src/components/LeadsPriorityList.tsx')).not.toContain('avatarTint');
     expect(leads).toContain('FF.card');
+  });
+  it('the stage dashboards (Parked, Lost, Pre-approved, Settled) and the WIP board build from the same look', () => {
+    const stage = read('src/components/StageDashboard.tsx'); const wip = read('src/components/WIPDashboard.tsx');
+    for (const name of ['pageTitle', 'count', 'search', 'searchIcon', 'viewGroup', 'viewButton', 'viewOn', 'viewOff', 'list', 'empty']) expect(stage, name).toContain(`FF.${name}`);
+    expect(stage).toContain('look="factFind"');
+    for (const name of ['search', 'searchIcon', 'viewGroup', 'viewButton', 'column', 'columnIdle', 'columnHead', 'columnTitle', 'count', 'card', 'cardTitle', 'cardFigures', 'chip', 'meta', 'bar', 'empty']) expect(wip, name).toContain(`FF.${name}`);
+    expect(wip).toContain('FF_AGING');
+    // No initials circle on WIP cards either.
+    expect(wip).not.toMatch(/first_name\?\.\[0\]/);
+  });
+  it('the figures cards at the top of the CRM are white cards with the red accent, not coloured blocks', () => {
+    const kpi = read('src/components/PipelineKpiCard.tsx');
+    for (const name of ['card', 'label', 'icon', 'number', 'note', 'foot']) expect(kpi).toContain(`FF_STAT.${name}`);
+    expect(kpi).not.toContain('bg-gradient');
+    expect(FF_STAT.card).toContain('ff-card');
+  });
+  it('every CRM dashboard sits on the paper surface', () => {
+    expect(read('src/pages/AdminCRM.tsx')).toMatch(/data-testid="crm-main" className=\{`[^`]*ff-paper min-h-screen/);
   });
   it('no card or list row shows the ID received / not received chip; it stays in the fact find detail only', () => {
     expect(board).not.toContain('IdIndicator');

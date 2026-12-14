@@ -186,9 +186,9 @@ export function ContactsManagement({ contacts, onRefresh, isPreviewMode, openCon
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-heading font-semibold">Contacts</h2>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <ContactsCsvImport brokerId={effectiveBrokerId} isPreviewMode={isPreviewMode} onImported={onRefresh} />
           <Dialog open={addOpen} onOpenChange={(v) => { setAddOpen(v); if (!v) resetForm(); }}>
           <DialogTrigger asChild>

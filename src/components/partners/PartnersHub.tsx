@@ -243,9 +243,9 @@ export function PartnersHub({ companies, referrers, contacts, leads, onOpenCompa
             />
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Tabs value={filter} onValueChange={(v) => setFilter(v as HealthFilter)}>
-            <TabsList>
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <Tabs value={filter} onValueChange={(v) => setFilter(v as HealthFilter)} className="max-w-full">
+            <TabsList className="h-auto max-w-full flex-wrap justify-start">
               <TabsTrigger value="all">All <Badge variant="secondary" className="ml-1.5">{companies.length}</Badge></TabsTrigger>
               <TabsTrigger value="hot" className="data-[state=active]:bg-green-500/10 data-[state=active]:text-green-700">Hot</TabsTrigger>
               <TabsTrigger value="warm" className="data-[state=active]:bg-amber-500/10 data-[state=active]:text-amber-700">Warm</TabsTrigger>

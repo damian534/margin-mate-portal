@@ -1,3 +1,4 @@
+import { FF, FF_AGING } from '@/lib/ffLook';
 import { DealFactFindBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
 import { getStatusDashboard, WIP_BOARD_OPTIONS } from '@/lib/crmDashboardGroups';
 import { LeadStatus } from '@/hooks/useLeadStatuses';
@@ -337,12 +338,12 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
       {/* Monthly KPIs are shown at the top of the CRM page */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-2">
         <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+          <Search className={FF.searchIcon} aria-hidden />
           <Input
             placeholder={`Search ${dashboard === 'onboarding' ? 'onboarding' : 'WIP'} by name, opportunity, or amount…`}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="pl-9 pr-9"
+            className={`${FF.search} pr-9`}
           />
           {search && (
             <button
@@ -356,13 +357,13 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
           )}
         </div>
         <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 sm:ml-auto min-w-0">
-        <div className="flex items-center border rounded-md">
-          <Button variant={view === 'list' ? 'secondary' : 'ghost'} size="sm" className="h-8 px-2" onClick={() => setView('list')} title="List view">
-            <List className="w-4 h-4" />
-          </Button>
-          <Button variant={view === 'kanban' ? 'secondary' : 'ghost'} size="sm" className="h-8 px-2" onClick={() => setView('kanban')} title="Board view">
-            <Columns className="w-4 h-4" />
-          </Button>
+        <div className={FF.viewGroup} role="group" aria-label="View">
+          <button type="button" className={`${FF.viewButton} ${view === 'list' ? FF.viewOn : FF.viewOff}`} aria-pressed={view === 'list'} onClick={() => setView('list')} title="List view">
+            <List className="w-3.5 h-3.5" aria-hidden /> List
+          </button>
+          <button type="button" className={`${FF.viewButton} ${view === 'kanban' ? FF.viewOn : FF.viewOff}`} aria-pressed={view === 'kanban'} onClick={() => setView('kanban')} title="Board view">
+            <Columns className="w-3.5 h-3.5" aria-hidden /> Board
+          </button>
         </div>
         <Button
           variant="ghost"
@@ -503,20 +504,19 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
                     if (leadId) reorderToEnd(leadId, stage.name);
                   }}
                 >
-                  <div className="flex items-center gap-2 mb-2">
-                    <div className="w-3 h-3 rounded-full" style={{ backgroundColor: stage.color }} />
-                    <h3 className="text-sm font-semibold">{stage.label}</h3>
+                  <div className="flex items-center gap-2 mb-2 border-b-2 border-foreground px-1 pb-2">
+                    <h3 className={FF.columnTitle}>{stage.label}</h3>
+                    <span className={FF.count}>{stageLeads.length}</span>
                     {stageTotal > 0 && (
-                      <span className="text-sm font-semibold tabular-nums text-foreground">
+                      <span className="text-xs font-semibold tabular-nums text-foreground">
                         ${stageTotal.toLocaleString()}
                       </span>
                     )}
-                     <span className="text-xs text-muted-foreground">({stageLeads.length})</span>
                      {!AGING_EXEMPT_STATUSES.has(stage.name) && (() => {
                        const stale = stageLeads.filter(l => getAgingLevel(l.stage_entered_at, stage)?.level === 'red').length;
                        return stale > 0 ? (
                          <span
-                           className="text-[10px] px-1.5 py-0.5 rounded-full bg-destructive/10 text-destructive font-semibold inline-flex items-center gap-1"
+                           className={`${FF.iconChip} ${FF.red}`}
                            title={`${stale} deal${stale === 1 ? '' : 's'} sitting too long in this stage`}
                          >
                            <span className="w-1.5 h-1.5 rounded-full bg-destructive" /> {stale} stale
@@ -525,12 +525,12 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
                      })()}
                    </div>
                   {stageLeads.length === 0 ? (
-                    <div className="border border-dashed rounded-lg p-4 text-center text-xs text-muted-foreground">
+                    <div className={FF.empty}>
                       Drop deals here
                     </div>
                   ) : (
-                    <Card>
-                      <CardContent className="p-0">
+                    <Card className="shadow-none overflow-hidden">
+                      <CardContent className="p-0 overflow-x-auto">
                         <Table>
                           <TableHeader>
                             <TableRow>
@@ -652,7 +652,8 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
             return (
               <div
                 key={stage.name}
-                className={`flex-shrink-0 flex flex-col transition-all ${isCollapsed ? 'w-10' : compact ? 'w-40' : 'w-56'}`}
+                data-testid="wip-column"
+                className={`flex-shrink-0 flex flex-col transition-all ${isCollapsed ? 'w-10' : compact ? 'w-48' : 'w-[272px]'}`}
                 onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
                 onDrop={(e) => {
                   e.preventDefault();
@@ -662,13 +663,12 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
               >
                 {isCollapsed ? (
                   <div
-                    className="flex flex-col items-center gap-2 cursor-pointer py-2 px-1 rounded-lg bg-muted/50 h-full"
+                    className="flex flex-col items-center gap-2 cursor-pointer py-2 px-1 rounded-lg border border-border bg-muted/40 h-full"
                     onClick={() => toggleCollapse(stage.name)}
                   >
                     <ChevronRight className="w-4 h-4 text-muted-foreground flex-shrink-0" />
-                    <div className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: stage.color }} />
-                    <span className="text-xs font-semibold [writing-mode:vertical-lr] rotate-180">{stage.label}</span>
-                    <span className="text-[10px] text-muted-foreground font-medium">{t.count}</span>
+                    <span className={FF.count}>{t.count}</span>
+                    <span className={`${FF.columnTitle} [writing-mode:vertical-lr] rotate-180`}>{stage.label}</span>
                     {t.volume > 0 && (
                       <span className="text-[10px] text-muted-foreground font-medium [writing-mode:vertical-lr] rotate-180">
                         ${(t.volume / 1000).toFixed(0)}k
@@ -676,21 +676,20 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
                     )}
                   </div>
                 ) : (
-                  <div className="flex flex-col rounded-lg border bg-muted/30 h-full">
+                  <div className={`${FF.column} ${FF.columnIdle} flex flex-col h-full`}>
                     <div
-                      className="p-3 border-b cursor-pointer group"
-                      style={{ borderTopColor: stage.color, borderTopWidth: 3 }}
+                      className="cursor-pointer group space-y-1"
                       onClick={() => toggleCollapse(stage.name)}
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className={FF.columnHead}>
                         <div className="flex items-center gap-1.5 min-w-0">
                           <ChevronDown className="w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground transition-colors shrink-0" />
-                          <h3 className="text-sm font-semibold leading-tight truncate">{stage.label}</h3>
+                          <h3 className={`${FF.columnTitle} truncate`}>{stage.label}</h3>
                         </div>
-                         <span className="text-xs px-2 py-0.5 rounded-full bg-background border shrink-0">{t.count}</span>
+                         <span className={`${FF.count} shrink-0 ml-auto`} data-testid="wip-count">{t.count}</span>
                          {staleCount > 0 && (
                            <span
-                             className="text-[10px] px-1.5 py-0.5 rounded-full bg-destructive/10 text-destructive font-semibold shrink-0 inline-flex items-center gap-1"
+                             className={`${FF.iconChip} ${FF.red} shrink-0`}
                              title={`${staleCount} deal${staleCount === 1 ? '' : 's'} sitting too long in this stage`}
                            >
                              <span className="w-1.5 h-1.5 rounded-full bg-destructive" /> {staleCount}
@@ -698,21 +697,21 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
                          )}
                        </div>
                       {t.volume > 0 && (
-                        <p className="text-xs text-muted-foreground mt-1">${t.volume.toLocaleString()}</p>
+                        <p className={`${FF.meta} px-1 tabular-nums`}>${t.volume.toLocaleString()}</p>
                       )}
                     </div>
                     {onAddInStage && (
                       <button
                         type="button"
                         onClick={(e) => { e.stopPropagation(); onAddInStage(stage.name); }}
-                        className="mx-2 mt-2 inline-flex items-center justify-center gap-1 py-1 rounded-md border border-dashed border-border text-[11px] font-medium text-muted-foreground hover:text-foreground hover:border-foreground/40 hover:bg-background/60 transition"
+                        className="inline-flex items-center justify-center gap-1 py-1 rounded-md border border-dashed border-border text-[11px] font-medium text-muted-foreground hover:text-foreground hover:border-foreground/40 hover:bg-background/60 transition"
                       >
                         <Plus className="w-3 h-3" /> Add card
                       </button>
                     )}
 
                     <ScrollArea className="flex-1 max-h-[calc(100vh-340px)]">
-                      <div className="p-2 space-y-2">
+                      <div className="space-y-2">
                         {stageLeads.map(lead => {
                           const docs = docsByLead?.get(lead.id);
                           const docsPct = docs && docs.requested > 0 ? Math.round((docs.completed / docs.requested) * 100) : null;
@@ -740,28 +739,26 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
                               onDragLeave={(e) => { e.stopPropagation(); setDragOverCard(prev => prev?.leadId === lead.id ? null : prev); }}
                               onDrop={(e) => reorderBeforeCard(e, lead, stage.name)}
                               onClick={() => onOpenLead(lead)}
-                              className={`w-full overflow-hidden cursor-grab active:cursor-grabbing hover:border-primary/40 transition-colors border ${aging ? AGING_CARD_CLASS[aging.level] : 'bg-card'} ${
-                                dragOverCard?.leadId === lead.id && dragOverCard.position === 'before' ? 'border-t-2 border-t-primary' : ''
+                              data-testid="wip-card"
+                              className={`${FF.card} !shadow-none w-full overflow-hidden cursor-grab active:cursor-grabbing transition-colors ${compact ? '!p-2' : ''} ${aging ? FF_AGING[aging.level] : ''} ${
+                                dragOverCard?.leadId === lead.id && dragOverCard.position === 'before' ? '!border-t-2 !border-t-primary' : ''
                               } ${
-                                dragOverCard?.leadId === lead.id && dragOverCard.position === 'after' ? 'border-b-2 border-b-primary' : ''
+                                dragOverCard?.leadId === lead.id && dragOverCard.position === 'after' ? '!border-b-2 !border-b-primary' : ''
                               }`}
                             >
-                              <CardContent className={compact ? "p-1.5 space-y-0.5" : "p-2 space-y-1"}>
+                              <CardContent className={compact ? "p-0 space-y-1.5" : "p-0 space-y-2"}>
                                 <div className="flex items-start gap-1.5">
-                                  <div className="w-5 h-5 rounded-full bg-primary/10 text-primary text-[9px] font-semibold flex items-center justify-center shrink-0">
-                                    {lead.first_name?.[0] || ''}{lead.last_name?.[0] || ''}
-                                  </div>
                                   <div className="flex-1 min-w-0">
                                      {hasOpportunity ? (
                                        <>
-                                         <p className="font-semibold text-[11px] leading-tight [overflow-wrap:anywhere] text-foreground" title={displayTitle}>{displayTitle}</p>
-                                         <p className="text-[10px] text-muted-foreground leading-tight truncate">{fullName}</p>
+                                         <p className={`${FF.cardTitle} [overflow-wrap:anywhere]`} title={displayTitle}>{displayTitle}</p>
+                                         <p className={`${FF.meta} truncate`}>{fullName}</p>
                                        </>
                                      ) : (
-                                       <p className="font-semibold text-[11px] leading-tight [overflow-wrap:anywhere]" title={fullName}>{fullName}</p>
+                                       <p className={`${FF.cardTitle} [overflow-wrap:anywhere]`} title={fullName}>{fullName}</p>
                                      )}
                                     {lead.loan_purpose && (
-                                      <p className="text-[9px] text-muted-foreground truncate">{lead.loan_purpose}</p>
+                                      <p className={`${FF.meta} truncate`}>{lead.loan_purpose}</p>
                                     )}
                                     <DealFactFindBadge leadId={lead.id} className="mt-1" />
                                   </div>
@@ -779,8 +776,8 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
                                    <AssigneeBadge userId={lead.assigned_to ?? null} />
                                   <DropdownMenu>
                                     <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-                                      <Button variant="ghost" size="icon" className="h-5 w-5 shrink-0 -mr-1" title="Move to stage">
-                                        <MoreVertical className="w-3 h-3" />
+                                      <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0 -mr-1 -mt-1 text-muted-foreground" title="Move to stage" aria-label="Move to stage">
+                                        <MoreVertical className="w-3.5 h-3.5" />
                                       </Button>
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent align="end" className="max-h-[60vh] overflow-y-auto bg-popover z-50">
@@ -818,17 +815,17 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
                                   </DropdownMenu>
                                 </div>
                                 {lead.loan_amount ? (
-                                  <p className="text-[11px] font-semibold tabular-nums leading-none text-muted-foreground">
+                                  <p className={`${FF.cardFigure} text-xs`}>
                                     ${lead.loan_amount.toLocaleString()}
                                   </p>
                                 ) : null}
                                 {lead.source && (
-                                  <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground inline-block">
+                                  <span className={`${FF.chip} ${FF.neutral}`}>
                                     {leadSources.find(s => s.name === lead.source)?.label || lead.source}
                                   </span>
                                 )}
                                 {lead.referral_partner_id && getReferrerName?.(lead.referral_partner_id) && (
-                                   <div className="text-[9px] text-muted-foreground flex items-center gap-1 pt-0.5 border-t border-border/40 min-w-0">
+                                   <div className={`${FF.meta} flex items-center gap-1 min-w-0`}>
                                      <Users className="w-3 h-3 shrink-0" />
                                      <span className="truncate min-w-0">
                                        {getReferrerName(lead.referral_partner_id)}
@@ -839,17 +836,17 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
                                   </div>
                                 )}
                                 {lead.referred_by_contact_id && getContactName?.(lead.referred_by_contact_id) && !lead.referral_partner_id && (
-                                  <div className="text-[9px] text-muted-foreground flex items-center gap-1 pt-0.5 border-t border-border/40">
+                                  <div className={`${FF.meta} flex items-center gap-1`}>
                                     <Users className="w-3 h-3 shrink-0" />
                                     <span className="truncate">Referred by {getContactName(lead.referred_by_contact_id)}</span>
                                   </div>
                                 )}
-                                <p className="text-[9px] text-muted-foreground/70 pt-0.5 border-t border-border/40">
+                                <p className={FF.meta}>
                                   {lead.created_at ? format(new Date(lead.created_at), 'dd MMM') : ''}
                                 </p>
                                 {docs && docs.requested > 0 && (
-                                  <div className="pt-0.5 border-t border-border/40 space-y-0.5">
-                                    <div className="flex items-center justify-between text-[9px]">
+                                  <div className="space-y-1">
+                                    <div className={FF.cardFigures}>
                                       <span className="text-muted-foreground flex items-center gap-1"><FileText className="w-3 h-3" /> Docs {docsPct}%</span>
                                       {docs.files.length > 0 && onDownloadDocs && (
                                         <button
@@ -862,7 +859,7 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
                                         </button>
                                       )}
                                     </div>
-                                    <div className="h-1 rounded-full bg-muted overflow-hidden">
+                                    <div className={FF.bar}>
                                       <div className="h-full bg-primary transition-all" style={{ width: `${docsPct}%` }} />
                                     </div>
                                   </div>
@@ -872,7 +869,7 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
                           );
                         })}
                         {stageLeads.length === 0 && (
-                          <p className="text-xs text-muted-foreground text-center py-4">Drop leads here</p>
+                          <p className={FF.empty}>Drop leads here</p>
                         )}
                       </div>
                     </ScrollArea>

@@ -1,40 +1,35 @@
 import { LucideIcon } from 'lucide-react';
+import { FF_STAT } from '@/lib/ffLook';
 
 interface Props {
   label: string;
   Icon: LucideIcon;
-  accent: string;
+  /** Kept for callers; every card now carries the same Margin red accent. */
+  accent?: string;
   volume: number;
   count: number;
   period?: string;
   compact?: boolean;
 }
 
-const TONES: Record<string, string> = {
-  primary: 'from-[hsl(var(--primary))] to-[hsl(var(--primary)/0.75)]',
-  info: 'from-[hsl(var(--info))] to-[hsl(var(--info)/0.75)]',
-  success: 'from-[hsl(var(--success))] to-[hsl(var(--success)/0.75)]',
-  warning: 'from-[hsl(var(--warning))] to-[hsl(var(--warning)/0.75)]',
-  accent: 'from-[hsl(var(--brand-black))] to-[hsl(var(--brand-black)/0.8)]',
-};
-
-export function PipelineKpiCard({ label, Icon, accent, volume, count, period = 'This Month', compact = false }: Props) {
+/** A figures card in the fact-find look: white card, small-caps label, red icon and underline. Same figures as before. */
+export function PipelineKpiCard({ label, Icon, volume, count, period = 'This Month', compact = false }: Props) {
   return (
-    <div className="rounded-2xl overflow-hidden border shadow-sm">
-      <div className={`bg-gradient-to-br ${TONES[accent] ?? TONES.primary} text-primary-foreground ${compact ? 'px-4 py-3' : 'px-5 pt-4 pb-6'}`}>
+    <div className={FF_STAT.card} data-testid="kpi-card">
+      <div className={compact ? 'px-4 py-3' : 'px-5 pt-4 pb-6'}>
         <div className="flex items-center justify-between">
-          <p className="text-sm font-semibold tracking-wide uppercase opacity-90">{label}</p>
-          <Icon className="w-4 h-4 opacity-80" />
+          <p className={FF_STAT.label}>{label}</p>
+          <Icon className={FF_STAT.icon} aria-hidden />
         </div>
-        <p className={`${compact ? 'mt-2 text-2xl' : 'mt-6 text-4xl'} font-semibold tabular-nums leading-none`}>
-          <span className={`${compact ? 'text-lg' : 'text-2xl'} align-top opacity-80`}>$</span>
+        <p className={`${FF_STAT.number} ${compact ? 'mt-2 text-2xl' : 'mt-6 text-4xl'}`}>
+          <span className={`${compact ? 'text-lg' : 'text-2xl'} align-top text-muted-foreground`}>$</span>
           {volume.toLocaleString()}
         </p>
-        <p className={`${compact ? 'mt-1.5 text-xs' : 'mt-3 text-sm'} opacity-90`}>
+        <p className={`${FF_STAT.note} ${compact ? 'mt-1.5' : 'mt-3'}`}>
           {count} {count === 1 ? 'Transaction' : 'Transactions'}
         </p>
       </div>
-      <div className={`bg-muted/60 px-5 ${compact ? 'py-1.5' : 'py-2.5'} text-center text-xs font-medium text-muted-foreground`}>
+      <div className={`${FF_STAT.foot} px-5 ${compact ? 'py-1.5' : 'py-2.5'} mb-[3px]`}>
         {period}
       </div>
     </div>

@@ -66,14 +66,14 @@ export default function Settlements() {
       <AppHeader />
       <div className="flex w-full items-start">
         <AppSideNav />
-      <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      <main className="ff-paper leads-paper min-h-screen flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-8 space-y-6">
         {/* Header */}
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-3xl font-heading font-bold">Settlements</h1>
             <p className="text-muted-foreground">Track and manage your settlement performance</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" onClick={exportCSV}>
               <Download className="w-4 h-4 mr-1" /> Export CSV
             </Button>
@@ -82,9 +82,9 @@ export default function Settlements() {
         </div>
 
         {/* View Toggle */}
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <Tabs value={viewMode} onValueChange={v => setViewMode(v as ViewMode)}>
-            <TabsList>
+            <TabsList className="h-auto max-w-full flex-wrap justify-start">
               <TabsTrigger value="deals">Deals View</TabsTrigger>
               <TabsTrigger value="performance">Performance View</TabsTrigger>
               <TabsTrigger value="activity">Activity</TabsTrigger>

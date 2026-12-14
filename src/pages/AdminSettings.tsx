@@ -73,7 +73,7 @@ export default function AdminSettings() {
       <AppHeader />
       <div className="flex w-full items-start">
         <AppSideNav />
-      <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      <main className="ff-paper leads-paper min-h-screen flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-8 space-y-6">
         <div>
           <h1 className="text-3xl font-heading font-bold flex items-center gap-2">
             <Settings2 className="w-7 h-7" /> Settings

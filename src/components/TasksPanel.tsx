@@ -372,7 +372,7 @@ export function TasksPanel({ leads, onOpenLead, onMoveLeadStage, onTasksChanged 
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-w-full">
           <AssigneeFilter value={assigneeFilter} onChange={setAssigneeFilter} className="w-44 h-8 text-xs" />
           {/* View toggle */}
           <div className="flex items-center border rounded-md">

@@ -100,12 +100,12 @@ export function EDMPlatform({ isPreviewMode }: { isPreviewMode: boolean }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-lg font-heading font-semibold">Email Campaigns</h2>
           <p className="text-xs text-muted-foreground">Broadcasts go to all your contacts and referral partners (excluding anyone opted out).</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" onClick={() => setSuppressionsOpen(true)}>
             <ShieldOff className="w-4 h-4 mr-2" /> Suppressions
           </Button>

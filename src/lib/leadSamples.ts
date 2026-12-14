@@ -50,3 +50,19 @@ export function sampleOnboardingLeads(now = Date.now()) {
     deal(9, 'Jules', 'Handover', 'sent_for_onboarding', 415_000, 2), deal(10, 'Kai', 'Starter', 'onboarding', null, 1),
   ];
 }
+
+/** Made-up deals for the WIP, Pre-approved, Settled, Parked and Lost dashboards in sample mode. Never saved. */
+export function sampleStageLeads(now = Date.now()) {
+  const deal = (n: number, first: string, last: string, status: string, wip: string | null, amount: number | null, daysAgo: number, patch: Record<string, unknown> = {}) => ({
+    ...BASE, id: `sample-lead-st-${n}`, first_name: first, last_name: `${last} (Sample)`, email: `sample.st${n}@example.com`, phone: `0400 000 1${String(n).padStart(2, '0')}`, loan_amount: amount, loan_purpose: 'Purchase — owner occupied', status, source: 'client_referral',
+    wip_status: wip, created_at: iso(now, daysAgo + 10), updated_at: iso(now, 1), stage_entered_at: iso(now, daysAgo), ...patch,
+  });
+  return [
+    deal(1, 'Lena', 'Research', 'in_progress', 'researching', 610_000, 1), deal(2, 'Milo', 'Proposal', 'in_progress', 'proposal_sent', 880_000, 5),
+    deal(3, 'Nora', 'Lodged', 'in_progress', 'lodged', 1_100_000, 9, { opportunity_name: 'Lodged family — refinance (Sample)' }), deal(4, 'Omar', 'Conditional', 'in_progress', 'conditional_approval', 540_000, 2),
+    deal(5, 'Priya', 'Preapproved', 'in_progress', 'preapproved', 760_000, 12), deal(6, 'Quinn', 'Preapproved', 'in_progress', 'preapproved', 495_000, 3),
+    deal(7, 'Rosa', 'Settled', 'in_progress', 'settled', 930_000, 20, { settled_date: day(now, -20) }), deal(8, 'Sam', 'Settled', 'in_progress', 'settled', 415_000, 40, { settled_date: day(now, -40) }),
+    deal(9, 'Tess', 'Parked', 'parked', null, 700_000, 15), deal(10, 'Uma', 'Parked', 'parked', null, null, 30),
+    deal(11, 'Vic', 'Lost', 'lost', null, 350_000, 25), deal(12, 'Wren', 'Lost', 'lost', null, 520_000, 60),
+  ];
+}

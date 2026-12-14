@@ -16,7 +16,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { HorizontalScrollWithTopBar } from '@/components/HorizontalScrollWithTopBar';
 import { hasOverdueTask } from '@/lib/dealTaskUrgency';
 import { avatarTint } from '@/lib/avatarTint';
-import { FF } from '@/lib/ffLook';
+import { FF, FF_AGING } from '@/lib/ffLook';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 interface Lead {
@@ -380,7 +380,7 @@ export function LeadsKanban({ leads, statuses, moveStatuses, persistKeyPrefix = 
                               key={lead.id}
                               data-testid="lead-card"
                               {...dragProps}
-                              className={`${FF.card} cursor-grab active:cursor-grabbing ${compact ? '!p-2 !space-y-1.5' : ''} ${overdue ? '!bg-destructive/10 !border-destructive/50' : aging ? AGING_CARD_CLASS[aging.level] : ''} ${
+                              className={`${FF.card} cursor-grab active:cursor-grabbing ${compact ? '!p-2 !space-y-1.5' : ''} ${overdue ? '!bg-destructive/10 !border-destructive/50' : aging ? FF_AGING[aging.level] : ''} ${
                                 dragOverCard?.leadId === lead.id && dragOverCard.position === 'before' ? '!border-t-2 !border-t-primary' : ''
                               } ${
                                 dragOverCard?.leadId === lead.id && dragOverCard.position === 'after' ? '!border-b-2 !border-b-primary' : ''

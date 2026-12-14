@@ -1,7 +1,7 @@
 /**
- * The Fact Finds card look, as the exact class strings the Fact Finds list rows and board cards use.
- * Other dashboards that must look the same (Leads) build their cards from these; ffLook.test.ts fails
- * if the Fact Finds screens stop using any of them, so the two cannot drift apart unnoticed.
+ * The fact-find card look, as the exact class strings the Onboarding board (the former Fact Finds board) uses.
+ * Every other dashboard builds its rows, cards, columns, search box and view switch from these; ffLook.test.ts
+ * fails if the Onboarding board stops using any of them, so the dashboards cannot drift apart unnoticed.
  */
 export const FF = {
   /** One white card holding ruled rows. */
@@ -44,4 +44,25 @@ export const FF = {
   cardFigure: 'font-medium tabular-nums',
   cardSelect: 'h-9 text-xs',
   empty: 'rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground',
+  /** Page heading, search box and the view switch. */
+  pageTitle: 'text-2xl font-bold leading-tight',
+  pageLead: 'text-sm text-muted-foreground',
+  search: 'h-11 pl-9',
+  searchIcon: 'w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground',
+  viewGroup: 'inline-flex rounded-lg border border-border bg-card p-0.5',
+  viewButton: 'inline-flex h-10 sm:h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+  viewOn: 'bg-primary text-primary-foreground',
+  viewOff: 'text-muted-foreground hover:bg-muted',
+} as const;
+
+/** Stage-age tints on a card in this look. The card's white background is set by a plain class, so the tints are forced. */
+export const FF_AGING = { green: '!bg-success/10 !border-success/40', amber: '!bg-warning/15 !border-warning/50', red: '!bg-destructive/10 !border-destructive/50' } as const;
+/** The figures card at the top of the CRM: a white card with the red underline of a count tile. */
+export const FF_STAT = {
+  card: 'ff-card overflow-hidden shadow-[inset_0_-3px_0_hsl(var(--primary))]',
+  label: 'ff-eyebrow leading-4',
+  icon: 'w-4 h-4 text-primary',
+  number: 'ff-head font-bold tabular-nums leading-none text-foreground',
+  note: 'text-xs text-muted-foreground',
+  foot: 'border-t border-border text-center text-[11px] leading-4 font-medium text-muted-foreground',
 } as const;

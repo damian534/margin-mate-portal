@@ -196,7 +196,7 @@ export default function Workflows() {
 
   return (
     <div className="min-h-screen bg-background"><AppHeader /><div className="flex"><div className="hidden lg:block"><AppSideNav /></div>
-      <main className="min-w-0 flex-1 p-4 md:p-8 space-y-6">
+      <main className="ff-paper leads-paper min-h-screen min-w-0 flex-1 p-4 md:p-8 space-y-6">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div><h1 className="text-2xl font-semibold flex items-center gap-2"><Workflow className="w-6 h-6 text-primary" />Workflows</h1>
             <p className="text-sm text-muted-foreground mt-1">Automatic email follow-up for leads. Nothing is sent until a workflow is switched on.</p></div>
