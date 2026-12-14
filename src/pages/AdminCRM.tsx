@@ -8,6 +8,7 @@ import { usePersistedState } from '@/hooks/usePersistedState';
 import { SAMPLE_LEADS_WITH_REFERRERS, SAMPLE_NOTES, SAMPLE_COMPANIES, SAMPLE_REFERRERS } from '@/lib/sample-data';
 import { sampleLeads, sampleLeadTasks, sampleOnboardingLeads, sampleStageLeads } from '@/lib/leadSamples';
 import { OnboardingBoard } from '@/components/OnboardingBoard';
+import { deleteLeadRecords } from '@/lib/deleteLead';
 import { AppHeader } from '@/components/AppHeader';
 import { AppSideNav } from '@/components/AppSideNav';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -691,11 +692,8 @@ export default function AdminCRM() {
       setSelectedLead(null);
       return;
     }
-    // Delete related notes and tasks first
-    await supabase.from('notes').delete().eq('lead_id', leadId);
-    await supabase.from('tasks').delete().eq('lead_id', leadId);
-    const { error } = await supabase.from('leads').delete().eq('id', leadId);
-    if (error) {
+    // The same deletion the Onboarding delete options use: notes and tasks first, then the lead.
+    try { await deleteLeadRecords(leadId); } catch (error) {
       toast.error('Failed to delete lead');
       console.error(error);
       return;
@@ -1147,6 +1145,7 @@ export default function AdminCRM() {
               onOpenDeal={deal => openLead(deal as Lead)}
               onMoveDeal={updateWipStatus}
               onDealsChanged={() => { if (!isPreviewMode) return fetchLeads(); }}
+              onDealDeleted={dealId => setLeads(prev => prev.filter(l => l.id !== dealId))}
               tasksByLead={tasksByLead}
               docsByLead={docsByLead}
               addDeal={<AddLeadDialog

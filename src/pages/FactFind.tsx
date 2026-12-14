@@ -12,7 +12,8 @@ import { purposeLabel } from '../../supabase/functions/_shared/factFindDocuments
 import { AddCoApplicant, CombinedPosition, FactFindApplicantPanel, FactFindStatusBadge, factFindOverview, useFactFindAutoRefresh } from '@/components/standalone-fact-find/FactFindApplicantPanel';
 import { Pipeline } from '@/components/standalone-fact-find/FactFindLook';
 import { FactFindStateBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
-import { DeleteFactFindDialog, StagePanel, deleteFactFind, saveStage } from '@/components/standalone-fact-find/FactFindStage';
+import { StagePanel, saveStage } from '@/components/standalone-fact-find/FactFindStage';
+import { useDeleteChoice } from '@/components/standalone-fact-find/DeleteChoice';
 import { RequestPanel, saveRequest, type RequestResult } from '@/components/standalone-fact-find/FactFindRequest';
 import { applyRequest, requestToast, requestedLabels, type Selections } from '@/lib/factFindRequest';
 import { ConnectEmailComposer } from '@/components/ConnectEmailComposer';
@@ -40,7 +41,6 @@ export default function FactFind() {
   const { effectiveBrokerId, isPreviewMode } = useAuth(); const queryClient = useQueryClient(); const navigate = useNavigate(); const [params] = useSearchParams();
   const [items, setItems] = useState<FactFindRow[]>([]);
   const [busy] = useState(false); const [loading, setLoading] = useState(true);
-  const [deleting, setDeleting] = useState<FactFindRow | null>(null); const [removing, setRemoving] = useState(false);
   const [emailing, setEmailing] = useState<ConnectEmailKind | null>(null);
   const selected = params.get('id') ?? undefined;
   const board = `/admin?tab=onboarding${isPreviewMode ? '&preview=true' : ''}`; const toBoard = () => navigate(board);
@@ -82,17 +82,14 @@ export default function FactFind() {
       refreshDeals(); await load(true); return saved;
     } catch (e) { toast.error((e as Error).message); await load(true); return null; }
   };
-  const confirmDelete = async (find: FactFindRow) => {
-    const name = findName(find); const done = () => { setItems(list => list.filter(item => item.id !== find.id)); setDeleting(null); toBoard(); };
-    if (isPreviewMode) { done(); toast.success(`Fact find for ${name} deleted`, { description: 'Sample mode — nothing was saved.' }); return; }
-    setRemoving(true);
-    try {
-      const result = await deleteFactFind(find); done(); refreshDeals();
-      toast.success(`Fact find for ${name} deleted`, { description: `The client and deal were kept.${result?.files_left ? ' Some stored files could not be cleared and are no longer reachable.' : ''}` });
-      await load(true);
-    } catch (e) { toast.error(`${(e as Error).message || 'Could not delete this fact find.'} Nothing was deleted.`); }
-    finally { setRemoving(false); }
-  };
+  /** The same three-option delete dialog as the board's bins. Anything deleted returns to the Onboarding board. */
+  const deletion = useDeleteChoice({ sample: isPreviewMode, onDeleted: async (find, outcome) => {
+    if (!outcome.factFindDeleted && !outcome.leadDeleted) { await load(true); return; }
+    setItems(list => list.filter(item => item.id !== find.id));
+    if (!isPreviewMode) refreshDeals();
+    // Sample mode saves nothing, so the board is told what to leave out.
+    navigate(board, isPreviewMode ? { state: { sampleDeleted: { findId: find.id, lead: outcome.leadDeleted } } } : undefined);
+  } });
 
   // The merged Onboarding board replaced the separate Fact Finds list.
   if (!selected) return <Navigate to={board} replace />;
@@ -123,13 +120,13 @@ export default function FactFind() {
             note={emailing === 'document_request' && others ? `This email lists ${primary?.name ?? 'the main applicant'}’s documents and carries their link. Co-applicants upload through their own link.` : undefined}
             sample={isPreviewMode ? { clientEmail: primary?.email || 'sample.client@example.com', firstName: (primary?.name ?? '').split(' ')[0], brokerName: 'Sample Broker', linkAvailable: linkState(primary?.fact_find_links).state === 'active' } : null}
             onSent={() => void load(true)} />; })()}
-        <section className="ff-card p-5 space-y-3" aria-label="Delete fact find">
-          <h2 className="text-lg font-semibold">Delete this fact find</h2>
-          <p className="text-sm text-muted-foreground">Removes the fact find and its document checklist items for good. The client and deal record are kept.</p>
-          <Button variant="outline" className="h-11 sm:h-10 gap-2 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive" data-testid="delete-fact-find" disabled={busy || removing} onClick={() => setDeleting(current)}><Trash2 className="w-4 h-4" />Delete fact find</Button>
+        <section className="ff-card p-5 space-y-3" aria-label="Delete">
+          <h2 className="text-lg font-semibold">Delete</h2>
+          <p className="text-sm text-muted-foreground">Delete the fact find only, the lead only, or both. You choose on the next step and see exactly what is removed and kept before anything is deleted.</p>
+          <Button variant="outline" className="h-11 sm:h-10 gap-2 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive" data-testid="delete-fact-find" disabled={busy || deletion.busy} onClick={() => deletion.ask(current)}><Trash2 className="w-4 h-4" />Delete…</Button>
         </section>
       </>}
     </div>
-    <DeleteFactFindDialog find={deleting} busy={removing} onCancel={() => setDeleting(null)} onConfirm={find => void confirmDelete(find)} />
+    {deletion.dialog}
   </main></div></div>;
 }

@@ -1,10 +1,9 @@
-import { ArrowRight, Loader2, Trash2 } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { factFindCall } from '@/lib/factFindApi';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
-import { JOURNEY_LABEL, JOURNEY_STAGES, deletionSummary, derivedStage, findName, journeyStage, nextStage, type FactFindRow, type JourneyStage } from '@/lib/factFindBroker';
+import { JOURNEY_LABEL, JOURNEY_STAGES, derivedStage, findName, journeyStage, nextStage, type FactFindRow, type JourneyStage } from '@/lib/factFindBroker';
 
 /** Saves a manual stage move through the database function, which checks access and writes the audit entries. Sends nothing to the client. */
 export async function saveStage(find: FactFindRow, to: JourneyStage) {
@@ -41,25 +40,4 @@ export function StagePanel({ find, onMove, disabled }: { find: FactFindRow; onMo
     </div>
     <p className="text-xs text-muted-foreground">Moving a stage is recorded in the audit trail and on the deal’s timeline. Nothing is sent to the client and no workflow is started. When a client signs, the fact find lands at Fact find completed for your review; use Request documents below to choose what to ask for. Reaching Documents requested also moves the deal to Pending Documents on the Onboarding board when it is still in an earlier Onboarding column; moving back never moves the deal.</p>
   </section>;
-}
-
-/** Confirmation that names the client and spells out what goes and what stays. */
-export function DeleteFactFindDialog({ find, busy, onCancel, onConfirm }: { find: FactFindRow | null; busy: boolean; onCancel: () => void; onConfirm: (find: FactFindRow) => void }) {
-  const summary = find ? deletionSummary(find) : null; const name = find ? findName(find) : '';
-  return <AlertDialog open={!!find} onOpenChange={open => { if (!open && !busy) onCancel(); }}>
-    <AlertDialogContent className="ff-paper sm:max-w-md" data-testid="delete-fact-find-dialog">
-      <AlertDialogHeader><AlertDialogTitle>Delete the fact find for {name}?</AlertDialogTitle>
-        <AlertDialogDescription asChild><div className="space-y-3 text-sm text-muted-foreground">
-          <p><span className="font-semibold text-destructive">This cannot be undone.</span> Deleting removes {name}’s fact find and its document checklist items for good:</p>
-          <ul className="list-disc pl-5 space-y-1" data-testid="delete-removes">
-            <li>answers, consent and signature records for {summary?.applicants ?? 0} applicant{summary?.applicants === 1 ? '' : 's'}</li>
-            <li>{summary?.links ?? 0} personal link{summary?.links === 1 ? '' : 's'} — any link already sent stops working</li>
-            <li>{summary?.items ?? 0} document checklist item{summary?.items === 1 ? '' : 's'}{summary?.files ? `, including ${summary.files} uploaded file${summary.files === 1 ? '' : 's'}` : ''}</li>
-          </ul>
-          <p data-testid="delete-keeps">The client and deal record for {name} are <span className="font-semibold text-foreground">not</span> deleted. Their contact details, notes, tasks and other deal documents stay as they are.</p>
-        </div></AlertDialogDescription></AlertDialogHeader>
-      <AlertDialogFooter className="gap-2"><Button variant="ghost" className="h-11 sm:h-10" disabled={busy} onClick={onCancel}>Cancel</Button>
-        <Button variant="destructive" className="h-11 sm:h-10 gap-2" disabled={busy || !find} data-testid="confirm-delete-fact-find" onClick={() => { if (find) onConfirm(find); }}>{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}Delete fact find</Button></AlertDialogFooter>
-    </AlertDialogContent>
-  </AlertDialog>;
 }
