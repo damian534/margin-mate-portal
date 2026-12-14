@@ -3,7 +3,9 @@ import { useMemo, useState } from 'react';
 import { LeadStatus } from '@/hooks/useLeadStatuses';
 import { SmsComposeDialog } from '@/components/lead/SmsComposeDialog';
 import { hasOverdueTask } from '@/lib/dealTaskUrgency';
-import { avatarTint } from '@/lib/avatarTint';
+import { FF } from '@/lib/ffLook';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { format, isToday, differenceInCalendarDays, differenceInMinutes, differenceInHours, differenceInDays } from 'date-fns';
 import {
   ChevronRight,
@@ -111,10 +113,6 @@ function timeAgo(iso: string): string {
   return format(d, 'd MMM');
 }
 
-function initials(lead: Lead): string {
-  return `${lead.first_name?.[0] ?? ''}${lead.last_name?.[0] ?? ''}`.toUpperCase() || '?';
-}
-
 function telHref(phone: string | null): string | null {
   if (!phone) return null;
   const cleaned = phone.replace(/[^\d+]/g, '');
@@ -136,49 +134,35 @@ function followUpChip(bucket: Bucket, due: Date | null): { text: string; classNa
   if (!due || bucket === 'closed' || bucket === 'new' || bucket === 'none') return null;
   if (bucket === 'overdue') {
     const days = differenceInCalendarDays(new Date(), due);
-    return {
-      text: days <= 0 ? 'Follow-up overdue' : `Overdue by ${days}d`,
-      className: 'bg-destructive/10 text-destructive',
-    };
+    return { text: days <= 0 ? 'Follow-up overdue' : `Overdue by ${days}d`, className: FF.red };
   }
-  if (bucket === 'today') {
-    return { text: 'Follow up today', className: 'bg-warning/10 text-warning' };
-  }
+  if (bucket === 'today') return { text: 'Follow up today', className: FF.amber };
   const days = differenceInCalendarDays(due, new Date());
-  return {
-    text: days <= 1 ? 'Follow up tomorrow' : `Follow up ${format(due, 'd MMM')}`,
-    className: 'bg-info/10 text-info',
-  };
+  return { text: days <= 1 ? 'Follow up tomorrow' : `Follow up ${format(due, 'd MMM')}`, className: FF.neutral };
 }
 
+/** Call, text and email, as the same small icon buttons the Fact Finds rows use. */
 function QuickActions({ lead, onSms }: { lead: Lead; onSms: (lead: Lead) => void }) {
   const tel = telHref(lead.phone);
   const email = lead.email ? `mailto:${lead.email}` : null;
   if (!tel && !lead.phone && !email) return null;
-  const btn =
-    'w-9 h-9 rounded-full flex items-center justify-center border border-border/60 bg-card text-muted-foreground hover:text-foreground hover:border-foreground/25 hover:bg-muted/50 transition-colors';
+  const btn = `${FF.iconButton} hover:text-foreground`;
   return (
-    <div className="flex items-center gap-1.5 shrink-0" onClick={e => e.stopPropagation()}>
+    <div className="hidden sm:flex items-center gap-1.5 shrink-0">
       {tel && (
-        <a href={tel} aria-label={`Call ${lead.first_name}`} title="Call" className={btn}>
-          <Phone className="w-4 h-4" strokeWidth={2} />
-        </a>
+        <Button asChild variant="ghost" size="icon" className={btn}>
+          <a href={tel} aria-label={`Call ${lead.first_name}`} title="Call"><Phone className="w-3.5 h-3.5" /></a>
+        </Button>
       )}
       {lead.phone && (
-        <button
-          type="button"
-          onClick={() => onSms(lead)}
-          aria-label={`Text ${lead.first_name}`}
-          title="Text"
-          className={btn}
-        >
-          <MessageSquare className="w-4 h-4" strokeWidth={2} />
-        </button>
+        <Button type="button" variant="ghost" size="icon" className={btn} onClick={() => onSms(lead)} aria-label={`Text ${lead.first_name}`} title="Text">
+          <MessageSquare className="w-3.5 h-3.5" />
+        </Button>
       )}
       {email && (
-        <a href={email} aria-label={`Email ${lead.first_name}`} title="Email" className={btn}>
-          <Mail className="w-4 h-4" strokeWidth={2} />
-        </a>
+        <Button asChild variant="ghost" size="icon" className={btn}>
+          <a href={email} aria-label={`Email ${lead.first_name}`} title="Email"><Mail className="w-3.5 h-3.5" /></a>
+        </Button>
       )}
     </div>
   );
@@ -209,64 +193,31 @@ function LeadRow({
   const chip = followUpChip(bucket, due);
   const isNew = bucket === 'new';
   const overdue = hasOverdueTask(tasksByLead?.get(lead.id));
+  const name = lead.opportunity_name?.trim() || `${lead.first_name} ${lead.last_name}`;
+  const meta = [referrer ? `via ${referrer}` : sourceLabel, lead.loan_amount ? `$${lead.loan_amount.toLocaleString()}` : null, status?.label, timeAgo(lead.created_at)].filter(Boolean).join(' · ');
 
+  // The whole row opens the lead, as before; the name is the keyboard target, as on a Fact Finds row.
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => onOpenLead(lead)}
-      onKeyDown={e => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onOpenLead(lead);
-        }
-      }}
-      className={`w-full text-left flex items-center gap-3.5 px-4 sm:px-5 py-3.5 ${overdue ? 'bg-destructive/10 hover:bg-destructive/15' : 'hover:bg-muted/40 active:bg-muted/60'} transition-colors cursor-pointer group`}
-    >
-      <span className={`w-11 h-11 rounded-full flex items-center justify-center text-[13px] font-semibold shrink-0 ${avatarTint(`${lead.first_name} ${lead.last_name ?? ''}`)}`}>
-        {initials(lead)}
-      </span>
-
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <p className="text-[15px] font-semibold tracking-tight truncate">
-            {lead.opportunity_name?.trim() || `${lead.first_name} ${lead.last_name}`}
-          </p>
-          {isNew && (
-            <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-primary/10 text-primary text-[10px] font-bold tracking-wide shrink-0">
-              NEW
-            </span>
-          )}
-          <DealFactFindBadge leadId={lead.id} className="shrink-0" />
+    <article data-testid="lead-row" onClick={() => onOpenLead(lead)} className={`${FF.row} cursor-pointer ${overdue ? 'bg-destructive/10' : ''}`}>
+      <div className={FF.rowHead}>
+        <div className={FF.rowMain}>
+          <h3 className={FF.rowTitle}>
+            <button type="button" className={FF.rowTitleButton} onClick={e => { e.stopPropagation(); onOpenLead(lead); }}>{name}</button>
+          </h3>
+          {isNew && <span className={`${FF.chip} ${FF.red}`}>New</span>}
+          {chip && <span className={`${FF.iconChip} ${chip.className}`}><AlarmClock className="w-3 h-3" aria-hidden />{chip.text}</span>}
+          <DealFactFindBadge leadId={lead.id} className="shrink-0 !px-2 !text-[11px]" />
+          <span className={`${FF.meta} inline-flex min-w-0 items-center gap-1`} data-testid="lead-row-meta">
+            {(sourceLabel || referrer) && <SourceIcon className="w-3 h-3 shrink-0" aria-hidden />}
+            <span className="min-w-0 break-words">{meta}</span>
+          </span>
         </div>
-        <p className="text-[13px] text-muted-foreground truncate mt-0.5 flex items-center gap-1.5">
-          {(sourceLabel || referrer) && <SourceIcon className="w-3.5 h-3.5 shrink-0 opacity-70" />}
-          <span className="truncate">
-            {[
-              referrer ? `via ${referrer}` : sourceLabel,
-              lead.loan_amount ? `$${lead.loan_amount.toLocaleString()}` : null,
-              status?.label,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </span>
-        </p>
-        {chip && (
-          <span className={`inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold ${chip.className}`}>
-            <AlarmClock className="w-3 h-3" strokeWidth={2.4} />
-            {chip.text}
-          </span>
-        )}
-      </div>
-
-      <div className="flex flex-col items-end gap-1.5 shrink-0">
-        <span className="text-[11px] text-muted-foreground/70 tabular-nums">{timeAgo(lead.created_at)}</span>
-        <div className="hidden sm:flex">
+        <div className={FF.rowActions} onClick={e => e.stopPropagation()}>
           <QuickActions lead={lead} onSms={onSms} />
+          <Button variant="outline" size="sm" className={FF.openButton} onClick={() => onOpenLead(lead)}>Open<ChevronRight className="w-3.5 h-3.5" /></Button>
         </div>
       </div>
-      <ChevronRight className="w-4 h-4 text-muted-foreground/40 group-hover:text-foreground group-hover:translate-x-0.5 transition-all shrink-0" />
-    </div>
+    </article>
   );
 }
 
@@ -274,12 +225,12 @@ const SECTIONS: Record<
   Bucket,
   { title: string; Icon: typeof AlarmClock; iconClass: string; collapsible: boolean; defaultOpen: boolean }
 > = {
-  overdue: { title: 'Overdue follow-ups', Icon: AlarmClock, iconClass: 'bg-destructive/10 text-destructive', collapsible: false, defaultOpen: true },
-  today: { title: 'Due today', Icon: CalendarClock, iconClass: 'bg-warning/10 text-warning', collapsible: false, defaultOpen: true },
-  new: { title: 'New leads', Icon: Sparkles, iconClass: 'bg-primary/10 text-primary', collapsible: false, defaultOpen: true },
-  upcoming: { title: 'Coming up', Icon: CalendarPlus, iconClass: 'bg-info/10 text-info', collapsible: false, defaultOpen: true },
-  none: { title: 'No follow-up set', Icon: Inbox, iconClass: 'bg-muted text-muted-foreground', collapsible: true, defaultOpen: false },
-  closed: { title: 'Settled & closed', Icon: CheckCircle2, iconClass: 'bg-success/10 text-success', collapsible: true, defaultOpen: false },
+  overdue: { title: 'Overdue follow-ups', Icon: AlarmClock, iconClass: 'text-destructive', collapsible: false, defaultOpen: true },
+  today: { title: 'Due today', Icon: CalendarClock, iconClass: 'text-warning', collapsible: false, defaultOpen: true },
+  new: { title: 'New leads', Icon: Sparkles, iconClass: 'text-primary', collapsible: false, defaultOpen: true },
+  upcoming: { title: 'Coming up', Icon: CalendarPlus, iconClass: 'text-muted-foreground', collapsible: false, defaultOpen: true },
+  none: { title: 'No follow-up set', Icon: Inbox, iconClass: 'text-muted-foreground', collapsible: true, defaultOpen: false },
+  closed: { title: 'Settled & closed', Icon: CheckCircle2, iconClass: 'text-success', collapsible: true, defaultOpen: false },
 };
 
 const SECTION_ORDER: Bucket[] = ['overdue', 'today', 'new', 'upcoming', 'none', 'closed'];
@@ -338,74 +289,53 @@ export function LeadsPriorityList({ leads, statuses, leadSources = [], getReferr
   const visibleSections = SECTION_ORDER.filter(b => (filter === 'all' ? true : b === filter) && bucketed.get(b)!.length > 0);
 
   return (
-    <div className="max-w-3xl pt-6 pb-16">
+    <div className="max-w-5xl space-y-6 pt-2 pb-16" data-testid="leads-priority">
       {/* Header */}
-      <div className="px-1">
-        <h2 className="text-[28px] sm:text-[32px] font-semibold tracking-tight leading-tight">
-          {userName ? `${userName}'s leads` : 'Leads'}
-        </h2>
-        <p className="text-[15px] text-muted-foreground mt-1.5">
+      <header className="space-y-2">
+        <p className="ff-eyebrow">Pipeline</p>
+        <h2 className="text-3xl font-bold">{userName ? `${userName}'s leads` : 'Leads'}</h2>
+        <p className="text-sm text-muted-foreground">
           {totalActive === 0
             ? 'No active leads right now.'
             : counts.overdue > 0
               ? `${totalActive} active · ${counts.overdue} ${counts.overdue === 1 ? 'follow-up' : 'follow-ups'} overdue`
               : `${totalActive} active · you're on top of your follow-ups`}
         </p>
-      </div>
+      </header>
 
-      {/* Search */}
-      <div className="mt-5 relative">
-        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground/50" />
-        <input
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          placeholder="Search name, phone, email…"
-          className="w-full h-11 pl-10 pr-4 rounded-2xl border border-border/70 bg-card text-sm placeholder:text-muted-foreground/60 outline-none focus:ring-2 focus:ring-ring/30 transition-shadow shadow-[0_1px_2px_hsl(var(--foreground)/0.04)]"
-        />
-      </div>
-
-      {/* Filter pills */}
-      <div className="mt-3.5 flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
+      {/* Filter tiles */}
+      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2" role="group" aria-label="Filter by follow-up">
         {filters.map(f => (
-          <button
-            key={f.key}
-            type="button"
-            onClick={() => setFilter(f.key)}
-            className={`inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full text-[13px] font-medium whitespace-nowrap transition-all border ${
-              filter === f.key
-                ? 'bg-foreground text-background border-foreground'
-                : 'bg-card text-muted-foreground border-border/70 hover:text-foreground hover:border-foreground/25'
-            }`}
-          >
-            {f.label}
-            <span className={`tabular-nums text-[11px] ${filter === f.key ? 'opacity-70' : 'opacity-50'}`}>{f.count}</span>
+          <button key={f.key} type="button" aria-pressed={filter === f.key} data-testid={`lead-count-${f.key}`} onClick={() => setFilter(f.key)}
+            className={`${FF.tile} ${filter === f.key ? FF.tileOn : FF.tileOff}`}>
+            <span className={FF.tileNumber}>{f.count}</span>
+            <span className={FF.tileLabel}>{f.label}</span>
           </button>
         ))}
       </div>
 
+      {/* Search */}
+      <div className="relative">
+        <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
+        <Input className="h-11 pl-9" aria-label="Search name, phone or email" placeholder="Search name, phone, email…" value={query} onChange={e => setQuery(e.target.value)} />
+      </div>
+
       {/* Sections */}
-      <div className="mt-5 space-y-4">
+      <div className="space-y-3">
         {visibleSections.map(bucket => {
           const meta = SECTIONS[bucket];
           const sectionLeads = bucketed.get(bucket)!;
           const open = !meta.collapsible || (openSections[bucket] ?? meta.defaultOpen);
           return (
-            <div
-              key={bucket}
-              className="rounded-3xl border border-border/70 bg-card shadow-[0_1px_2px_hsl(var(--foreground)/0.04),0_8px_24px_-12px_hsl(var(--foreground)/0.08)] overflow-hidden"
-            >
+            <section key={bucket} aria-label={meta.title} className={`${FF.list} overflow-hidden`}>
               <button
                 type="button"
                 onClick={() => meta.collapsible && setOpenSections(s => ({ ...s, [bucket]: !open }))}
-                className={`w-full flex items-center gap-3 px-4 sm:px-5 py-3.5 ${meta.collapsible ? 'hover:bg-muted/30 transition-colors' : 'cursor-default'}`}
+                className={`w-full flex items-center gap-2 px-3 py-2.5 sm:px-4 text-left ${meta.collapsible ? 'hover:bg-muted transition-colors' : 'cursor-default'}`}
               >
-                <span className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${meta.iconClass}`}>
-                  <meta.Icon className="w-4 h-4" strokeWidth={2.2} />
-                </span>
-                <span className="text-[13px] font-semibold uppercase tracking-[0.08em] text-muted-foreground flex-1 text-left">
-                  {meta.title}
-                </span>
-                <span className="text-xs text-muted-foreground/70 tabular-nums">{sectionLeads.length}</span>
+                <meta.Icon className={`w-3.5 h-3.5 shrink-0 ${meta.iconClass}`} aria-hidden />
+                <span className={`${FF.columnTitle} flex-1`}>{meta.title}</span>
+                <span className={FF.count}>{sectionLeads.length}</span>
                 {meta.collapsible &&
                   (open ? (
                     <ChevronDown className="w-4 h-4 text-muted-foreground" />
@@ -413,43 +343,31 @@ export function LeadsPriorityList({ leads, statuses, leadSources = [], getReferr
                     <ChevronRight className="w-4 h-4 text-muted-foreground" />
                   ))}
               </button>
-              {open && (
-                <div className="divide-y divide-border/50 border-t border-border/50">
-                  {sectionLeads.map(lead => (
-                    <LeadRow
-                      key={lead.id}
-                      lead={lead}
-                      bucket={bucket}
-                      status={statusByName.get(lead.status)}
-                      leadSources={leadSources}
-                      getReferrerName={getReferrerName}
-                      tasksByLead={tasksByLead}
-                      onOpenLead={onOpenLead}
-                      onSms={setSmsLead}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
+              {open && sectionLeads.map(lead => (
+                <LeadRow
+                  key={lead.id}
+                  lead={lead}
+                  bucket={bucket}
+                  status={statusByName.get(lead.status)}
+                  leadSources={leadSources}
+                  getReferrerName={getReferrerName}
+                  tasksByLead={tasksByLead}
+                  onOpenLead={onOpenLead}
+                  onSms={setSmsLead}
+                />
+              ))}
+            </section>
           );
         })}
 
         {visibleSections.length === 0 && (
-          <div className="rounded-3xl border border-border/70 bg-card shadow-[0_1px_2px_hsl(var(--foreground)/0.04)] px-6 py-14 text-center">
-            <span className="mx-auto w-14 h-14 rounded-full bg-muted text-muted-foreground flex items-center justify-center">
-              <CheckCircle2 className="w-7 h-7" strokeWidth={1.8} />
-            </span>
-            <p className="mt-4 text-lg font-semibold tracking-tight">
-              {query ? 'No leads match your search' : "You're all caught up"}
+          <section className={FF.list} aria-label="Leads">
+            <p className="p-5 text-muted-foreground" data-testid="no-leads">
+              {query ? `No leads match your search — nothing found for “${query}”.` : leads.length === 0 ? 'No leads found.' : 'You’re all caught up. No overdue follow-ups and no new leads waiting.'}
             </p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {query ? `Nothing found for “${query}”.` : 'No overdue follow-ups and no new leads waiting.'}
-            </p>
-          </div>
+          </section>
         )}
       </div>
-
-      {leads.length === 0 && <p className="text-muted-foreground py-16 text-center text-sm">No leads found</p>}
 
       <SmsComposeDialog lead={smsLead} onClose={() => setSmsLead(null)} />
     </div>

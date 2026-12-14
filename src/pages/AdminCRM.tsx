@@ -6,6 +6,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useLeadStatuses } from '@/hooks/useLeadStatuses';
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { SAMPLE_LEADS_WITH_REFERRERS, SAMPLE_NOTES, SAMPLE_COMPANIES, SAMPLE_REFERRERS } from '@/lib/sample-data';
+import { sampleLeads, sampleLeadTasks } from '@/lib/leadSamples';
 import { AppHeader } from '@/components/AppHeader';
 import { AppSideNav } from '@/components/AppSideNav';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -215,7 +216,9 @@ export default function AdminCRM() {
 
   useEffect(() => {
     if (isPreviewMode) {
-      setLeads(SAMPLE_LEADS_WITH_REFERRERS as Lead[]);
+      // Sample mode shows made-up leads and follow-ups only; nothing is read from or written to the database.
+      setLeads([...(SAMPLE_LEADS_WITH_REFERRERS as Lead[]), ...(sampleLeads() as unknown as Lead[])]);
+      setLeadTasks(sampleLeadTasks());
       setCompanies(SAMPLE_COMPANIES as Company[]);
       setReferrers(SAMPLE_REFERRERS as ReferrerProfileData[]);
       setLeadSources(defaultSources);
@@ -925,6 +928,7 @@ export default function AdminCRM() {
               />
             ) : leadsView === 'kanban' ? (
               <LeadsKanban
+                look="factFind"
                 leads={leadsViewRecords}
                 colourMode="overdue"
                 statuses={activeLeadStatuses}

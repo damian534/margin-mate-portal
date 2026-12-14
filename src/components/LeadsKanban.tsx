@@ -16,6 +16,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { HorizontalScrollWithTopBar } from '@/components/HorizontalScrollWithTopBar';
 import { hasOverdueTask } from '@/lib/dealTaskUrgency';
 import { avatarTint } from '@/lib/avatarTint';
+import { FF } from '@/lib/ffLook';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 interface Lead {
   id: string;
@@ -58,6 +60,8 @@ interface LeadsKanbanProps {
   /** localStorage key prefix for collapsed/compact prefs, so different boards keep separate layouts. */
   persistKeyPrefix?: string;
   colourMode?: 'aging' | 'overdue';
+  /** 'factFind' draws columns and cards exactly like the Fact Finds board (used by the Leads dashboard); other boards keep the default look. */
+  look?: 'default' | 'factFind';
   leadSources?: LeadSource[];
   getReferrerName?: (partnerId: string | null) => string | null;
   getReferrerCompany?: (partnerId: string | null) => string | null;
@@ -74,10 +78,11 @@ interface LeadsKanbanProps {
   onReorderColumns?: (names: string[]) => void;
 }
 
-export function LeadsKanban({ leads, statuses, moveStatuses, persistKeyPrefix = 'crm.leads.kanban', colourMode = 'aging', leadSources = [], getReferrerName, getReferrerCompany, getContactName, onOpenLead, onUpdateStatus, onUpdateWipStatus, tasksByLead, taskDueFilter, docsByLead, onDownloadDocs, onAddInStage, onReorderColumns }: LeadsKanbanProps) {
+export function LeadsKanban({ leads, statuses, moveStatuses, persistKeyPrefix = 'crm.leads.kanban', colourMode = 'aging', look = 'default', leadSources = [], getReferrerName, getReferrerCompany, getContactName, onOpenLead, onUpdateStatus, onUpdateWipStatus, tasksByLead, taskDueFilter, docsByLead, onDownloadDocs, onAddInStage, onReorderColumns }: LeadsKanbanProps) {
   const [collapsedColumns, setCollapsedColumns] = usePersistedStringSet(`${persistKeyPrefix}.collapsedColumns`, []);
   const [compact, setCompact] = usePersistedState<boolean>(`${persistKeyPrefix}.compact`, false);
   const orderedStatuses = statuses;
+  const ff = look === 'factFind';
   const moveColumn = (from: string, to: string) => {
     if (from === to || !onReorderColumns) return;
     const names = statuses.map(s => s.name).filter(n => n !== from);
@@ -252,14 +257,14 @@ export function LeadsKanban({ leads, statuses, moveStatuses, persistKeyPrefix = 
           return (
             <div
               key={status.name}
-              className={`flex-shrink-0 flex flex-col transition-all ${isCollapsed ? 'w-10' : compact ? 'w-40' : 'w-56'}`}
+              className={`flex-shrink-0 flex flex-col transition-all ${isCollapsed ? 'w-10' : ff ? (compact ? 'w-52' : 'w-[272px]') : compact ? 'w-40' : 'w-56'}`}
               onDragOver={handleDragOver}
               onDrop={(e) => handleDrop(e, status.name)}
             >
               {/* Column header */}
               {isCollapsed ? (
                 <div
-                  className="flex flex-col items-center gap-2 cursor-pointer py-2 px-1 rounded-lg bg-muted/50 h-full"
+                  className={`flex flex-col items-center gap-2 cursor-pointer py-2 px-1 rounded-lg h-full ${ff ? 'border border-border bg-muted/40' : 'bg-muted/50'}`}
                   onClick={() => toggleCollapse(status.name)}
                 >
                   <ChevronRight className="w-4 h-4 text-muted-foreground flex-shrink-0" />
@@ -273,7 +278,32 @@ export function LeadsKanban({ leads, statuses, moveStatuses, persistKeyPrefix = 
                   )}
                 </div>
               ) : (
-                <div className="flex flex-col rounded-lg border bg-muted/30 h-full">
+                <div className={ff ? `flex flex-col h-full ${FF.column} ${FF.columnIdle}` : "flex flex-col rounded-lg border bg-muted/30 h-full"}>
+                  {ff ? (
+                    <header
+                      draggable={!!onReorderColumns}
+                      onDragStart={(e) => { e.dataTransfer.setData('columnName', status.name); e.dataTransfer.effectAllowed = 'move'; }}
+                      title={onReorderColumns ? 'Drag to move this column' : undefined}
+                      className={`${onReorderColumns ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}`}
+                      onClick={() => toggleCollapse(status.name)}
+                      data-testid="lead-column-head"
+                    >
+                      <div className={FF.columnHead}>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <ChevronDown className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: status.color }} />
+                          <h3 className={`${FF.columnTitle} truncate`}>{status.label}</h3>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {staleCount > 0 && (
+                            <span className={`${FF.chip} ${FF.red} -my-1`} title={`${staleCount} deal${staleCount === 1 ? '' : 's'} ${colourMode === 'overdue' ? 'with overdue tasks' : 'sitting too long in this stage'}`}>{staleCount} overdue</span>
+                          )}
+                          <span data-testid="lead-column-count" className={FF.count}>{columnLeads.length}</span>
+                        </div>
+                      </div>
+                      {totalAmount > 0 && <p className={`${FF.meta} px-1 pt-2 tabular-nums`}>${totalAmount.toLocaleString()}</p>}
+                    </header>
+                  ) : (
                   <div
                     draggable={!!onReorderColumns}
                     onDragStart={(e) => { e.dataTransfer.setData('columnName', status.name); e.dataTransfer.effectAllowed = 'move'; }}
@@ -302,11 +332,12 @@ export function LeadsKanban({ leads, statuses, moveStatuses, persistKeyPrefix = 
                       <p className="text-xs text-muted-foreground mt-1">${totalAmount.toLocaleString()}</p>
                     )}
                   </div>
+                  )}
                   {onAddInStage && (
                     <button
                       type="button"
                       onClick={(e) => { e.stopPropagation(); onAddInStage(status.name); }}
-                      className="mx-2 mt-2 inline-flex items-center justify-center gap-1 py-1 rounded-md border border-dashed border-border text-[11px] font-medium text-muted-foreground hover:text-foreground hover:border-foreground/40 hover:bg-background/60 transition"
+                      className={ff ? "inline-flex w-full min-h-9 items-center justify-center gap-1 rounded-md border border-dashed border-border px-3 text-xs text-muted-foreground hover:text-foreground hover:border-foreground/40 hover:bg-card transition-colors" : "mx-2 mt-2 inline-flex items-center justify-center gap-1 py-1 rounded-md border border-dashed border-border text-[11px] font-medium text-muted-foreground hover:text-foreground hover:border-foreground/40 hover:bg-background/60 transition"}
                     >
                       <Plus className="w-3 h-3" /> Add card
                     </button>
@@ -314,13 +345,98 @@ export function LeadsKanban({ leads, statuses, moveStatuses, persistKeyPrefix = 
 
                   {/* Cards */}
                   <ScrollArea className="flex-1 max-h-[calc(100vh-340px)]">
-                    <div className="p-1.5 space-y-1.5">
+                    <div className={ff ? "space-y-2" : "p-1.5 space-y-1.5"}>
                       {columnLeads.map(lead => {
                         const hasTask = getLeadHasActiveTasks(lead.id);
                         const docs = docsByLead?.get(lead.id);
                         const docsPct = docs && docs.requested > 0 ? Math.round((docs.completed / docs.requested) * 100) : null;
                         const aging = colourMode === 'aging' ? getCardAging(lead.stage_entered_at, agingName, status) : null;
                         const overdue = colourMode === 'overdue' && hasOverdueTask(tasksByLead?.get(lead.id));
+                        const dragProps = {
+                          draggable: true,
+                          onDragStart: (e: React.DragEvent) => handleDragStart(e, lead.id),
+                          onDragOver: (e: React.DragEvent) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                            const after = e.clientY > rect.top + rect.height / 2;
+                            setDragOverCard({ leadId: lead.id, position: after ? 'after' : 'before' });
+                          },
+                          onDragLeave: (e: React.DragEvent) => {
+                            e.stopPropagation();
+                            setDragOverCard(prev => prev?.leadId === lead.id ? null : prev);
+                          },
+                          onDrop: (e: React.DragEvent) => handleCardDrop(e, lead, status.name),
+                          onClick: () => onOpenLead(lead),
+                        };
+                        if (ff) {
+                          const sourceLabel = lead.source ? (leadSources.find(s => s.name === lead.source)?.label || lead.source) : null;
+                          const clientName = `${lead.first_name} ${lead.last_name}`;
+                          const referrer = lead.referral_partner_id ? getReferrerName?.(lead.referral_partner_id) : null;
+                          const referredBy = !referrer && lead.referred_by_contact_id ? getContactName?.(lead.referred_by_contact_id) : null;
+                          const options = moveStatuses ?? statuses;
+                          return (
+                            <article
+                              key={lead.id}
+                              data-testid="lead-card"
+                              {...dragProps}
+                              className={`${FF.card} cursor-grab active:cursor-grabbing ${compact ? '!p-2 !space-y-1.5' : ''} ${overdue ? '!bg-destructive/10 !border-destructive/50' : aging ? AGING_CARD_CLASS[aging.level] : ''} ${
+                                dragOverCard?.leadId === lead.id && dragOverCard.position === 'before' ? '!border-t-2 !border-t-primary' : ''
+                              } ${
+                                dragOverCard?.leadId === lead.id && dragOverCard.position === 'after' ? '!border-b-2 !border-b-primary' : ''
+                              }`}
+                            >
+                              <div className={FF.cardHead}>
+                                <div className="min-w-0">
+                                  <h3 className={FF.cardTitle}>
+                                    <button type="button" className={FF.cardTitleButton} onClick={(e) => { e.stopPropagation(); onOpenLead(lead); }}>{lead.opportunity_name || clientName}</button>
+                                  </h3>
+                                  {lead.opportunity_name && <p className={`${FF.meta} break-words`}>{clientName}</p>}
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                                  {colourMode === 'aging' && <StageAgingDot stageEnteredAt={lead.stage_entered_at} statusName={agingName} thresholds={status} />}
+                                  <AssigneeBadge userId={lead.assigned_to ?? null} />
+                                </div>
+                              </div>
+                              {(sourceLabel || hasTask) && (
+                                <div className={FF.cardChips}>
+                                  {sourceLabel && <span className={`${FF.chip} ${FF.neutral} max-w-full`}><span className="truncate">{sourceLabel}</span></span>}
+                                  {hasTask && <span className={`${FF.iconChip} ${overdue ? FF.red : FF.neutral}`}><ClipboardList className="w-3 h-3" aria-hidden />{overdue ? 'Overdue task' : 'Active task'}</span>}
+                                </div>
+                              )}
+                              <DealFactFindBadge leadId={lead.id} className="!px-2 !text-[11px]" />
+                              {(lead.loan_amount || lead.loan_purpose) && (
+                                <div className={FF.cardFigures}>
+                                  <span className={FF.cardFigure}>{lead.loan_amount ? `$${lead.loan_amount.toLocaleString()}` : ''}</span>
+                                  {lead.loan_purpose && <span className="text-muted-foreground truncate">{lead.loan_purpose}</span>}
+                                </div>
+                              )}
+                              {docs && docs.requested > 0 && (<>
+                                <div className={FF.cardFigures}>
+                                  <span className={FF.cardFigure}>Docs {docsPct}%</span>
+                                  {docs.files.length > 0 && onDownloadDocs && (
+                                    <button type="button" onClick={(e) => { e.stopPropagation(); onDownloadDocs(lead.id); }} className="text-primary hover:underline underline-offset-4 inline-flex items-center gap-0.5" title="Download all uploaded documents as ZIP">
+                                      <FileDown className="w-3 h-3" /> ZIP
+                                    </button>
+                                  )}
+                                </div>
+                                <div className={FF.bar}><div className="h-full bg-primary" style={{ width: `${docsPct}%` }} /></div>
+                              </>)}
+                              <p className={`${FF.meta} flex items-center gap-1 min-w-0`}>
+                                {(referrer || referredBy) && <Users className="w-3 h-3 shrink-0" aria-hidden />}
+                                <span className="truncate">{referrer ? <>{referrer}{getReferrerCompany?.(lead.referral_partner_id ?? null) && ` · ${getReferrerCompany(lead.referral_partner_id ?? null)}`}</> : referredBy ? `Referred by ${referredBy}` : 'Direct'}</span>
+                              </p>
+                              <p className={FF.meta}>Added {format(new Date(lead.created_at), 'dd MMM')}</p>
+                              {/* The Fact Finds card's stage selector; it runs the same "Move to status" action as the menu on other boards. */}
+                              <div onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+                                <Select value={options.some(s => s.name === status.name) ? status.name : undefined} onValueChange={(value) => { if (value !== status.name) onUpdateStatus(lead.id, value); }}>
+                                  <SelectTrigger aria-label={`Status for ${lead.opportunity_name || clientName}`} data-testid="lead-status-select" className={`bg-card ${FF.cardSelect}`}><SelectValue placeholder={status.label} /></SelectTrigger>
+                                  <SelectContent className="ff-paper max-h-[60vh]">{options.map(s => <SelectItem key={s.name} value={s.name}>{s.label}</SelectItem>)}</SelectContent>
+                                </Select>
+                              </div>
+                            </article>
+                          );
+                        }
                         return (
                           <Card
                             key={lead.id}
@@ -462,7 +578,7 @@ export function LeadsKanban({ leads, statuses, moveStatuses, persistKeyPrefix = 
                         );
                       })}
                       {columnLeads.length === 0 && (
-                        <p className="text-xs text-muted-foreground text-center py-4">Drop leads here</p>
+                        <p className={ff ? FF.empty : "text-xs text-muted-foreground text-center py-4"}>Drop leads here</p>
                       )}
                     </div>
                   </ScrollArea>
