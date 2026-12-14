@@ -10,7 +10,7 @@ export type Caller = { id: string; email: string | null; name: string | null; ro
 /** Everything about the deal that the send relies on, read from the database and never from the browser. */
 export type EmailContext = {
   leadId: string;
-  /** Set when the email is being sent from a fact find. */
+  /** The fact find this email belongs in: the one it was sent from, otherwise the deal's own fact find (see auditFactFind). Null only when the deal has none. */
   factFindId: string | null;
   clientEmail: string | null; clientFirstName: string | null;
   /** The primary applicant's active personal link, if they hold one. */
@@ -30,6 +30,8 @@ export interface Deps {
   /** True when the audit trail and timeline entries were written. */
   record(entry: EmailRecord): Promise<boolean>;
 }
+/** Every client email shows in the fact find audit trail: a deal-view email is filed under the deal's fact find, with or without a link. */
+export const auditFactFind = (sentFrom: string | null, onDeal: string | null | undefined): string | null => sentFrom ?? onDeal ?? null;
 export type Reply = { status: number; body: Record<string, unknown> };
 const reply = (status: number, body: Record<string, unknown>): Reply => ({ status, body });
 const text = (value: unknown) => typeof value === 'string' ? value : '';

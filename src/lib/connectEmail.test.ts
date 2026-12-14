@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { DOCUMENT_REQUEST_SUBJECT, LINK_TEXT, SECURE_LINK, documentRequestBody, emailProblems, generalBody, insertLinkToken, isSingleEmail, renderEmailHtml, renderEmailText, sendWarnings, senderFor } from '../../supabase/functions/_shared/connectEmail';
-import { handleConnectEmail, type Caller, type Deps, type EmailContext, type EmailRecord, type Outgoing, type SendOutcome } from '../../supabase/functions/send-connect-email/handler';
+import { auditFactFind, handleConnectEmail, type Caller, type Deps, type EmailContext, type EmailRecord, type Outgoing, type SendOutcome } from '../../supabase/functions/send-connect-email/handler';
 import { auditTrail, awaitingReview, type FactFindRow } from './factFindBroker';
 import { applyRequest, basicPreset, requestable, requestedLabels } from './factFindRequest';
 import { sampleFactFinds } from './factFindSamples';
@@ -184,9 +184,25 @@ describe('send-connect-email', () => {
     const w = world({ context: { ...withLink, factFindId: null } });
     await handleConnectEmail(request({ fact_find_id: undefined, lead_id: LEAD, kind: 'general', to: 'other@example.com' }), w.deps);
     expect(w.records[0]).toMatchObject({ offFile: true, factFindId: FIND, kind: 'general' });
-    const noLink = world({ context: { ...withLink, factFindId: null } });
-    await handleConnectEmail(request({ fact_find_id: undefined, lead_id: LEAD, kind: 'general', body: 'Hello' }), noLink.deps);
-    expect(noLink.records[0].factFindId).toBeNull();
+    const noFind = world({ context: { ...withLink, factFindId: null, link: null } });
+    await handleConnectEmail(request({ fact_find_id: undefined, lead_id: LEAD, kind: 'general', body: 'Hello' }), noFind.deps);
+    expect(noFind.records[0].factFindId).toBeNull();
+  });
+  it('records a deal-view email without the link in the fact find audit trail whenever the deal has a fact find', async () => {
+    // Sent from the deal view, the deal's own fact find is the one the email is filed under.
+    expect(auditFactFind(null, FIND)).toBe(FIND);
+    expect(auditFactFind(FIND, 'another')).toBe(FIND);
+    expect(auditFactFind(null, undefined)).toBeNull();
+    const w = world({ context: { ...withLink, factFindId: auditFactFind(null, FIND) } });
+    const res = await handleConnectEmail(request({ fact_find_id: undefined, lead_id: LEAD, kind: 'general', body: 'Hello, no link here' }), w.deps);
+    expect(res.body).toMatchObject({ sent: true, logged: true, link_included: false });
+    expect(w.deps.mintLink).not.toHaveBeenCalled();
+    expect(w.records).toEqual([expect.objectContaining({ leadId: LEAD, factFindId: FIND, kind: 'general', linkId: null })]);
+    // A refused send still records nothing, in the audit trail or on the timeline.
+    const refused = world({ context: { ...withLink, factFindId: FIND }, outcome: { ok: false, status: 422, detail: 'Rejected' } });
+    const failed = await handleConnectEmail(request({ fact_find_id: undefined, lead_id: LEAD, kind: 'general', body: 'Hello, no link here' }), refused.deps);
+    expect(failed.body.sent).toBe(false);
+    expect(refused.records).toEqual([]);
   });
 });
 

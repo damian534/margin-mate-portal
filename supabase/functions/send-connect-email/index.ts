@@ -4,7 +4,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { sendWorkflowEmail } from '../_shared/workflowEmail.ts';
-import { handleConnectEmail, type Deps } from './handler.ts';
+import { auditFactFind, handleConnectEmail, type Deps } from './handler.ts';
 
 const PUBLIC_URL = 'https://connect.margin.com.au';
 const url = Deno.env.get('SUPABASE_URL')!; const anon = Deno.env.get('SUPABASE_ANON_KEY')!; const service = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -59,7 +59,7 @@ Deno.serve(async req => {
         // deno-lint-ignore no-explicit-any
         const live = (primary?.fact_find_links ?? []).filter((row: any) => !row.revoked_at && new Date(row.expires_at).getTime() > Date.now()).map((row: any) => String(row.expires_at)).sort();
         return {
-          leadId: lead.id, factFindId, clientEmail: (lead.email ?? '').trim() || null, clientFirstName: (lead.first_name ?? '').trim() || null,
+          leadId: lead.id, factFindId: auditFactFind(factFindId, find?.id), clientEmail: (lead.email ?? '').trim() || null, clientFirstName: (lead.first_name ?? '').trim() || null,
           link: find && primary && live.length ? { factFindId: find.id, applicantId: primary.id, expiresAt: live.at(-1)! } : null,
         };
       },
