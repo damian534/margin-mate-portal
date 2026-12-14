@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type RefObject } from 'react';
+import { useState, useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { LeadStatus } from '@/hooks/useLeadStatuses';
@@ -235,6 +235,8 @@ interface LeadDetailSheetProps {
   initialTaskId?: string | null;
   onTasksChanged?: (leadId: string, tasks: Task[]) => void;
   presentation?: 'lead' | 'deal';
+  /** Close file (Onboarding) or Reopen (Lost), supplied by the CRM so every screen shares one dialog. */
+  fileAction?: ReactNode;
 }
 
 const FOLLOW_UP_OPTIONS = [
@@ -261,7 +263,7 @@ function formatDatetimeLocal(d: Date) {
 
 export function LeadDetailSheet({
   open, onOpenChange, lead, statuses, leadSources = [], referrerName, referrerCompany, sourceContactName,
-  contacts: contactsList = [], referrers: referrersList = [], isPreviewMode, onUpdateStatus, onUpdateWipStatus, onUpdateCommission, onDeleteLead, onDuplicateLead, onLeadChange, onOpenContact, sampleNotes, onLeadSourcesChanged, initialTaskId, onTasksChanged, presentation
+  contacts: contactsList = [], referrers: referrersList = [], isPreviewMode, onUpdateStatus, onUpdateWipStatus, onUpdateCommission, onDeleteLead, onDuplicateLead, onLeadChange, onOpenContact, sampleNotes, onLeadSourcesChanged, initialTaskId, onTasksChanged, presentation, fileAction,
 }: LeadDetailSheetProps) {
   const { user, role, effectiveBrokerId } = useAuth();
   const { members: teamMembers } = useTeamMembers();
@@ -1264,11 +1266,12 @@ export function LeadDetailSheet({
           )}
           <SimpleLeadCard
             key={lead.id}
-            revenue={<><DealRevenueSummary leadId={lead.id} loanAmount={lead.loan_amount} mandateFee={lead.mandate_fee ?? 0} isPreviewMode={isPreviewMode} onSaved={fields => onLeadChange({ ...lead, ...fields })} /><DealFactFindCard leadId={lead.id} isPreviewMode={isPreviewMode} /></>}
+            revenue={<><DealRevenueSummary leadId={lead.id} loanAmount={lead.loan_amount} mandateFee={lead.mandate_fee ?? 0} isPreviewMode={isPreviewMode} onSaved={fields => onLeadChange({ ...lead, ...fields })} /><DealFactFindCard leadId={lead.id} isPreviewMode={isPreviewMode} />{fileAction}</>}
             name={lead.opportunity_name || `${lead.first_name} ${lead.last_name}`.trim()}
             onRename={v => onLeadChange?.({ ...lead, opportunity_name: v })}
             onRenameCommit={async v => {
               const trimmed = v.trim() || null;
+              if (isPreviewMode) return; // sample mode saves nothing
               await supabase.from('leads').update({ opportunity_name: trimmed } as any).eq('id', lead.id);
             }}
             email={primaryApplicantContact?.email || lead.email}
@@ -1336,6 +1339,7 @@ export function LeadDetailSheet({
                   onChange={(e) => onLeadChange?.({ ...lead, opportunity_name: e.target.value })}
                   onBlur={async (e) => {
                     const v = e.target.value.trim() || null;
+                    if (isPreviewMode) return; // sample mode saves nothing
                     await supabase.from('leads').update({ opportunity_name: v } as any).eq('id', lead.id);
                   }}
                 />
@@ -2674,6 +2678,8 @@ export function LeadDetailSheet({
 
 
           <Separator />
+
+          {fileAction}
 
           {/* Delete */}
           <div className="flex gap-2">

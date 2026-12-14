@@ -8,6 +8,8 @@ import { usePersistedState } from '@/hooks/usePersistedState';
 import { SAMPLE_LEADS_WITH_REFERRERS, SAMPLE_NOTES, SAMPLE_COMPANIES, SAMPLE_REFERRERS } from '@/lib/sample-data';
 import { sampleLeads, sampleLeadTasks, sampleOnboardingLeads, sampleStageLeads } from '@/lib/leadSamples';
 import { OnboardingBoard } from '@/components/OnboardingBoard';
+import { CloseFileButton, ReopenFileButton, useCloseFile } from '@/components/CloseFile';
+import { activeLinkCount, applyEntry, lastClose, prettyStage, reopenStage, type CloseEntry } from '@/lib/closeFile';
 import { deleteLeadRecords } from '@/lib/deleteLead';
 import { AppHeader } from '@/components/AppHeader';
 import { AppSideNav } from '@/components/AppSideNav';
@@ -111,6 +113,7 @@ interface Lead {
   assigned_to?: string | null;
   opportunity_name?: string | null;
   stage_entered_at?: string | null;
+  close_history?: CloseEntry[] | null;
 }
 
 
@@ -259,6 +262,19 @@ export default function AdminCRM() {
     preapproved: leads.filter(l => getDealDashboard(l, statuses, wipStatuses) === 'preapproved'),
     settled: leads.filter(l => getDealDashboard(l, statuses, wipStatuses) === 'settled'),
   }), [leads, statuses, wipStatuses]);
+  // Close file / Reopen: one dialog for the Onboarding board, the Lost board and the deal view. The saved entry is
+  // applied to the list at once, so boards, tiles and counts move without a reload.
+  const lostStatus = statuses.find(s => stageDashboard(s.name, statuses) === 'lost')?.name ?? 'lost';
+  const onboardingStages = useMemo(() => wipStatuses.filter(s => getStatusDashboard(s.name, wipStatuses, 'wip') === 'onboarding'), [wipStatuses]);
+  const onOnboarding = (name: string) => getStatusDashboard(name, wipStatuses, 'wip') === 'onboarding';
+  const fileName = (l: Lead) => l.opportunity_name?.trim() || `${l.first_name ?? ''} ${l.last_name ?? ''}`.trim() || 'Deal';
+  const closeFile = useCloseFile({ sample: isPreviewMode, lostStatus, onChanged: async (leadId, entry) => {
+    setLeads(prev => prev.map(l => l.id === leadId ? applyEntry(l, entry, lostStatus) : l));
+    setSelectedLead(prev => prev && prev.id === leadId ? applyEntry(prev, entry, lostStatus) : prev);
+    if (!isPreviewMode) await fetchLeads();
+  } });
+  const askCloseFile = (l: Lead, find?: Parameters<typeof activeLinkCount>[0] | undefined, known = false) => closeFile.askClose({ lead: l, name: fileName(l), stageLabel: wipStatuses.find(s => s.name === l.wip_status)?.label ?? (l.wip_status ? prettyStage(l.wip_status) : null), hasFactFind: known ? !!find : null, links: known ? activeLinkCount(find) : null });
+  const askReopenFile = (l: Lead) => closeFile.askReopen({ lead: l, name: fileName(l), stage: reopenStage(l, onboardingStages, onOnboarding) });
   const wipOnLeads = wipStatuses.filter(s => getStatusDashboard(s.name, wipStatuses, 'wip') === 'leads');
   // Lead and WIP stages on the Leads board share one display_order sequence once reordered together.
   const activeLeadStatuses = [
@@ -323,7 +339,7 @@ export default function AdminCRM() {
     // Only ever show the current broker/tenant's own deals (super admins included)
     if (tenantId && !isPreviewMode) query = query.eq('broker_id', tenantId);
     const { data } = await query;
-    setLeads((data as Lead[]) || []);
+    setLeads((data as unknown as Lead[]) || []);
     setLoading(false);
   };
 
@@ -666,6 +682,7 @@ export default function AdminCRM() {
       opportunity_name: original.opportunity_name ? `${original.opportunity_name} (Copy)` : 'Copy',
       status: 'new',
       wip_status: null,
+      close_history: [],
       lodged_date: null,
       approved_date: null,
       settled_date: null,
@@ -681,7 +698,7 @@ export default function AdminCRM() {
     }
     toast.success('Lead duplicated');
     await fetchLeads();
-    setSelectedLead(data as Lead);
+    setSelectedLead(data as unknown as Lead);
   };
 
   const deleteLead = async (leadId: string) => {
@@ -1131,6 +1148,7 @@ export default function AdminCRM() {
                 tasksByLead={tasksByLead}
                 docsByLead={docsByLead}
                 onDownloadDocs={downloadLeadDocsZip}
+                rowAction={stage === 'lost' ? lead => <ReopenFileButton name={fileName(lead)} disabled={closeFile.busy} className="h-9 sm:h-7 px-2 text-xs" onClick={() => askReopenFile(lead)} /> : undefined}
               />
             </TabsContent>
           ))}
@@ -1146,6 +1164,9 @@ export default function AdminCRM() {
               onMoveDeal={updateWipStatus}
               onDealsChanged={() => { if (!isPreviewMode) return fetchLeads(); }}
               onDealDeleted={dealId => setLeads(prev => prev.filter(l => l.id !== dealId))}
+              onCloseFile={(deal, find) => askCloseFile(deal as Lead, find, true)}
+              onReopenFile={dealId => { const lead = leads.find(l => l.id === dealId); if (lead) askReopenFile(lead); }}
+              fileBusy={closeFile.busy}
               tasksByLead={tasksByLead}
               docsByLead={docsByLead}
               addDeal={<AddLeadDialog
@@ -1314,7 +1335,18 @@ export default function AdminCRM() {
         onTasksChanged={(leadId, savedTasks) => {
           setLeadTasks(current => replaceLeadTasks(current, leadId, savedTasks));
         }}
+        fileAction={selectedLead ? (() => {
+          const board = getDealDashboard(selectedLead, statuses, wipStatuses); const closed = lastClose(selectedLead);
+          if (board === 'onboarding') return <section className="ff-card p-4 flex flex-wrap items-center justify-between gap-3" aria-label="Close file" data-testid="deal-file-action">
+            <p className="text-sm text-muted-foreground min-w-0 flex-1"><span className="font-semibold text-foreground">Close file.</span> Moves this deal to the Lost board and cancels the client’s fact-find link. Nothing is deleted and nothing is sent.</p>
+            <CloseFileButton name={fileName(selectedLead)} disabled={closeFile.busy} className="h-10" onClick={() => askCloseFile(selectedLead)} /></section>;
+          if (board === 'lost') return <section className="ff-card p-4 flex flex-wrap items-center justify-between gap-3" aria-label="Reopen file" data-testid="deal-file-action">
+            <p className="text-sm text-muted-foreground min-w-0 flex-1"><span className="font-semibold text-foreground">{closed ? 'File closed.' : 'On the Lost board.'}</span> {closed ? `${closed.by_name ? `Closed by ${closed.by_name}` : 'Closed'} on ${new Date(closed.at).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}${closed.reason ? ` — ${closed.reason}` : ' — no reason given'}. ` : ''}Reopening moves it back to Onboarding ({reopenStage(selectedLead, onboardingStages, onOnboarding).label}); nothing is sent.</p>
+            <ReopenFileButton name={fileName(selectedLead)} disabled={closeFile.busy} className="h-10" onClick={() => askReopenFile(selectedLead)} /></section>;
+          return null;
+        })() : null}
       />
+      {closeFile.dialog}
       <AddLeadDialog
         leadSources={leadSources}
         referrers={referrers}

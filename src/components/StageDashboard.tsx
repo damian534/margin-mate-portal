@@ -1,5 +1,5 @@
 import { DealFactFindBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Search, ChevronRight, PauseCircle, CircleX, BadgeCheck, CheckCircle2, List, LayoutGrid } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -40,9 +40,11 @@ interface Props<T extends StageLead> {
   tasksByLead?: Map<string, StageTask[]>;
   docsByLead?: Map<string, StageDocs>;
   onDownloadDocs?: (leadId: string) => void;
+  /** An extra action on every row and card (Lost: Reopen). */
+  rowAction?: (lead: T) => ReactNode;
 }
 
-export function StageDashboard<T extends StageLead>({ stage, leads, loading, onOpenLead, leadSources, getReferrerName, statuses, onUpdateStatus, wipStatuses = [], onUpdateWipStatus, getReferrerCompany, getContactName, tasksByLead, docsByLead, onDownloadDocs }: Props<T>) {
+export function StageDashboard<T extends StageLead>({ stage, leads, loading, onOpenLead, leadSources, getReferrerName, statuses, onUpdateStatus, wipStatuses = [], onUpdateWipStatus, getReferrerCompany, getContactName, tasksByLead, docsByLead, onDownloadDocs, rowAction }: Props<T>) {
   const [search, setSearch] = useState('');
   const [assignees, setAssignees] = useState<string[]>([]);
   const [view, setView] = usePersistedState<'list' | 'board'>(`crm.stage.${stage}.view`, 'list');
@@ -141,12 +143,13 @@ export function StageDashboard<T extends StageLead>({ stage, leads, loading, onO
           tasksByLead={tasksByLead}
           docsByLead={docsByLead}
           onDownloadDocs={onDownloadDocs}
+          cardAction={rowAction ? lead => rowAction(lead as T) : undefined}
         />
       ) : (
         <div className={`${FF.list} overflow-x-auto`}><Table>
           <TableHeader><TableRow>
             <TableHead>Client</TableHead><TableHead>Contact</TableHead><TableHead>Source / referrer</TableHead>
-            <TableHead>Amount</TableHead><TableHead>Assignee</TableHead><TableHead>{stage === 'settled' ? 'Settlement date' : `${title} since`}</TableHead><TableHead className="w-10" />
+            <TableHead>Amount</TableHead><TableHead>Assignee</TableHead><TableHead>{stage === 'settled' ? 'Settlement date' : `${title} since`}</TableHead><TableHead className={rowAction ? '' : 'w-10'} />
           </TableRow></TableHeader>
           <TableBody>{visible.map(lead => (
             <TableRow key={lead.id} onClick={() => onOpenLead(lead)} className={`cursor-pointer ${(stage === 'settled' || stage === 'preapproved') && hasOverdueTask(tasksByLead?.get(lead.id)) ? 'bg-destructive/10 hover:bg-destructive/15' : ''}`}>
@@ -156,7 +159,7 @@ export function StageDashboard<T extends StageLead>({ stage, leads, loading, onO
               <TableCell className="tabular-nums">{lead.loan_amount ? `$${lead.loan_amount.toLocaleString('en-AU')}` : '—'}</TableCell>
               <TableCell><AssigneeBadge userId={lead.assigned_to ?? null} /></TableCell>
               <TableCell className="text-muted-foreground whitespace-nowrap">{stage === 'settled' ? (lead.settled_date ? format(new Date(lead.settled_date), 'dd MMM yyyy') : '—') : format(new Date(lead.stage_entered_at || lead.updated_at), 'dd MMM yyyy')}</TableCell>
-              <TableCell><ChevronRight className="h-4 w-4 text-muted-foreground" /></TableCell>
+              <TableCell><div className="flex items-center justify-end gap-2">{rowAction?.(lead)}<ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" /></div></TableCell>
             </TableRow>
           ))}</TableBody>
         </Table></div>

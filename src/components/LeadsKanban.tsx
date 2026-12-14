@@ -1,5 +1,5 @@
 import { DealFactFindBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
-import { useMemo, useState, useEffect } from 'react';
+import { useMemo, useState, useEffect, type ReactNode } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -76,9 +76,11 @@ interface LeadsKanbanProps {
   onAddInStage?: (statusName: string) => void;
   /** When set, column headers can be dragged to reorder; receives the new column name order. */
   onReorderColumns?: (names: string[]) => void;
+  /** An extra action under the stage selector on fact-find-look cards (the Lost board's Reopen). */
+  cardAction?: (lead: Lead) => ReactNode;
 }
 
-export function LeadsKanban({ leads, statuses, moveStatuses, persistKeyPrefix = 'crm.leads.kanban', colourMode = 'aging', look = 'default', leadSources = [], getReferrerName, getReferrerCompany, getContactName, onOpenLead, onUpdateStatus, onUpdateWipStatus, tasksByLead, taskDueFilter, docsByLead, onDownloadDocs, onAddInStage, onReorderColumns }: LeadsKanbanProps) {
+export function LeadsKanban({ leads, statuses, moveStatuses, persistKeyPrefix = 'crm.leads.kanban', colourMode = 'aging', look = 'default', leadSources = [], getReferrerName, getReferrerCompany, getContactName, onOpenLead, onUpdateStatus, onUpdateWipStatus, tasksByLead, taskDueFilter, docsByLead, onDownloadDocs, onAddInStage, onReorderColumns, cardAction }: LeadsKanbanProps) {
   const [collapsedColumns, setCollapsedColumns] = usePersistedStringSet(`${persistKeyPrefix}.collapsedColumns`, []);
   const [compact, setCompact] = usePersistedState<boolean>(`${persistKeyPrefix}.compact`, false);
   const orderedStatuses = statuses;
@@ -434,6 +436,7 @@ export function LeadsKanban({ leads, statuses, moveStatuses, persistKeyPrefix = 
                                   <SelectContent className="ff-paper max-h-[60vh]">{options.map(s => <SelectItem key={s.name} value={s.name}>{s.label}</SelectItem>)}</SelectContent>
                                 </Select>
                               </div>
+                              {cardAction && <div onPointerDown={(e) => e.stopPropagation()}>{cardAction(lead)}</div>}
                             </article>
                           );
                         }

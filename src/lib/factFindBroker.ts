@@ -1,6 +1,7 @@
 // Pure helpers behind the broker Fact Finds list, detail and deal card: link state, document states,
 // overall progress and the audit trail are all derived from saved records, never stored separately.
 import { LAST_STEP, dealProgress, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
+import { entryText, type CloseEntry } from './closeFile';
 import { BANKSTATEMENTS_RECEIVED, checklistFor, documentCatalogue, documentProgress, hasRequest, isManualMode, itemState, stateWaiting, type DocItem, type DocRequest, type DocStateKey, type DocUpload } from '../../supabase/functions/_shared/factFindDocuments';
 
 export type FactFindLinkRow = { id: string; created_at: string; expires_at: string; revoked_at: string | null; sent_to: string | null };
@@ -20,8 +21,8 @@ export type StageMove = { at: string; by?: string | null; by_name?: string | nul
 export type RequestEntry = { at: string; by?: string | null; by_name?: string | null; first?: boolean; applicants?: { applicant: string; added?: string[]; removed?: string[] }[]; stage_from?: string | null; stage_to?: string | null; deal_from?: string | null; deal_to?: string | null };
 /** One email a broker sent from Connect, as the database records it. Never the message or the link itself. */
 export type EmailEntry = { at: string; by?: string | null; by_name?: string | null; kind?: string; to?: string; subject?: string; resend_id?: string; link_included?: boolean; link_id?: string | null };
-export type FactFindRow = { id: string; deal_id: string; status: string; progress_pct: number; created_at?: string; doc_purpose?: string | null; email_history?: EmailEntry[] | null; /** Stage a broker set by hand; empty means it is worked out from signatures and documents. */ stage?: string | null; stage_basis?: string | null; stage_set_at?: string | null; stage_history?: StageMove[] | null; request_history?: RequestEntry[] | null; leads?: { first_name: string | null; last_name: string | null; opportunity_name?: string | null } | null; fact_find_applicants: FactFindApplicantRow[] };
-export const FACT_FIND_SELECT = '*,leads(first_name,last_name,opportunity_name),fact_find_applicants(*,fact_find_consents(*),fact_find_links(id,created_at,expires_at,revoked_at,sent_to),document_requests(id,name,fact_find_item,status,rejection_reason,reviewed_at,superseded_at,file_name,uploaded_at,document_request_files(id,file_name,file_path,uploaded_at)))';
+export type FactFindRow = { id: string; deal_id: string; status: string; progress_pct: number; created_at?: string; doc_purpose?: string | null; email_history?: EmailEntry[] | null; /** Stage a broker set by hand; empty means it is worked out from signatures and documents. */ stage?: string | null; stage_basis?: string | null; stage_set_at?: string | null; stage_history?: StageMove[] | null; request_history?: RequestEntry[] | null; leads?: { first_name: string | null; last_name: string | null; opportunity_name?: string | null; /** The deal's own stage, and its close/reopen history. */ status?: string | null; wip_status?: string | null; close_history?: CloseEntry[] | null } | null; fact_find_applicants: FactFindApplicantRow[] };
+export const FACT_FIND_SELECT = '*,leads(first_name,last_name,opportunity_name,status,wip_status,close_history),fact_find_applicants(*,fact_find_consents(*),fact_find_links(id,created_at,expires_at,revoked_at,sent_to),document_requests(id,name,fact_find_item,status,rejection_reason,reviewed_at,superseded_at,file_name,uploaded_at,document_request_files(id,file_name,file_path,uploaded_at)))';
 
 export const consentsOf = (applicant: FactFindApplicantRow) => Array.isArray(applicant.fact_find_consents) ? applicant.fact_find_consents : applicant.fact_find_consents ? [applicant.fact_find_consents as never] : [];
 export const applicantUploads = (applicant: FactFindApplicantRow): DocUpload[] => (applicant.document_requests ?? []).map(row => ({ item: row.fact_find_item, status: row.status, rejection_reason: row.rejection_reason, external: row.file_name === BANKSTATEMENTS_RECEIVED, files: row.document_request_files ?? [] }));
@@ -142,7 +143,7 @@ export function dealFactFindState(find: FactFindRow): DealFactFindState {
   return { key, pending: key !== 'complete', label, detail: key === 'awaiting_documents' && awaitingReview(find) ? 'Signed — awaiting review' : STATE_DETAIL[key] };
 }
 
-export type AuditEvent = { at: string; text: string; kind: 'created' | 'link' | 'invite' | 'consent' | 'signed' | 'upload' | 'review' | 'stage' | 'request' | 'email' };
+export type AuditEvent = { at: string; text: string; kind: 'created' | 'link' | 'invite' | 'consent' | 'signed' | 'upload' | 'review' | 'stage' | 'request' | 'email' | 'closed' | 'reopened' };
 const list = (names?: string[]) => (names ?? []).join(', ');
 /** One line for a confirmed request or a change to it: who, what was added or removed, and any stage or deal move it caused. */
 export function requestEntryText(entry: RequestEntry, many = true) {
@@ -156,6 +157,8 @@ export function auditTrail(find: FactFindRow): AuditEvent[] {
   const events: AuditEvent[] = []; const many = find.fact_find_applicants.length > 1;
   if (find.created_at) events.push({ at: find.created_at, kind: 'created', text: 'Fact find created' });
   for (const move of find.stage_history ?? []) if (move?.at) events.push({ at: move.at, kind: 'stage', text: `Stage moved${move.auto ? ' automatically' : ''}: ${isJourneyStage(move.from) ? JOURNEY_LABEL[move.from] : move.from} → ${isJourneyStage(move.to) ? JOURNEY_LABEL[move.to] : move.to}${move.auto ? (move.reason === 'signed' ? ' — fact find signed' : ' — already signed') : move.by_name ? ` — by ${move.by_name}` : ''}${move.deal_to ? ` · deal moved on the Onboarding board: ${move.deal_from ?? '—'} → ${move.deal_to}` : ''}` });
+  // Closing the deal's file to Lost and reopening it are recorded on the deal and shown here too.
+  for (const entry of find.leads?.close_history ?? []) if (entry?.at) events.push({ at: entry.at, kind: entry.kind, text: entryText(entry) });
   for (const entry of find.request_history ?? []) if (entry?.at) events.push({ at: entry.at, kind: 'request', text: requestEntryText(entry, many) });
   // A link added for a sent email is part of that email's entry, not a separate "link issued" line.
   const emailLinks = new Set((find.email_history ?? []).map(entry => entry?.link_id).filter(Boolean));

@@ -14,6 +14,12 @@ import { Pipeline } from '@/components/standalone-fact-find/FactFindLook';
 import { FactFindStateBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
 import { StagePanel, saveStage } from '@/components/standalone-fact-find/FactFindStage';
 import { useDeleteChoice } from '@/components/standalone-fact-find/DeleteChoice';
+import { CloseFileButton, ReopenFileButton, useCloseFile } from '@/components/CloseFile';
+import { activeLinkCount, applyEntry, entryText, lastClose, prettyStage, reopenStage, withLinksRevoked, type CloseLead } from '@/lib/closeFile';
+import { getDealDashboard, getStatusDashboard, stageDashboard } from '@/lib/crmDashboardGroups';
+import { useLeadStatuses } from '@/hooks/useLeadStatuses';
+import { useWipStatuses } from '@/hooks/useWipStatuses';
+import { sampleOnboardingDealId, sampleOnboardingLeads } from '@/lib/leadSamples';
 import { RequestPanel, saveRequest, type RequestResult } from '@/components/standalone-fact-find/FactFindRequest';
 import { applyRequest, requestToast, requestedLabels, type Selections } from '@/lib/factFindRequest';
 import { ConnectEmailComposer } from '@/components/ConnectEmailComposer';
@@ -46,7 +52,7 @@ export default function FactFind() {
   const board = `/admin?tab=onboarding${isPreviewMode ? '&preview=true' : ''}`; const toBoard = () => navigate(board);
   const load = async (quiet = false) => {
     // Sample mode shows made-up fact finds that live only on this screen: moves and deletions are never saved.
-    if (isPreviewMode) { setItems(prev => prev.length ? prev : sampleFactFinds()); setLoading(false); return; }
+    if (isPreviewMode) { setItems(prev => prev.length ? prev : sampleFactFinds().map(find => { const deal = sampleOnboardingLeads().find(lead => lead.id === sampleOnboardingDealId(find.id)); return { ...find, leads: { ...find.leads!, status: deal?.status ?? 'in_progress', wip_status: deal?.wip_status ?? 'pending_fact_find', close_history: [] } }; })); setLoading(false); return; }
     if (!effectiveBrokerId) { setLoading(false); return; }
     const finds = await supabase.from('fact_finds').select(FACT_FIND_SELECT).order('created_at', { ascending: false });
     // A failed background refresh keeps what is on screen rather than emptying the list.
@@ -91,6 +97,19 @@ export default function FactFind() {
     navigate(board, isPreviewMode ? { state: { sampleDeleted: { findId: find.id, lead: outcome.leadDeleted } } } : undefined);
   } });
 
+  // Close file / Reopen: the same dialog as the board and the deal view. The fact find stays open on this page.
+  const { statuses } = useLeadStatuses(); const { statuses: wipStatuses } = useWipStatuses();
+  const lostStatus = statuses.find(s => stageDashboard(s.name, statuses) === 'lost')?.name ?? 'lost';
+  const onboardingStages = wipStatuses.filter(s => getStatusDashboard(s.name, wipStatuses, 'wip') === 'onboarding');
+  const onOnboarding = (name: string) => getStatusDashboard(name, wipStatuses, 'wip') === 'onboarding';
+  const dealOf = (find: FactFindRow): CloseLead => ({ id: find.deal_id, status: find.leads?.status ?? '', wip_status: find.leads?.wip_status ?? null, close_history: find.leads?.close_history ?? [] });
+  const closeFile = useCloseFile({ sample: isPreviewMode, lostStatus, onChanged: async (leadId, entry) => {
+    // Sample mode saves nothing: show the move, and the cancelled links, on this screen only.
+    if (isPreviewMode) { setItems(list => list.map(item => { if (item.deal_id !== leadId) return item; const deal = applyEntry(dealOf(item), entry, lostStatus); const next = { ...item, leads: { ...item.leads!, status: deal.status, wip_status: deal.wip_status, close_history: deal.close_history } }; return entry.kind === 'closed' ? withLinksRevoked(next, entry.at) : next; })); return; }
+    refreshDeals(); await load(true);
+  } });
+  const fileBoard = current?.leads?.status ? getDealDashboard(dealOf(current), statuses, wipStatuses) : null; const closed = current ? lastClose(current.leads) : null;
+
   // The merged Onboarding board replaced the separate Fact Finds list.
   if (!selected) return <Navigate to={board} replace />;
   return <div className="min-h-screen bg-background"><AppHeader/><div className="flex"><div className="hidden lg:block"><AppSideNav/></div><main className="ff-paper min-w-0 flex-1 min-h-screen px-4 py-6 md:p-8">
@@ -101,6 +120,7 @@ export default function FactFind() {
           <p className="ff-eyebrow">Fact find</p>
           <div className="flex flex-wrap items-center gap-3"><h1 className="text-3xl leading-tight break-words min-w-0">{findName(current)}</h1><FactFindStatusBadge status={factFindOverview(current).status} /><FactFindStateBadge state={dealFactFindState(current)} className="!text-xs !px-2" />{factFindOverview(current).label && <span className="text-sm text-muted-foreground" data-testid="applicants-signed">{factFindOverview(current).label}</span>}</div>
           <p className="text-sm text-muted-foreground">{[purposeLabel(current.doc_purpose), `${factFindPercent(current)}% complete`, daysSince(lastActivity(current)), `Created ${shortDate(current.created_at)}`].filter(Boolean).join(' · ')}</p>
+          {fileBoard === 'lost' && <p className="ff-card border-warning/60 px-3 py-2 text-sm" data-testid="file-closed-banner"><span className="font-semibold">This file is closed and sits on the Lost board.</span>{closed ? ` ${entryText(closed)}.` : ''} Old personal links no longer open the fact find.</p>}
           <Button variant="outline" className="h-11 sm:h-10 gap-2" data-testid="email-client" onClick={() => setEmailing('general')}><Mail className="w-4 h-4" />Send email</Button>
           <Pipeline stages={BROKER_STAGES} current={brokerStage(current)} label="Fact find progress" />
         </header>
@@ -120,6 +140,16 @@ export default function FactFind() {
             note={emailing === 'document_request' && others ? `This email lists ${primary?.name ?? 'the main applicant'}’s documents and carries their link. Co-applicants upload through their own link.` : undefined}
             sample={isPreviewMode ? { clientEmail: primary?.email || 'sample.client@example.com', firstName: (primary?.name ?? '').split(' ')[0], brokerName: 'Sample Broker', linkAvailable: linkState(primary?.fact_find_links).state === 'active' } : null}
             onSent={() => void load(true)} />; })()}
+        {fileBoard === 'onboarding' && <section className="ff-card p-5 space-y-3" aria-label="Close file" data-testid="file-section">
+          <h2 className="text-lg font-semibold">Close file</h2>
+          <p className="text-sm text-muted-foreground">Moves this deal to the Lost board and cancels the client’s personal fact-find link. Nothing is deleted: the fact find, answers, documents, notes, tasks and timeline are all kept, and nothing is sent to the client. It can be reopened from the Lost board.</p>
+          <CloseFileButton name={findName(current)} disabled={busy || closeFile.busy} className="h-11 sm:h-10" onClick={() => closeFile.askClose({ lead: dealOf(current), name: findName(current), stageLabel: wipStatuses.find(s => s.name === current.leads?.wip_status)?.label ?? (current.leads?.wip_status ? prettyStage(current.leads.wip_status) : null), hasFactFind: true, links: activeLinkCount(current) })} />
+        </section>}
+        {fileBoard === 'lost' && <section className="ff-card p-5 space-y-3" aria-label="Reopen file" data-testid="file-section">
+          <h2 className="text-lg font-semibold">Reopen file</h2>
+          <p className="text-sm text-muted-foreground">Moves this deal from Lost back to Onboarding ({reopenStage(dealOf(current), onboardingStages, onOnboarding).label}). Cancelled personal links stay cancelled — use “New link” above when the client needs one. Nothing is sent to the client.</p>
+          <ReopenFileButton name={findName(current)} disabled={busy || closeFile.busy} className="h-11 sm:h-10" onClick={() => closeFile.askReopen({ lead: dealOf(current), name: findName(current), stage: reopenStage(dealOf(current), onboardingStages, onOnboarding) })} />
+        </section>}
         <section className="ff-card p-5 space-y-3" aria-label="Delete">
           <h2 className="text-lg font-semibold">Delete</h2>
           <p className="text-sm text-muted-foreground">Delete the fact find only, the lead only, or both. You choose on the next step and see exactly what is removed and kept before anything is deleted.</p>
@@ -127,6 +157,6 @@ export default function FactFind() {
         </section>
       </>}
     </div>
-    {deletion.dialog}
+    {deletion.dialog}{closeFile.dialog}
   </main></div></div>;
 }

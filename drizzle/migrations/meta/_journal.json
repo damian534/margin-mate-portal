@@ -246,6 +246,13 @@
       "when": 1797208211823,
       "tag": "0034_remove_new_lead_auto_task",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797290326891,
+      "tag": "0035_deal_close_to_lost_and_reopen",
+      "breakpoints": true
     }
   ]
 }

@@ -21,13 +21,15 @@ import { WaitingOn } from '@/components/standalone-fact-find/FactFindWaitingOn';
 import { NewFactFindDialog, type FactFindDealOption } from '@/components/standalone-fact-find/NewFactFindDialog';
 import { StageChip, saveStage } from '@/components/standalone-fact-find/FactFindStage';
 import { useDeleteChoice } from '@/components/standalone-fact-find/DeleteChoice';
+import { CloseFileButton, ReopenFileButton } from '@/components/CloseFile';
+import { lastClose, latestClose, withLinksRevoked, type CloseLead } from '@/lib/closeFile';
 import { toast } from 'sonner';
 
 export type OnboardingDeal = BoardDeal & { first_name: string; last_name: string; opportunity_name?: string | null; loan_amount?: number | null; stage_entered_at?: string | null; created_at: string };
 type Card = { deal: OnboardingDeal; find: FactFindRow | null; column: string };
 interface Props {
   /** Every deal on the Onboarding dashboard. */ deals: OnboardingDeal[];
-  /** All deals, for choosing one when starting a fact find. */ allDeals: FactFindDealOption[];
+  /** All deals, for choosing one when starting a fact find and for knowing which files are closed. */ allDeals: (FactFindDealOption & Partial<CloseLead>)[];
   wipStatuses: BoardStage[]; loading: boolean;
   onOpenDeal: (deal: OnboardingDeal) => void;
   /** Moves the deal's stage exactly as the CRM does everywhere else. */ onMoveDeal: (dealId: string, stage: string) => void | Promise<void>;
@@ -36,6 +38,9 @@ interface Props {
   tasksByLead?: Map<string, { due_date: string | null; completed: boolean }[]>;
   docsByLead?: Map<string, { requested: number; completed: number }>;
   /** The CRM's own "add deal" button. */ addDeal?: ReactNode;
+  /** Opens the shared Close file dialog for a deal, with its fact find when it has one. */ onCloseFile?: (deal: OnboardingDeal, find: FactFindRow | null) => void;
+  /** Opens the shared Reopen dialog for a closed deal. */ onReopenFile?: (dealId: string) => void;
+  fileBusy?: boolean;
 }
 
 const shortDate = (iso?: string | null) => iso ? new Date(iso).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
@@ -71,12 +76,17 @@ function ApplicantLine({ applicant, purpose, solo, disabled, onChanged, children
  * The Onboarding board: every Onboarding deal as one card, in the merged deal and fact-find columns. A deal's fact find
  * rides on its card; the fact find's own page (answers, document request, emails, audit trail) opens from it.
  */
-export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loading, onOpenDeal, onMoveDeal, onDealsChanged, onDealDeleted, tasksByLead, docsByLead, addDeal }: Props) {
+export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loading, onOpenDeal, onMoveDeal, onDealsChanged, onDealDeleted, tasksByLead, docsByLead, addDeal, onCloseFile, onReopenFile, fileBusy }: Props) {
   const { effectiveBrokerId, isPreviewMode } = useAuth(); const navigate = useNavigate(); const queryClient = useQueryClient();
   // Sample mode only: a deletion made on the fact find's own page is carried back here, since neither screen saves anything.
   const location = useLocation(); const carried = isPreviewMode ? (location.state as { sampleDeleted?: { findId: string; lead: boolean } } | null)?.sampleDeleted ?? null : null;
   const deals = useMemo(() => carried?.lead ? everyDeal.filter(deal => deal.id !== sampleOnboardingDealId(carried.findId)) : everyDeal, [everyDeal, carried]);
-  const [finds, setFinds] = useState<FactFindRow[]>([]); const [findsLoading, setFindsLoading] = useState(true);
+  const [loadedFinds, setFinds] = useState<FactFindRow[]>([]); const [findsLoading, setFindsLoading] = useState(true);
+  // Sample mode saves nothing, so a file closed on screen shows its fact find's links as cancelled here.
+  const closedAt = useMemo(() => new Map(allDeals.flatMap(deal => { const closed = lastClose(deal); return closed ? [[deal.id, closed] as const] : []; })), [allDeals]);
+  // Links cancelled by a close stay cancelled after a reopen, on screen as in the database.
+  const revokedAt = useMemo(() => new Map(allDeals.flatMap(deal => { const closed = latestClose(deal); return closed ? [[deal.id, closed.at] as const] : []; })), [allDeals]);
+  const finds = useMemo(() => isPreviewMode ? loadedFinds.map(find => revokedAt.has(find.deal_id) ? withLinksRevoked(find, revokedAt.get(find.deal_id)!) : find) : loadedFinds, [loadedFinds, revokedAt, isPreviewMode]);
   const [query, setQuery] = useState(''); const [filter, setFilter] = useState('all'); const [busy, setBusy] = useState(false);
   const [view, setView] = usePersistedState<'list' | 'board'>('crm.onboarding.view', 'list');
   const [creating, setCreating] = useState(false);
@@ -93,6 +103,8 @@ export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loadi
   };
   useEffect(() => { void load(); }, [effectiveBrokerId, isPreviewMode]); // eslint-disable-line react-hooks/exhaustive-deps
   useFactFindAutoRefresh(() => load(true), !!effectiveBrokerId && !isPreviewMode);
+  // A file closed or reopened (here or in the deal view) changes which deals are on the board and cancels links: read the fact finds again.
+  useEffect(() => { if (!isPreviewMode && effectiveBrokerId) void load(true); }, [everyDeal.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const reload = () => load();
   const refreshDeals = () => void queryClient.invalidateQueries({ queryKey: ['deal-fact-find-states'] });
   const openFind = (id: string) => navigate(`/fact-find?id=${id}${isPreviewMode ? '&preview=true' : ''}`);
@@ -153,7 +165,7 @@ export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loadi
     <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2" role="group" aria-label="Filter by stage">
       {[{ key: 'all', label: 'All onboarding' }, ...columns].map(tile => <button key={tile.key} type="button" aria-pressed={filter === tile.key} data-testid={`count-${tile.key}`} onClick={() => setFilter(tile.key)} className={`${FF.tile} ${filter === tile.key ? FF.tileOn : FF.tileOff}`}><span className={FF.tileNumber}>{tile.key === 'all' ? placed.cards.length : placed.counts[tile.key] ?? 0}</span><span className={`${FF.tileLabel} break-words`}>{tile.label}</span></button>)}
     </div>
-    {isPreviewMode && <p className="ff-card px-3 py-2 text-xs text-muted-foreground" data-testid="sample-banner">Sample mode — these are made-up deals and fact finds. Moving a card, or deleting a fact find or a lead, changes this screen only; nothing is saved, sent or deleted.</p>}
+    {isPreviewMode && <p className="ff-card px-3 py-2 text-xs text-muted-foreground" data-testid="sample-banner">Sample mode — these are made-up deals and fact finds. Moving a card, closing or reopening a file, or deleting a fact find or a lead, changes this screen only; nothing is saved, sent or deleted.</p>}
     <div className="flex justify-end"><div role="group" aria-label="View" className={FF.viewGroup}>{([['list', 'List', List], ['board', 'Board', Columns3]] as const).map(([key, name, Icon]) => <button key={key} type="button" aria-pressed={view === key} data-testid={`view-${key}`} onClick={() => setView(key)} className={`${FF.viewButton} ${view === key ? FF.viewOn : FF.viewOff}`}><Icon className="w-3.5 h-3.5" aria-hidden />{name}</button>)}</div></div>
     <div className="relative"><Search className={FF.searchIcon} aria-hidden /><Input className={FF.search} aria-label="Search by client name" placeholder="Search by client name…" value={query} onChange={e => setQuery(e.target.value)} /></div>
 
@@ -178,6 +190,7 @@ export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loadi
                 <Button variant="outline" size="sm" className={`${FF.openButton} w-full`} onClick={() => onOpenDeal(deal)}><Briefcase className="w-3.5 h-3.5 mr-1" />Open deal</Button>
               </> : <>{meta.slice(0, 2).length > 0 && <div className={FF.cardFigures}><span className={FF.cardFigure}>{meta[0]}</span><span className="text-muted-foreground">{meta[1] ?? ''}</span></div>}{meta.slice(2).map(line => <p key={line} className={FF.meta}>{line}</p>)}</>}
               <StageSelect card={card} className={FF.cardSelect} />
+              {onCloseFile && <CloseFileButton name={name} disabled={busy || fileBusy} className="w-full h-9 sm:h-7 text-xs" onClick={() => onCloseFile(deal, find)} />}
             </article></li>; })}</ul>
             : <p className={FF.empty} data-testid="kanban-empty">No deals at this stage</p>}
         </section>; })}</div>
@@ -201,6 +214,7 @@ export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loadi
                 <StageSelect card={card} className="h-9 sm:h-7 w-[10rem] sm:w-[11.5rem] text-xs" />
                 <Button variant="outline" size="sm" className={FF.openButton} onClick={() => find ? openFind(find.id) : onOpenDeal(deal)}>Open<ChevronRight className="w-3.5 h-3.5" /></Button>
                 {find && <Button variant="ghost" size="icon" className={FF.iconButton} aria-label={`Open the deal for ${name}`} title="Open deal" onClick={() => onOpenDeal(deal)}><Briefcase className="w-3.5 h-3.5" /></Button>}
+                {onCloseFile && <CloseFileButton name={name} disabled={busy || fileBusy} className="h-9 sm:h-7 px-2 text-xs shrink-0" onClick={() => onCloseFile(deal, find)} />}
                 {find && <Button variant="ghost" size="icon" className={`${FF.iconButton} hover:text-destructive`} disabled={busy} aria-label={`Delete options for ${name}`} title="Delete fact find, lead or both" data-testid="delete-bin" onClick={() => deletion.ask(find)}><Trash2 className="w-3.5 h-3.5" /></Button>}
               </div>
             </div>
@@ -210,12 +224,12 @@ export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loadi
     </section>}
 
     {/* A fact find whose deal sits on another dashboard is never dropped: it is listed here, outside the columns. */}
-    {!loading && !isPreviewMode && placed.elsewhere.length > 0 && <section className={FF.list} aria-label="Fact finds on deals outside Onboarding" data-testid="fact-finds-elsewhere">
+    {!loading && placed.elsewhere.length > 0 && <section className={FF.list} aria-label="Fact finds on deals outside Onboarding" data-testid="fact-finds-elsewhere">
       <p className="px-3 py-2 sm:px-4 text-xs text-muted-foreground"><span className="font-semibold text-foreground">Fact finds on deals outside Onboarding ({placed.elsewhere.length})</span> — these deals sit on another dashboard, so they are not counted in the columns above.</p>
-      {placed.elsewhere.map(find => <article key={find.id} data-testid="elsewhere-row" className={FF.row}><div className={FF.rowHead}>
-        <div className={FF.rowMain}><h3 className={FF.rowTitle}><button type="button" className={FF.rowTitleButton} onClick={() => openFind(find.id)}>{findName(find)}</button></h3><FactFindStatusBadge status={factFindOverview(find).status} /><StageChip stage={journeyStage(find)} /></div>
-        <div className={FF.rowActions}><Button variant="outline" size="sm" className={FF.openButton} onClick={() => openFind(find.id)}>Open<ChevronRight className="w-3.5 h-3.5" /></Button></div>
-      </div></article>)}
+      {placed.elsewhere.map(find => { const closed = closedAt.get(find.deal_id); return <article key={find.id} data-testid="elsewhere-row" className={FF.row}><div className={FF.rowHead}>
+        <div className={FF.rowMain}><h3 className={FF.rowTitle}><button type="button" className={FF.rowTitleButton} onClick={() => openFind(find.id)}>{findName(find)}</button></h3><FactFindStatusBadge status={factFindOverview(find).status} /><StageChip stage={journeyStage(find)} />{closed && <span data-testid="file-closed-chip" className={`${FF.chip} ${FF.amber}`}>File closed — on the Lost board</span>}</div>
+        <div className={`${FF.rowActions} max-w-full flex-wrap`}><Button variant="outline" size="sm" className={FF.openButton} onClick={() => openFind(find.id)}>Open<ChevronRight className="w-3.5 h-3.5" /></Button>{closed && onReopenFile && <ReopenFileButton name={findName(find)} disabled={fileBusy} className="h-9 sm:h-7 px-2 text-xs shrink-0" onClick={() => onReopenFile(find.deal_id)} />}</div>
+      </div></article>; })}
     </section>}
     <NewFactFindDialog open={creating} onOpenChange={setCreating} deals={allDeals} withFactFind={withFactFind} onChanged={async () => { await load(); await onDealsChanged(); }} onOpenFind={openFind} />
     {deletion.dialog}

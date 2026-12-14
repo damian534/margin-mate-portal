@@ -2516,6 +2516,7 @@ export type Database = {
           approved_date: string | null
           assigned_to: string | null
           broker_id: string | null
+          close_history: NonNullable<Json>
           co_applicant_contact_id: string | null
           co_applicant_contact_id_2: string | null
           co_applicant_contact_id_3: string | null
@@ -2570,6 +2571,7 @@ export type Database = {
           approved_date?: string | null
           assigned_to?: string | null
           broker_id?: string | null
+          close_history?: NonNullable<Json>
           co_applicant_contact_id?: string | null
           co_applicant_contact_id_2?: string | null
           co_applicant_contact_id_3?: string | null
@@ -2623,6 +2625,7 @@ export type Database = {
           approved_date?: string | null
           assigned_to?: string | null
           broker_id?: string | null
+          close_history?: NonNullable<Json>
           co_applicant_contact_id?: string | null
           co_applicant_contact_id_2?: string | null
           co_applicant_contact_id_3?: string | null
@@ -4267,6 +4270,11 @@ export type Database = {
         }
         Returns: string
       }
+      deal_close_to_lost: {
+        Args: { _lead_id: string; _reason: string }
+        Returns: Json
+      }
+      deal_reopen_to_onboarding: { Args: { _lead_id: string }; Returns: Json }
       decline_lead_referral: {
         Args: { _referral_id: string }
         Returns: undefined
