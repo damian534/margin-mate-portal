@@ -239,6 +239,13 @@
       "when": 1797206543693,
       "tag": "0033_connect_email_record_link_flag",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797208211823,
+      "tag": "0034_remove_new_lead_auto_task",
+      "breakpoints": true
     }
   ]
 }

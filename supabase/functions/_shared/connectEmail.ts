@@ -95,7 +95,10 @@ export function documentRequestBody(input: { firstName?: string | null; items: s
 /** General email: a greeting and the broker's sign-off, nothing else. */
 export const generalBody = (input: { firstName?: string | null; brokerName?: string | null }) => [`Hi ${first(input.firstName)},`, '', '', '', signOff(input.brokerName)].join('\n');
 /** Puts the link token where the cursor is (replacing any selection) and says where the cursor goes next. */
+/** Puts the link token on a line of its own: text on either side of the cursor is pushed away by a blank line. */
 export function insertLinkToken(body: string, start: number, end: number) {
   const from = Math.max(0, Math.min(start, body.length)); const to = Math.max(from, Math.min(end, body.length));
-  return { body: body.slice(0, from) + SECURE_LINK + body.slice(to), cursor: from + SECURE_LINK.length };
+  const before = body.slice(0, from).replace(/[ \t]+$/, ''); const after = body.slice(to).replace(/^[ \t]+/, '');
+  const lead = before && !before.endsWith('\n') ? '\n\n' : ''; const trail = after && !after.startsWith('\n') ? '\n\n' : '';
+  return { body: before + lead + SECURE_LINK + trail + after, cursor: before.length + lead.length + SECURE_LINK.length };
 }

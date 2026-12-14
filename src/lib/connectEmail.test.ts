@@ -62,8 +62,19 @@ describe('rendering', () => {
     expect(html.match(/<li /g)).toHaveLength(2);
     expect(html).toMatch(/<\/ul><p[^>]*>Bye<\/p>/);
   });
-  it('inserts the token at the cursor, replacing a selection', () => {
-    expect(insertLinkToken('Hello world', 6, 11)).toEqual({ body: `Hello ${SECURE_LINK}`, cursor: 6 + SECURE_LINK.length });
+  it('inserts the token at the cursor, replacing a selection, on a line of its own', () => {
+    expect(insertLinkToken('Hello world', 6, 11)).toEqual({ body: `Hello\n\n${SECURE_LINK}`, cursor: 7 + SECURE_LINK.length });
+    expect(insertLinkToken('', 0, 0)).toEqual({ body: SECURE_LINK, cursor: SECURE_LINK.length });
+  });
+  it('never puts the link hard against the text around it', () => {
+    // The case seen live: cursor at the very end, straight after the sign-off.
+    const end = insertLinkToken('Kind regards,\nDamian\nMargin', 27, 27);
+    expect(end.body).toBe(`Kind regards,\nDamian\nMargin\n\n${SECURE_LINK}`);
+    expect(renderEmailHtml(end.body, 'general', 'https://example.com/x')).not.toContain(`Margin${LINK_TEXT.general}`);
+    expect(insertLinkToken('BeforeAfter', 6, 6).body).toBe(`Before\n\n${SECURE_LINK}\n\nAfter`);
+    // Already on its own line: nothing is added.
+    expect(insertLinkToken('Hi\n\n\n\nBye', 4, 4).body).toBe(`Hi\n\n${SECURE_LINK}\n\nBye`);
+    expect(insertLinkToken('Hi\n', 3, 3)).toEqual({ body: `Hi\n${SECURE_LINK}`, cursor: 3 + SECURE_LINK.length });
   });
 });
 
