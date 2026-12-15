@@ -5,8 +5,10 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&family=Poppins:wght@300;400;500;600;700&display=swap');
 
 @layer base {
+  /* The whole interface uses the fact-find look (Dec 2026): warm paper, white 8px cards, Margin red, Archivo
+     headlines. These are the same values the .ff-paper scope below sets, so every page, dialog and toast matches. */
   :root {
-    --background: 0 0% 100%;
+    --background: 60 23% 97.5%;
     --foreground: 0 0% 10%;
 
     --card: 0 0% 100%;
@@ -15,14 +17,14 @@
     --popover: 0 0% 100%;
     --popover-foreground: 0 0% 10%;
 
-    --primary: 2 76% 48%;
+    --primary: 3.2 79.1% 53.1%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 0 0% 95%;
+    --secondary: 48 20% 93.5%;
     --secondary-foreground: 0 0% 15%;
 
-    --muted: 0 0% 94%;
-    --muted-foreground: 0 0% 40%;
+    --muted: 48 20% 93.5%;
+    --muted-foreground: 40 6% 38%;
 
     --accent: 0 0% 73%;
     --accent-foreground: 0 0% 10%;
@@ -30,11 +32,12 @@
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 0 0% 88%;
-    --input: 0 0% 88%;
-    --ring: 2 76% 48%;
+    --border: 45 19% 87.5%;
+    --input: 45 19% 82%;
+    --ring: 3.2 79.1% 53.1%;
 
-    --radius: 0.625rem;
+    --radius: 0.5rem;
+    --ff-ink: 0 0% 7%;
 
     --sidebar-background: 0 0% 8%;
     --sidebar-foreground: 0 0% 90%;
@@ -128,6 +131,10 @@
 .ff-paper h1 { font-weight: 700; }
 .ff-paper .rounded-xl, .ff-paper .rounded-2xl, .ff-paper .rounded-lg { border-radius: 0.5rem; }
 .ff-paper input:not([type='file']), .ff-paper select, .ff-paper textarea { background-color: hsl(var(--card)); }
+/* The same headline font, card corners and flat panels everywhere, including dialogs and menus that open outside a page. */
+h1, h2, h3, .ff-head { font-family: 'Archivo Variable', 'Archivo', 'Poppins', system-ui, sans-serif; letter-spacing: -0.01em; }
+h1 { font-weight: 700; }
+.rounded-xl, .rounded-2xl { border-radius: 0.5rem; }
 /* Leads dashboard: the same paper look; its large rounded, shadowed panels become flat 8px white cards. */
 /* Wide boards scroll inside their own panel, so the page itself is not clipped (a clipped toolbar could not be reached). */
 .leads-paper { overflow-x: visible; }

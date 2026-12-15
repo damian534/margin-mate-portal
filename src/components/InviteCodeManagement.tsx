@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { toast } from 'sonner';
+import { isStaffInvite } from '@/lib/staffAccess';
 import { Plus, Copy, Link2, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -32,12 +33,12 @@ export function InviteCodeManagement() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [newLabel, setNewLabel] = useState('');
   const [newMaxUses, setNewMaxUses] = useState('');
-  const [newTargetRole, setNewTargetRole] = useState<'referral_partner' | 'broker_staff'>('referral_partner');
+  const [newTargetRole, setNewTargetRole] = useState<'broker_staff'>('broker_staff');
 
   useEffect(() => {
     if (isPreviewMode) {
       setCodes([
-        { id: '1', broker_id: 'preview', code: 'MARGIN-ABC123', label: 'General invite', used_count: 3, max_uses: null, expires_at: null, is_active: true, created_at: new Date().toISOString(), target_role: 'referral_partner' },
+        { id: '1', broker_id: 'preview', code: 'MARGIN-ABC123', label: 'Old partner invite', used_count: 3, max_uses: null, expires_at: null, is_active: true, created_at: new Date().toISOString(), target_role: 'referral_partner' },
         { id: '2', broker_id: 'preview', code: 'MARGIN-XYZ789', label: 'Admin Staff', used_count: 1, max_uses: 10, expires_at: null, is_active: true, created_at: new Date().toISOString(), target_role: 'broker_staff' },
       ]);
       setLoading(false);
@@ -72,7 +73,7 @@ export function InviteCodeManagement() {
       setDialogOpen(false);
       setNewLabel('');
       setNewMaxUses('');
-      setNewTargetRole('referral_partner');
+      setNewTargetRole('broker_staff');
       return;
     }
 
@@ -89,7 +90,7 @@ export function InviteCodeManagement() {
     setDialogOpen(false);
     setNewLabel('');
     setNewMaxUses('');
-    setNewTargetRole('referral_partner');
+    setNewTargetRole('broker_staff');
     fetchCodes();
   };
 
@@ -117,8 +118,8 @@ export function InviteCodeManagement() {
     <Card>
       <CardHeader className="flex flex-row items-center justify-between">
         <div>
-          <CardTitle className="text-lg">Invite Codes</CardTitle>
-          <CardDescription>Generate invite links for referral partners to register</CardDescription>
+          <CardTitle className="text-lg">Staff invites</CardTitle>
+          <CardDescription>Invite links for Margin staff. Partner sign-ups are switched off, so old partner codes no longer open anything.</CardDescription>
         </div>
         <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
           <DialogTrigger asChild>
@@ -126,47 +127,16 @@ export function InviteCodeManagement() {
           </DialogTrigger>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Create Invite Code</DialogTitle>
+              <DialogTitle>Create staff invite</DialogTitle>
             </DialogHeader>
             <div className="space-y-4 mt-2">
-              <div className="space-y-2">
-                <Label>Invite Type</Label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setNewTargetRole('referral_partner')}
-                    className={`rounded-lg border-2 p-2.5 text-center text-sm font-medium transition-all ${
-                      newTargetRole === 'referral_partner'
-                        ? 'border-primary bg-primary/5 text-primary'
-                        : 'border-border text-muted-foreground hover:border-primary/40'
-                    }`}
-                  >
-                    Referral Partner
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setNewTargetRole('broker_staff')}
-                    className={`rounded-lg border-2 p-2.5 text-center text-sm font-medium transition-all ${
-                      newTargetRole === 'broker_staff'
-                        ? 'border-primary bg-primary/5 text-primary'
-                        : 'border-border text-muted-foreground hover:border-primary/40'
-                    }`}
-                  >
-                    Admin Staff
-                  </button>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {newTargetRole === 'broker_staff'
-                    ? 'Staff get full CRM access under your account (no settings or invites)'
-                    : 'Partners can submit and track their referrals'}
-                </p>
-              </div>
+              <p className="text-xs text-muted-foreground">Staff get full CRM access under your account (no settings or invites).</p>
               <div className="space-y-2">
                 <Label>Label (optional)</Label>
                 <Input
                   value={newLabel}
                   onChange={(e) => setNewLabel(e.target.value)}
-                  placeholder="e.g. RE Agency Partners"
+                  placeholder="e.g. New assistant"
                 />
               </div>
               <div className="space-y-2">
@@ -188,7 +158,7 @@ export function InviteCodeManagement() {
         {loading ? (
           <p className="text-muted-foreground text-center py-8">Loading...</p>
         ) : codes.length === 0 ? (
-          <p className="text-muted-foreground text-center py-8">No invite codes yet. Create one to invite referral partners.</p>
+          <p className="text-muted-foreground text-center py-8">No invite codes yet. Create one to invite a staff member.</p>
         ) : (
           <Table>
             <TableHeader>
@@ -208,7 +178,7 @@ export function InviteCodeManagement() {
                   <TableCell className="font-mono font-medium">{code.code}</TableCell>
                   <TableCell>
                     <Badge variant={code.target_role === 'broker_staff' ? 'secondary' : 'outline'}>
-                      {code.target_role === 'broker_staff' ? 'Staff' : 'Partner'}
+                      {code.target_role === 'broker_staff' ? 'Staff' : code.target_role === 'broker' ? 'Broker' : 'Partner — retired'}
                     </Badge>
                   </TableCell>
                   <TableCell className="text-muted-foreground">{code.label || '—'}</TableCell>
@@ -232,9 +202,11 @@ export function InviteCodeManagement() {
                       <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => copyCode(code.code)} title="Copy code">
                         <Copy className="w-3.5 h-3.5" />
                       </Button>
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => copyLink(code.code)} title="Copy invite link">
-                        <Link2 className="w-3.5 h-3.5" />
-                      </Button>
+                      {isStaffInvite(code.target_role, true) && (
+                        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => copyLink(code.code)} title="Copy invite link">
+                          <Link2 className="w-3.5 h-3.5" />
+                        </Button>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>

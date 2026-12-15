@@ -19,7 +19,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { toast } from 'sonner';
 import { format, isPast, isToday } from 'date-fns';
-import { notifyPartnerNote } from '@/lib/notifications';
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { useTeamMembers } from '@/hooks/useTeamMembers';
 import {
@@ -277,7 +276,8 @@ export function LeadDetailSheet({
   const [tasks, setTasks] = useState<Task[]>([]);
   const [taskTemplates, setTaskTemplates] = useState<{ id: string; name: string; task_title: string; due_in_days: number | null; checklist_items: { text: string }[] }[]>([]);
   const [newNote, setNewNote] = useState('');
-  const [notifyPartner, setNotifyPartner] = useState(!!lead?.referral_partner_id);
+  // Notes never email a referral partner any more; the saved flag stays false.
+  const notifyPartner = false;
   const [noteType, setNoteType] = useState<'note' | 'email' | 'call' | 'text'>('note');
   const [noteFiles, setNoteFiles] = useState<File[]>([]);
   const noteFileInputRef = useRef<HTMLInputElement>(null);
@@ -382,7 +382,6 @@ export function LeadDetailSheet({
       fetchNotes(lead.id);
       fetchTasks(lead.id);
       fetchTaskTemplates();
-      setNotifyPartner(!!lead.referral_partner_id);
       if (lead.referred_by_contact_id && !isPreviewMode) {
         supabase.from('leads').select('id', { count: 'exact', head: true })
           .eq('referred_by_contact_id', lead.referred_by_contact_id)
@@ -533,7 +532,7 @@ export function LeadDetailSheet({
       const fakeNote: Note = { id: `preview-${Date.now()}`, content: noteContent.trim(), notify_partner: notifyPartner, created_at: new Date().toISOString(), author_id: user.id, task_id: taskId || null };
       setNotes(prev => [fakeNote, ...prev]);
       toast.success('Note added (preview)');
-    if (!taskId) { setNewNote(''); setNotifyPartner(false); setNoteType('note'); }
+    if (!taskId) { setNewNote(''); setNoteType('note'); }
       return true;
     }
     const insertData: any = { lead_id: lead.id, author_id: user.id, content: noteContent.trim(), notify_partner: notifyPartner };
@@ -559,11 +558,8 @@ export function LeadDetailSheet({
         });
       }
     }
-    if (notifyPartner && lead.referral_partner_id) {
-      notifyPartnerNote(lead, noteContent.trim()).catch(err => console.error('Email notification failed:', err));
-    }
-    toast.success(notifyPartner ? 'Note added & partner notified' : 'Note added');
-    if (!taskId) { setNewNote(''); setNotifyPartner(false); setNoteFiles([]); setNoteType('note'); }
+    toast.success('Note added');
+    if (!taskId) { setNewNote(''); setNoteFiles([]); setNoteType('note'); }
     fetchNotes(lead.id);
     return true;
   };
@@ -1279,6 +1275,7 @@ export function LeadDetailSheet({
             status={currentStageChoice(lead)}
             stageGroups={buildStageChoices(statuses as any, wipStatusList as any)}
             source={lead.source}
+            referredBy={referrerName ? `${referrerName}${referrerCompany ? ` — ${referrerCompany}` : ''}` : sourceContactName ? `${sourceContactName} (client)` : null}
             sources={leadSources}
             createdAt={lead.created_at}
             customFields={lead.custom_fields as unknown as Record<string, unknown>}
@@ -1466,7 +1463,7 @@ export function LeadDetailSheet({
             <div className="px-3 py-2 bg-muted/40 border-b border-border flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Users className="w-3.5 h-3.5 text-primary" />
-                <span className="text-xs font-semibold uppercase tracking-wider text-foreground">Referral Partner</span>
+                <span className="text-xs font-semibold uppercase tracking-wider text-foreground">Referral source</span>
               </div>
             </div>
             <div className="p-3">
@@ -1483,13 +1480,13 @@ export function LeadDetailSheet({
                       </p>
                     )}
                   </div>
-                  <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive" title="Remove partner"
+                  <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive" title="Remove referrer"
                     onClick={async () => {
                       onLeadChange?.({ ...lead, referral_partner_id: null });
                       if (!isPreviewMode) {
                         await supabase.from('leads').update({ referral_partner_id: null } as any).eq('id', lead.id);
                       }
-                      toast.success('Referral partner removed');
+                      toast.success('Referrer removed');
                     }}
                   >
                     <X className="w-3.5 h-3.5" />
@@ -1500,15 +1497,15 @@ export function LeadDetailSheet({
                 <div className="flex items-center gap-3 mb-2">
                   <div className="w-9 h-9 rounded-full bg-muted flex items-center justify-center text-muted-foreground text-xs shrink-0">?</div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm text-muted-foreground italic">Unknown partner</p>
+                    <p className="text-sm text-muted-foreground italic">Unknown referrer</p>
                   </div>
-                  <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive" title="Remove partner"
+                  <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive" title="Remove referrer"
                     onClick={async () => {
                       onLeadChange?.({ ...lead, referral_partner_id: null });
                       if (!isPreviewMode) {
                         await supabase.from('leads').update({ referral_partner_id: null } as any).eq('id', lead.id);
                       }
-                      toast.success('Referral partner removed');
+                      toast.success('Referrer removed');
                     }}
                   >
                     <X className="w-3.5 h-3.5" />
@@ -1519,14 +1516,14 @@ export function LeadDetailSheet({
                 <PopoverTrigger asChild>
                   <Button variant="outline" className="w-full justify-start gap-2 text-muted-foreground font-normal h-9">
                     <Search className="w-4 h-4 shrink-0" />
-                    <span>{lead.referral_partner_id ? 'Change referral partner...' : 'Search for referral partner...'}</span>
+                    <span>{lead.referral_partner_id ? 'Change referrer...' : 'Search for a referrer...'}</span>
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent className="w-[320px] p-0 bg-background border border-border shadow-lg z-[100]" align="start">
                   <Command>
                     <CommandInput placeholder="Type a name to search..." />
                     <CommandList>
-                      <CommandEmpty>No partners found.</CommandEmpty>
+                      <CommandEmpty>No referrers found.</CommandEmpty>
                       <CommandGroup>
                         {referrersList.map(r => (
                           <CommandItem
@@ -1539,7 +1536,7 @@ export function LeadDetailSheet({
                               if (!isPreviewMode) {
                                 await supabase.from('leads').update({ referral_partner_id: partnerId } as any).eq('id', lead.id);
                               }
-                              toast.success(`Linked to ${r.full_name || 'partner'}`);
+                              toast.success(`Linked to ${r.full_name || 'referrer'}`);
                             }}
                             className="flex items-center gap-3 px-3 py-2.5 cursor-pointer"
                           >
@@ -1995,8 +1992,6 @@ export function LeadDetailSheet({
                 )}
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <Checkbox id="notify-detail" checked={notifyPartner} onCheckedChange={(v) => setNotifyPartner(v === true)} />
-                    <Label htmlFor="notify-detail" className="text-xs cursor-pointer">Notify partner</Label>
                     <input
                       ref={noteFileInputRef}
                       type="file"

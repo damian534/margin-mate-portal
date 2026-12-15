@@ -6,7 +6,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useLeadStatuses } from '@/hooks/useLeadStatuses';
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { SAMPLE_LEADS_WITH_REFERRERS, SAMPLE_NOTES, SAMPLE_COMPANIES, SAMPLE_REFERRERS } from '@/lib/sample-data';
-import { sampleLeads, sampleLeadTasks, sampleOnboardingLeads, sampleStageLeads } from '@/lib/leadSamples';
+import { sampleLeads, sampleLeadTasks, sampleOnboardingLeads, sampleStageLeads, sampleReferrers } from '@/lib/leadSamples';
 import { OnboardingBoard } from '@/components/OnboardingBoard';
 import { CloseFileButton, ReopenFileButton, useCloseFile } from '@/components/CloseFile';
 import { activeLinkCount, applyEntry, lastClose, prettyStage, reopenStage, type CloseEntry } from '@/lib/closeFile';
@@ -47,7 +47,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Separator } from '@/components/ui/separator';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
-import { notifyPartnerStatusChange } from '@/lib/notifications';
 import { settlementTransition } from '@/lib/settlementTransition';
 import { Search, TrendingUp, Clock, CheckCircle, AlertCircle, Filter, ListTodo, List, Columns, Building2, Users, BarChart3, DollarSign, Contact as ContactIcon, CalendarClock, Share2, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { Briefcase, Wrench, Landmark, Settings2, LogOut } from 'lucide-react';
@@ -225,7 +224,7 @@ export default function AdminCRM() {
       setLeads([...(SAMPLE_LEADS_WITH_REFERRERS as Lead[]), ...(sampleLeads() as unknown as Lead[]), ...(sampleOnboardingLeads() as unknown as Lead[]), ...(sampleStageLeads() as unknown as Lead[])]);
       setLeadTasks(sampleLeadTasks());
       setCompanies(SAMPLE_COMPANIES as Company[]);
-      setReferrers(SAMPLE_REFERRERS as ReferrerProfileData[]);
+      setReferrers([...(SAMPLE_REFERRERS as ReferrerProfileData[]), ...sampleReferrers()]);
       setLeadSources(defaultSources);
       setContacts([
         { id: 'c1', first_name: 'John', last_name: 'Smith', email: 'john@email.com', phone: '0411 222 333', company: 'Smith & Co', type: 'client', notes: 'Existing client since 2023', created_by: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
@@ -629,12 +628,7 @@ export default function AdminCRM() {
     setLeads(prev => prev.map(l => l.id === leadId ? { ...l, ...patch, status, stage_entered_at: stageNow } : l));
     if (selectedLead?.id === leadId) setSelectedLead(prev => prev ? { ...prev, ...patch, status, stage_entered_at: stageNow } : null);
 
-    // Send email notification to partner if lead has one
-    if (lead?.referral_partner_id && oldStatus !== status) {
-      const statusConfig = statuses.find(s => s.name === status);
-      notifyPartnerStatusChange(lead, oldStatus, status, statusConfig?.label || status)
-        .catch(err => console.error('Status email notification failed:', err));
-    }
+    // A status change emails nobody: the referral partner email was removed with the partner portal.
   };
 
   const updateWipStatus = async (leadId: string, wip_status: string | null) => {

@@ -13,12 +13,11 @@ import Index from "./pages/Index";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import ResetPassword from "./pages/ResetPassword";
-import PartnerDashboard from "./pages/PartnerDashboard";
+import StaffOnly from "./pages/StaffOnly";
 import AdminCRM from "./pages/AdminCRM";
 import ClientProfile from "./pages/ClientProfile";
 
 import AdminSettings from "./pages/AdminSettings";
-import SubmitReferral from "./pages/SubmitReferral";
 import NotFound from "./pages/NotFound";
 import Preview from "./pages/Preview";
 import Tools from "./pages/Tools";
@@ -39,34 +38,24 @@ import Workflows from "./pages/Workflows";
 import FactFind from "./pages/FactFind";
 import FactFindClient from "./pages/FactFindClient";
 import FactFindOpen from "./pages/FactFindOpen";
+import { accessFor, RETIRED_PARTNER_PATHS, STAFF_ONLY_PATH } from "@/lib/staffAccess";
 const queryClient = new QueryClient();
 
-function ProtectedRoute({ children, requiredRole }: { children: React.ReactNode; requiredRole?: 'broker' | 'referral_partner' | 'super_admin' | 'broker_or_admin' | 'broker_staff' }) {
-  const { user, role, loading, isBrokerOrAdmin, isPreviewMode } = useAuth();
-  
+/**
+ * Every signed-in screen goes through here. Connect is for Margin staff only: a partner-only account is sent to the
+ * staff-only notice (which signs it out) and never reaches a screen. The rule itself is in src/lib/staffAccess.ts.
+ */
+function ProtectedRoute({ children, requiredRole }: { children: React.ReactNode; requiredRole?: 'broker_or_admin' }) {
+  const { user, role, loading, isPreviewMode } = useAuth();
+
   if (loading) {
-    return <div className="min-h-screen flex items-center justify-center text-muted-foreground">Loading...</div>;
+    return <div className="ff-paper min-h-screen flex items-center justify-center text-muted-foreground">Loading...</div>;
   }
-  if (!user && !isPreviewMode) return <Navigate to="/login" replace />;
-  
-  // No role requirement - just needs auth
-  if (!requiredRole) return <>{children}</>;
-  
-  // Role-based routing
-  if (requiredRole === 'broker_or_admin') {
-    if (isBrokerOrAdmin) return <>{children}</>;
-    return <Navigate to="/dashboard" replace />;
-  }
-  
-  // Specific role required
-  if (role === requiredRole) return <>{children}</>;
-  
-  // Wrong role - redirect to correct dashboard
-  if (isBrokerOrAdmin) return <Navigate to="/admin" replace />;
-  if (role === 'referral_partner') return <Navigate to="/dashboard" replace />;
-  
-  // No role at all - send to home
-  return <Navigate to="/" replace />;
+  const access = accessFor({ signedIn: !!user || isPreviewMode, role, needsStaff: requiredRole === 'broker_or_admin' });
+  if (access === 'sign_in') return <Navigate to="/login" replace />;
+  if (access === 'staff_only') return <Navigate to={STAFF_ONLY_PATH} replace />;
+  if (access === 'home') return <Navigate to="/" replace />;
+  return <>{children}</>;
 }
 
 const App = () => (
@@ -86,11 +75,9 @@ const App = () => (
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
             <Route path="/reset-password" element={<ResetPassword />} />
-            <Route path="/dashboard" element={
-              <ProtectedRoute requiredRole="referral_partner">
-                <PartnerDashboard />
-              </ProtectedRoute>
-            } />
+            {/* The partner portal is retired: its old addresses only ever lead to staff sign-in. */}
+            {RETIRED_PARTNER_PATHS.map(path => <Route key={path} path={path} element={<Navigate to="/login" replace />} />)}
+            <Route path={STAFF_ONLY_PATH} element={<StaffOnly />} />
             <Route path="/admin" element={
               <ProtectedRoute requiredRole="broker_or_admin">
                 <AdminCRM />
@@ -118,11 +105,6 @@ const App = () => (
               </ProtectedRoute>
             } />
             <Route path="/workflows" element={<ProtectedRoute requiredRole="broker_or_admin"><Workflows /></ProtectedRoute>} />
-            <Route path="/submit-referral" element={
-              <ProtectedRoute>
-                <SubmitReferral />
-              </ProtectedRoute>
-            } />
             <Route path="/tools" element={
               <ProtectedRoute>
                 <Tools />

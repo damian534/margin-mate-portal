@@ -13,9 +13,10 @@ export function StatusBadge({ status, statuses }: StatusBadgeProps) {
 
   return (
     <span
-      className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium"
+      className="inline-flex items-center shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold"
       style={{
-        backgroundColor: `${color}20`,
+        backgroundColor: `${color}1a`,
+        borderColor: `${color}55`,
         color: color,
       }}
     >

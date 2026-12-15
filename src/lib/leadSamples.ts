@@ -6,6 +6,10 @@ const day = (now: number, daysAhead: number) => new Date(now + daysAhead * DAY).
 
 const BASE = { referral_partner_id: null, broker_id: null, custom_fields: {}, referrer_commission: null, referrer_commission_type: 'percentage', referrer_commission_paid: false, company_commission: null, company_commission_type: 'percentage', company_commission_paid: false, source_contact_id: null, referred_by_contact_id: null, wip_status: null, assigned_to: null, opportunity_name: null };
 
+/** A made-up referrer, so a deal's referral source can be seen in sample mode. Never saved; has no login. */
+export const SAMPLE_REFERRER_ID = 'sample-referrer-1';
+export const sampleReferrers = () => [{ id: SAMPLE_REFERRER_ID, user_id: SAMPLE_REFERRER_ID, full_name: 'Riley Agent (Sample)', email: null, phone: null, company_name: 'Sample Realty', company_id: null, date_of_birth: null, spouse_name: null, interests: null, address: null, license_number: null, custom_fields: {}, broker_notes: null, created_at: new Date(0).toISOString() }];
+
 export const isSampleLead = (lead: { id: string }) => lead.id.startsWith('sample-lead-');
 
 export function sampleLeads(now = Date.now()) {
@@ -16,7 +20,7 @@ export function sampleLeads(now = Date.now()) {
   return [
     lead(1, 'Alex', 'Pilot', 'new', 'facebook', 650_000, 'Purchase — owner occupied', 1),
     lead(2, 'Bianca', 'Trial', 'contacted', 'google', 480_000, 'Refinance', 9),
-    lead(3, 'Chris', 'Demo', 'in_progress', 'client_referral', 920_000, 'Purchase — investment', 6, { opportunity_name: 'Demo family — investment purchase (Sample)' }),
+    lead(3, 'Chris', 'Demo', 'in_progress', 'referral_partner', 920_000, 'Purchase — investment', 6, { opportunity_name: 'Demo family — investment purchase (Sample)', referral_partner_id: SAMPLE_REFERRER_ID }),
     lead(4, 'Dana', 'Example', 'qualified', 'instagram', 1_250_000, 'Purchase — owner occupied', 12),
     lead(5, 'Eli', 'Mock', 'contacted', 'direct_call', null, null, 20, { email: null }),
     lead(6, 'Frankie', 'Review', 'new', 'existing_client', 310_000, 'Top up', 2, { phone: null }),

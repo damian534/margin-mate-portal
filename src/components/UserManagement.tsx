@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { toast } from 'sonner';
+import { isStaffInvite } from '@/lib/staffAccess';
 import { format } from 'date-fns';
 import { Shield, ShieldCheck, KeyRound, Loader2, Plus, UserPlus, Send, Trash2, AlertTriangle } from 'lucide-react';
 import { Copy, Mail, MessageCircle } from 'lucide-react';
@@ -49,7 +50,7 @@ export function UserManagement({ companies = [], onRefreshReferrers }: UserManag
   const [form, setForm] = useState({
     fullName: '',
     email: '',
-    role: 'referral_partner' as 'broker' | 'referral_partner' | 'broker_staff',
+    role: 'broker_staff' as 'broker' | 'broker_staff',
     companyId: '',
   });
 
@@ -103,7 +104,7 @@ export function UserManagement({ companies = [], onRefreshReferrers }: UserManag
   };
 
   const resetForm = () => {
-    setForm({ fullName: '', email: '', role: 'referral_partner', companyId: '' });
+    setForm({ fullName: '', email: '', role: 'broker_staff', companyId: '' });
   };
 
   const handleAddUser = async () => {
@@ -166,7 +167,7 @@ export function UserManagement({ companies = [], onRefreshReferrers }: UserManag
       } as any);
 
       const registerUrl = `${window.location.origin}/register?code=${code}`;
-      const roleLabel = targetRole === 'broker_staff' ? 'an admin staff member' : targetRole === 'broker' ? 'a broker' : 'a referral partner';
+      const roleLabel = targetRole === 'broker_staff' ? 'an admin staff member' : 'a broker';
       const html = `
         <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
           <h2 style="color: #333;">You're Invited to Margin Finance</h2>
@@ -186,7 +187,7 @@ export function UserManagement({ companies = [], onRefreshReferrers }: UserManag
         body: { to: form.email.trim().toLowerCase(), subject: "You're Invited to Margin Finance", html },
       });
 
-      const roleLabelMsg = form.role === 'referral_partner' ? 'Referral Partner' : form.role === 'broker_staff' ? 'Admin Staff' : 'Broker';
+      const roleLabelMsg = form.role === 'broker_staff' ? 'Admin Staff' : 'Broker';
       toast.success(`${form.fullName.trim()} added as ${roleLabelMsg} — invite sent to ${form.email.trim()}`);
       setAddOpen(false);
       resetForm();
@@ -202,7 +203,7 @@ export function UserManagement({ companies = [], onRefreshReferrers }: UserManag
 
   const promoteToRole = async (
     userId: string | null,
-    newRole: 'broker' | 'referral_partner' | 'broker_staff',
+    newRole: 'broker' | 'broker_staff',
     profileId?: string,
   ) => {
     if (!userId) {
@@ -331,6 +332,12 @@ export function UserManagement({ companies = [], onRefreshReferrers }: UserManag
           targetRole = existingCode.target_role;
         }
       }
+      // Partner sign-ins are switched off: only staff and brokers can be invited.
+      if (!isStaffInvite(targetRole, true)) {
+        toast.error('Partner sign-ins are switched off. Set a staff role first to invite this person.');
+        setInvitingEmail(null);
+        return;
+      }
       const code = Math.random().toString(36).substring(2, 8).toUpperCase();
       const { error: codeErr } = await supabase.from('invite_codes').insert({
         broker_id: user!.id,
@@ -343,7 +350,7 @@ export function UserManagement({ companies = [], onRefreshReferrers }: UserManag
       if (codeErr) { toast.error('Failed to generate invite code'); setInvitingEmail(null); return; }
 
       const registerUrl = `${window.location.origin}/register?code=${code}`;
-      const roleLabel = targetRole === 'broker_staff' ? 'an admin staff member' : targetRole === 'broker' ? 'a broker' : 'a referral partner';
+      const roleLabel = targetRole === 'broker_staff' ? 'an admin staff member' : 'a broker';
       const html = `
         <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
           <h2 style="color: #333;">You're Invited to Margin Finance</h2>
@@ -381,7 +388,7 @@ export function UserManagement({ companies = [], onRefreshReferrers }: UserManag
       case 'broker_staff':
         return <Badge variant="secondary" className="gap-1"><Shield className="w-3 h-3" /> Staff</Badge>;
       case 'referral_partner':
-        return <Badge variant="outline" className="gap-1">Partner</Badge>;
+        return <Badge variant="outline" className="gap-1 text-muted-foreground">Partner — no access</Badge>;
       default:
         return <Badge variant="outline" className="text-muted-foreground">No Role</Badge>;
     }
@@ -494,16 +501,15 @@ export function UserManagement({ companies = [], onRefreshReferrers }: UserManag
                 </div>
                 <div>
                   <Label className="text-xs">Role</Label>
-                   <Select value={form.role} onValueChange={(v) => setForm(f => ({ ...f, role: v as 'broker' | 'referral_partner' | 'broker_staff' }))}>
+                   <Select value={form.role} onValueChange={(v) => setForm(f => ({ ...f, role: v as 'broker' | 'broker_staff' }))}>
                      <SelectTrigger><SelectValue /></SelectTrigger>
                      <SelectContent>
-                       <SelectItem value="referral_partner">Referral Partner</SelectItem>
                        <SelectItem value="broker">Broker</SelectItem>
                        <SelectItem value="broker_staff">Admin Staff</SelectItem>
                      </SelectContent>
                    </Select>
                 </div>
-                {(form.role === 'referral_partner' || form.role === 'broker_staff') && (
+                {form.role === 'broker_staff' && (
                   <div>
                     <Label className="text-xs">Company</Label>
                     <Select value={form.companyId} onValueChange={(v) => setForm(f => ({ ...f, companyId: v }))}>
@@ -566,7 +572,7 @@ export function UserManagement({ companies = [], onRefreshReferrers }: UserManag
                           {u.role !== 'super_admin' && u.user_id !== user?.id && (
                             <Select
                               value={u.role || u.pending_role || ''}
-                              onValueChange={(v) => promoteToRole(u.user_id, v as 'broker' | 'referral_partner' | 'broker_staff', u.profile_id)}
+                              onValueChange={(v) => promoteToRole(u.user_id, v as 'broker' | 'broker_staff', u.profile_id)}
                             >
                               <SelectTrigger className="w-40 h-8">
                                 <SelectValue placeholder="Set role" />
@@ -574,11 +580,10 @@ export function UserManagement({ companies = [], onRefreshReferrers }: UserManag
                               <SelectContent>
                                 <SelectItem value="broker">Broker</SelectItem>
                                 <SelectItem value="broker_staff">Staff</SelectItem>
-                                <SelectItem value="referral_partner">Partner</SelectItem>
                               </SelectContent>
                             </Select>
                           )}
-                          {u.email && !u.user_id && (
+                          {u.email && !u.user_id && isStaffInvite(u.role || u.pending_role, true) && (
                             <Button
                               variant="outline"
                               size="sm"

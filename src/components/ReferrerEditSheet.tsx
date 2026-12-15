@@ -11,7 +11,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sh
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { toast } from 'sonner';
-import { Plus, X, Mail, Send } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 
 interface ReferrerEditSheetProps {
   open: boolean;
@@ -27,7 +27,6 @@ export function ReferrerEditSheet({ open, onOpenChange, referrer, companies, isP
   const [form, setForm] = useState<Partial<ReferrerProfileData>>({});
   const [customFieldKey, setCustomFieldKey] = useState('');
   const [customFieldValue, setCustomFieldValue] = useState('');
-  const [inviting, setInviting] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -66,42 +65,6 @@ export function ReferrerEditSheet({ open, onOpenChange, referrer, companies, isP
     onSaved?.();
   };
 
-  const sendInvite = async () => {
-    if (!referrer?.email) { toast.error('This partner has no email address'); return; }
-    if (isPreviewMode) { toast.success('Invite sent (preview)'); return; }
-    setInviting(true);
-    try {
-      const code = Math.random().toString(36).substring(2, 8).toUpperCase();
-      const { error: codeErr } = await supabase.from('invite_codes').insert({
-        broker_id: user!.id,
-        code,
-        label: `Invite for ${referrer.full_name || referrer.email}`,
-        max_uses: 1,
-      } as any);
-      if (codeErr) { toast.error('Failed to generate invite code'); setInviting(false); return; }
-
-      const registerUrl = `${window.location.origin}/register?code=${code}`;
-      const html = `
-        <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
-          <h2 style="color: #333;">You're Invited to Margin Finance</h2>
-          <p>Hi ${referrer.full_name || 'there'},</p>
-          <p>You've been invited to join <strong>Margin Finance</strong> as a referral partner.</p>
-          <div style="margin: 24px 0;">
-            <a href="${registerUrl}" style="background-color: #000; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block; font-weight: 600;">Register Now</a>
-          </div>
-          <p style="color: #666; font-size: 14px;">Or copy this link: <a href="${registerUrl}">${registerUrl}</a></p>
-        </div>`;
-      const { error: emailErr } = await supabase.functions.invoke('send-email', {
-        body: { to: referrer.email, subject: "You're Invited to Margin Finance", html },
-      });
-      if (emailErr) { toast.error('Failed to send invite'); setInviting(false); return; }
-      toast.success(`Invite sent to ${referrer.email}`);
-    } catch (e) {
-      console.error(e); toast.error('Failed to send invite');
-    }
-    setInviting(false);
-  };
-
   const addCustomField = () => {
     if (!customFieldKey.trim()) return;
     setForm(f => ({ ...f, custom_fields: { ...(f.custom_fields || {}), [customFieldKey.trim()]: customFieldValue.trim() } }));
@@ -126,16 +89,6 @@ export function ReferrerEditSheet({ open, onOpenChange, referrer, companies, isP
                   {referrer.email && (<div className="flex items-center gap-2"><p className="text-muted-foreground">Email</p><p className="font-medium flex-1 truncate">{referrer.email}</p></div>)}
                   {referrer.phone && (<div className="flex items-center gap-2"><p className="text-muted-foreground">Phone</p><p className="font-medium flex-1">{referrer.phone}</p></div>)}
                 </div>
-                {referrer.email && (!referrer.user_id || referrer.user_id.startsWith('contact-')) && (
-                  <Button variant="outline" size="sm" className="gap-1.5 w-full" onClick={sendInvite} disabled={inviting}>
-                    <Send className="w-3.5 h-3.5" />{inviting ? 'Sending...' : 'Send Registration Invite'}
-                  </Button>
-                )}
-                {referrer.user_id && !referrer.user_id.startsWith('contact-') && (
-                  <div className="text-xs text-muted-foreground flex items-center gap-1.5 bg-muted/50 rounded-lg px-3 py-2">
-                    <Mail className="w-3.5 h-3.5" /> Registered user
-                  </div>
-                )}
               </div>
 
               <Separator />

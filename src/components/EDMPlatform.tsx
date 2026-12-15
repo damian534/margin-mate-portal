@@ -103,7 +103,7 @@ export function EDMPlatform({ isPreviewMode }: { isPreviewMode: boolean }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-lg font-heading font-semibold">Email Campaigns</h2>
-          <p className="text-xs text-muted-foreground">Broadcasts go to all your contacts and referral partners (excluding anyone opted out).</p>
+          <p className="text-xs text-muted-foreground">Broadcasts go to your contacts (excluding anyone opted out).</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" onClick={() => setSuppressionsOpen(true)}>
@@ -123,7 +123,7 @@ export function EDMPlatform({ isPreviewMode }: { isPreviewMode: boolean }) {
       ) : campaigns.length === 0 ? (
         <Card><CardContent className="py-12 text-center text-muted-foreground">
           <Mail className="w-10 h-10 mx-auto mb-3 opacity-40" />
-          No campaigns yet. Create your first broadcast to email your contacts and partners.
+          No campaigns yet. Create your first broadcast to email your contacts.
         </CardContent></Card>
       ) : (
         <Card><CardContent className="p-0">
@@ -308,7 +308,7 @@ function CampaignComposer({ open, onOpenChange, campaign, brokerId, isPreviewMod
   const [fromEmail, setFromEmail] = useState('onboarding@resend.dev');
   const [testEmail, setTestEmail] = useState('');
   const [sendingTest, setSendingTest] = useState(false);
-  const [sources, setSources] = useState<string[]>(['contacts', 'partners']);
+  const [sources, setSources] = useState<string[]>(['contacts']);
   const tags: string[] = [];
   const [audienceCount, setAudienceCount] = useState<number | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -323,7 +323,7 @@ function CampaignComposer({ open, onOpenChange, campaign, brokerId, isPreviewMod
       setBody(campaign?.body_html || '');
       setFromName(campaign?.from_name || 'Margin Connect');
       setFromEmail(campaign?.from_email || 'onboarding@resend.dev');
-      setSources(campaign?.audience_sources || ['contacts', 'partners']);
+      setSources((campaign?.audience_sources || ['contacts']).filter(s => s !== 'partners'));
       setAudienceCount(null);
       // Default test address to the logged-in user's email
       supabase.auth.getUser().then(({ data }) => {
@@ -439,7 +439,6 @@ function CampaignComposer({ open, onOpenChange, campaign, brokerId, isPreviewMod
               <Label className="mb-2 block">Recipient pool</Label>
               <div className="flex gap-4">
                 <label className="flex items-center gap-2 text-sm"><Checkbox checked={sources.includes('contacts')} onCheckedChange={() => toggleSource('contacts')} disabled={isReadonly} /> Contacts (clients)</label>
-                <label className="flex items-center gap-2 text-sm"><Checkbox checked={sources.includes('partners')} onCheckedChange={() => toggleSource('partners')} disabled={isReadonly} /> Referral partners</label>
               </div>
               <p className="text-xs text-muted-foreground mt-2">
                 Sends to everyone in the selected pool with an email address, except contacts marked as opted out.

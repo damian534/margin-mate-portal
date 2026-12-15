@@ -19,6 +19,8 @@ interface Props {
   status: string;
   stageGroups: { board: string; label: string; options: { value: string; label: string }[] }[];
   source: string | null;
+  /** Who referred this lead (referrer, their company, or a referring client), shown under the source. Edited in the full file. */
+  referredBy?: string | null;
   sources: { name: string; label: string }[];
   createdAt: string;
   customFields: Record<string, unknown>;
@@ -94,6 +96,7 @@ export function SimpleLeadCard(props: Props) {
               <SelectTrigger aria-label="Lead source" className="text-sm"><SelectValue placeholder="Select source" /></SelectTrigger>
               <SelectContent>{props.sources.map(s => <SelectItem key={s.name} value={s.name}>{s.label}</SelectItem>)}</SelectContent>
             </Select>
+            {props.referredBy && <p className="mt-2 text-sm" data-testid="lead-referred-by"><span className="text-muted-foreground">Referred by</span> <span className="font-medium">{props.referredBy}</span></p>}
           </section>
           <section className="border-t pt-5">
             <div className="flex items-center justify-between mb-3"><h3 className="text-sm font-semibold">Tasks <span className="text-muted-foreground font-normal">{props.taskCount}</span></h3><Button variant="ghost" size="icon" className="h-7 w-7" title="Add task" aria-label="Add task" onClick={props.onAddTask}><Plus className="h-4 w-4" /></Button></div>

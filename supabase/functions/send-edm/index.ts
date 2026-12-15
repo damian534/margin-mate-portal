@@ -51,7 +51,7 @@ Deno.serve(async (req) => {
     if (!brokerId) return json({ error: "No broker context" }, 400);
 
     if (action === "preview_audience") {
-      const { sources = ["contacts", "partners"], tags = [] } = body;
+      const { sources = ["contacts"], tags = [] } = body;
       const recips = await collectRecipients(admin, brokerId, sources, tags);
       return json({ count: recips.length, sample: recips.slice(0, 25) });
     }
@@ -103,7 +103,7 @@ Deno.serve(async (req) => {
 
       const recipients = await collectRecipients(
         admin, brokerId,
-        campaign.audience_sources || ["contacts", "partners"],
+        campaign.audience_sources || ["contacts"],
         campaign.audience_tags || [],
       );
       if (recipients.length === 0) return json({ error: "No recipients match this audience" }, 400);
@@ -245,21 +245,7 @@ async function collectRecipients(admin: any, brokerId: string, sources: string[]
       out.push({ id: c.id, email: c.email, first_name: c.first_name || "", last_name: c.last_name || "", type: "contact" });
     }
   }
-  if (sources.includes("partners")) {
-    const data = await fetchAll(() => admin
-      .from("profiles")
-      .select("id, full_name, email, audience_tags, email_opt_out")
-      .eq("broker_id", brokerId)
-      .not("email", "is", null)
-      .eq("email_opt_out", false)
-      .order("id", { ascending: true }));
-    for (const p of data || []) {
-      if (!p.email || seen.has(p.email.toLowerCase())) continue;
-      if (!tagFilter(p.audience_tags)) continue;
-      const [first, ...rest] = (p.full_name || "").split(" ");
-      seen.add(p.email.toLowerCase());
-      out.push({ id: p.id, email: p.email, first_name: first || "", last_name: rest.join(" "), type: "partner" });
-    }
-  }
+  // Campaigns go to contacts only: the referral-partner audience was removed with the partner portal (Dec 2026),
+  // so a saved campaign that still lists "partners" sends to its contacts and nobody else.
   return out;
 }

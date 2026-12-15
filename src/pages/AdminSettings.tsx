@@ -21,7 +21,8 @@ import { BillingSettings } from '@/components/tenant/BillingSettings';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import { useEffect } from 'react';
-import { KeyRound, UserCog, Settings2, FileText, ListChecks, Tag, Building2, ClipboardList, Mail, PenLine, Banknote, Palette, Layers, CreditCard, Webhook } from 'lucide-react';
+import { FF } from '@/lib/ffLook';
+import { KeyRound, UserCog, FileText, ListChecks, Tag, Building2, ClipboardList, Mail, PenLine, Banknote, Palette, Layers, CreditCard, Webhook } from 'lucide-react';
 
 export default function AdminSettings() {
   const { isPreviewMode, role, isPlatformOwner } = useAuth();
@@ -44,7 +45,7 @@ export default function AdminSettings() {
   };
 
   const sections = [
-    { value: 'invites', label: 'Invite Codes', icon: KeyRound },
+    { value: 'invites', label: 'Staff Invites', icon: KeyRound },
     { value: 'users', label: 'User Management', icon: UserCog },
     { value: 'doc-templates', label: 'Document Templates', icon: FileText },
     { value: 'task-templates', label: 'Task Templates', icon: ListChecks },
@@ -75,23 +76,19 @@ export default function AdminSettings() {
         <AppSideNav />
       <main className="ff-paper leads-paper min-h-screen flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-8 space-y-6">
         <div>
-          <h1 className="text-3xl font-heading font-bold flex items-center gap-2">
-            <Settings2 className="w-7 h-7" /> Settings
-          </h1>
-          <p className="text-muted-foreground">Manage invites, users, and system configuration</p>
+          <p className="ff-eyebrow">Administration</p>
+          <h1 className={FF.pageTitle}>Settings</h1>
+          <p className={FF.pageLead}>Staff invites, users and system configuration</p>
         </div>
 
         {/* Section Nav */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
           {sections.map((section) => (
             <button
               key={section.value}
               onClick={() => setActiveSection(section.value)}
-              className={`flex flex-col items-center gap-1.5 rounded-xl border px-3 py-4 text-sm font-medium transition-all
-                ${activeSection === section.value
-                  ? 'border-primary bg-primary/5 text-primary shadow-sm'
-                  : 'border-border bg-card text-muted-foreground hover:border-primary/30 hover:text-foreground'
-                }`}
+              aria-pressed={activeSection === section.value}
+              className={`${FF.tile} flex flex-col items-center justify-center gap-1.5 !text-center text-sm font-medium ${activeSection === section.value ? `${FF.tileOn} text-foreground` : `${FF.tileOff} text-muted-foreground`}`}
             >
               <section.icon className="w-5 h-5" />
               <span className="text-xs">{section.label}</span>

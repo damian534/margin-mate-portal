@@ -236,7 +236,7 @@ export function PartnersHub({ companies, referrers, contacts, leads, onOpenCompa
           <div className="relative flex-1">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input
-              placeholder="Search partners..."
+              placeholder="Search referral sources..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-9"
@@ -254,7 +254,7 @@ export function PartnersHub({ companies, referrers, contacts, leads, onOpenCompa
             </TabsList>
           </Tabs>
           <Button size="sm" onClick={() => setQuickAddOpen(true)}>
-            <UserPlus className="w-4 h-4 mr-1.5" /> Add partner
+            <UserPlus className="w-4 h-4 mr-1.5" /> Add referral source
           </Button>
           <QuickAddPartnerDialog open={quickAddOpen} onOpenChange={setQuickAddOpen} onCreated={onPartnerCreated} />
           {onManageList && (
@@ -296,7 +296,7 @@ export function PartnersHub({ companies, referrers, contacts, leads, onOpenCompa
         <Card>
           <CardContent className="py-12 text-center text-muted-foreground">
             <Building2 className="w-10 h-10 mx-auto mb-3 opacity-50" />
-            <p>No partners match your filters.</p>
+            <p>No referral sources match your filters.</p>
           </CardContent>
         </Card>
       )}

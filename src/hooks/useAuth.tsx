@@ -2,10 +2,7 @@ import { useState, useEffect, createContext, useContext, ReactNode, useRef } fro
 import { supabase } from '@/integrations/supabase/client';
 import type { User, Session } from '@supabase/supabase-js';
 
-type AppRole = 'broker' | 'referral_partner' | 'super_admin' | 'broker_staff' | 'platform_owner';
-
-// Highest privilege first — a user may hold several roles (e.g. super_admin + platform_owner).
-const ROLE_PRIORITY: AppRole[] = ['super_admin', 'broker', 'broker_staff', 'referral_partner', 'platform_owner'];
+import { primaryRole, isStaffRole, type AppRole } from '@/lib/staffAccess';
 
 interface AuthContextType {
   user: User | null;
@@ -59,11 +56,6 @@ async function fetchRoles(userId: string): Promise<AppRole[]> {
     return [];
   }
   return ((data as { role: AppRole }[] | null) ?? []).map((r) => r.role);
-}
-
-function primaryRole(roles: AppRole[]): AppRole | null {
-  for (const r of ROLE_PRIORITY) if (roles.includes(r)) return r;
-  return roles[0] ?? null;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -176,7 +168,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStaffBrokerId(null);
   };
 
-  const isBrokerOrAdmin = role === 'broker' || role === 'super_admin' || role === 'broker_staff';
+  const isBrokerOrAdmin = isStaffRole(role);
   const isStaff = role === 'broker_staff';
   const isPlatformOwner = roles.includes('platform_owner');
   // For broker_staff, use their linked broker's ID. For brokers/admins, use their own ID.

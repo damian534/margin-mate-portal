@@ -1,11 +1,11 @@
 import { useState, useEffect } from 'react';
-import { useNavigate, Link, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { isPartnerOnly, landingFor, STAFF_ONLY_PATH } from '@/lib/staffAccess';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Logo } from '@/components/Logo';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
@@ -28,29 +28,28 @@ export default function Login() {
   const [searchParams] = useSearchParams();
   const rawNext = searchParams.get('next');
   const nextPath = rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : null;
-  const { user, role, loading: authLoading, isBrokerOrAdmin } = useAuth();
+  const { user, role, loading: authLoading } = useAuth();
 
   // Redirect when auth state resolves after login
   useEffect(() => {
     if (authLoading) return;
     if (user) {
+      // Partner-only accounts never get past sign-in, whatever page they were heading for.
+      if (isPartnerOnly(role)) { navigate(STAFF_ONLY_PATH, { replace: true }); return; }
       if (nextPath) {
         window.location.replace(nextPath);
         return;
       }
-      if (role) {
-        if (isBrokerOrAdmin) {
-          navigate('/admin', { replace: true });
-        } else {
-          navigate('/dashboard', { replace: true });
-        }
+      const landing = landingFor(role);
+      if (landing) {
+        navigate(landing, { replace: true });
       } else {
-        // User exists but has no role assigned yet — stop loading spinner
+        // User exists but has no staff role assigned yet — stop loading spinner
         setLoading(false);
-        toast.error('Your account is pending setup. Please contact your broker.');
+        toast.error('Your account is pending setup. Please contact your Margin administrator.');
       }
     }
-  }, [user, role, authLoading, isBrokerOrAdmin, navigate, nextPath]);
+  }, [user, role, authLoading, navigate, nextPath]);
 
   // Listen for PASSWORD_RECOVERY event
   useEffect(() => {
@@ -122,24 +121,23 @@ export default function Login() {
     setLoading(false);
   };
 
-  const title = mode === 'reset' ? 'Set New Password' : mode === 'forgot' ? 'Reset Password' : 'Welcome Back';
+  const title = mode === 'reset' ? 'Set New Password' : mode === 'forgot' ? 'Reset Password' : 'Staff sign in';
   const description = mode === 'reset'
     ? 'Enter your new password below'
     : mode === 'forgot'
     ? "Enter your email and we'll send you a reset link"
-    : 'Sign in to your Margin Finance portal';
+    : 'Sign in to Margin Connect';
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-md animate-fade-in">
-        <CardHeader className="text-center">
-          <div className="flex justify-center mb-4">
-            <Logo className="h-16" />
-          </div>
-          <CardTitle className="text-2xl">{title}</CardTitle>
-          <CardDescription>{description}</CardDescription>
-        </CardHeader>
-        <CardContent>
+    <div className="ff-paper min-h-screen flex items-center justify-center p-4">
+      <div className="ff-card w-full max-w-md p-8 space-y-6 animate-fade-in shadow-[inset_0_-3px_0_hsl(var(--primary))]">
+        <div className="text-center space-y-2">
+          <div className="flex justify-center"><Logo className="h-14" /></div>
+          <p className="ff-eyebrow">Margin Connect</p>
+          <h1 className="text-2xl font-bold leading-tight">{title}</h1>
+          <p className="text-sm text-muted-foreground">{description}</p>
+        </div>
+        <div>
           {mode === 'reset' ? (
             <form onSubmit={handleResetPassword} className="space-y-4">
               <div className="space-y-2">
@@ -166,7 +164,7 @@ export default function Login() {
                   minLength={6}
                 />
               </div>
-              <Button type="submit" className="w-full" disabled={loading}>
+              <Button type="submit" className="w-full h-11" disabled={loading}>
                 {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                 Update Password
               </Button>
@@ -184,7 +182,7 @@ export default function Login() {
                   required
                 />
               </div>
-              <Button type="submit" className="w-full" disabled={loading}>
+              <Button type="submit" className="w-full h-11" disabled={loading}>
                 {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                 Send Reset Link
               </Button>
@@ -192,7 +190,7 @@ export default function Login() {
                 <button
                   type="button"
                   onClick={() => setMode('login')}
-                  className="text-accent hover:underline font-medium"
+                  className="text-primary hover:underline font-medium"
                 >
                   Back to Sign In
                 </button>
@@ -218,7 +216,7 @@ export default function Login() {
                     <button
                       type="button"
                       onClick={() => setMode('forgot')}
-                      className="text-xs text-muted-foreground hover:text-accent hover:underline"
+                      className="text-xs text-muted-foreground hover:text-primary hover:underline"
                     >
                       Forgot password?
                     </button>
@@ -232,21 +230,15 @@ export default function Login() {
                     required
                   />
                 </div>
-                <Button type="submit" className="w-full" disabled={loading}>
+                <Button type="submit" className="w-full h-11" disabled={loading}>
                   {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                   Sign In
                 </Button>
               </form>
-              <p className="text-center text-sm text-muted-foreground mt-4">
-                Don't have an account?{' '}
-                <Link to="/register" className="text-accent hover:underline font-medium">
-                  Register
-                </Link>
-              </p>
             </>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     </div>
   );
 }

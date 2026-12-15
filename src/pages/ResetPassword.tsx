@@ -4,7 +4,6 @@ import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Logo } from '@/components/Logo';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
@@ -57,20 +56,15 @@ export default function ResetPassword() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-md animate-fade-in">
-        <CardHeader className="text-center">
-          <div className="flex justify-center mb-4">
-            <Logo className="h-16" />
-          </div>
-          <CardTitle className="text-2xl">Set New Password</CardTitle>
-          <CardDescription>
-            {sessionReady
-              ? 'Enter your new password below'
-              : 'Verifying your reset link...'}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
+    <div className="ff-paper min-h-screen flex items-center justify-center p-4">
+      <div className="ff-card w-full max-w-md p-8 space-y-6 animate-fade-in">
+        <div className="text-center space-y-2">
+          <div className="flex justify-center"><Logo className="h-14" /></div>
+          <p className="ff-eyebrow">Margin Connect</p>
+          <h1 className="text-2xl font-bold leading-tight">Set New Password</h1>
+          <p className="text-sm text-muted-foreground">{sessionReady ? 'Enter your new password below' : 'Verifying your reset link...'}</p>
+        </div>
+        <div>
           {sessionReady ? (
             <form onSubmit={handleResetPassword} className="space-y-4">
               <div className="space-y-2">
@@ -107,8 +101,8 @@ export default function ResetPassword() {
               <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     </div>
   );
 }

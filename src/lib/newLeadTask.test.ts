@@ -30,7 +30,7 @@ describe('new leads create no task', () => {
   });
   it('no lead intake path adds a task of its own', () => {
     const intake = ['webflow-lead', 'lead-intake', 'inbound-lead', 'facebook-lead-intake', 'meta-lead-webhook', 'notify-new-lead', 'new-lead-sms'].map(f => `supabase/functions/${f}/index.ts`)
-      .concat(['src/components/AddLeadDialog.tsx', 'src/pages/SubmitReferral.tsx', 'src/pages/PartnerDashboard.tsx']);
+      .concat(['src/components/AddLeadDialog.tsx']);
     for (const path of intake) expect(/from\(["']tasks["']\)\s*\.insert/.test(readFileSync(path, 'utf8')), path).toBe(false);
   });
 });

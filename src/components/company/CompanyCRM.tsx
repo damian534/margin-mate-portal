@@ -2,10 +2,9 @@ import { useState, useMemo, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useLeadStatuses } from '@/hooks/useLeadStatuses';
-import { Company, AgencyCode } from '@/components/CompanyManagement';
+import { Company } from '@/components/CompanyManagement';
 import { ReferrerProfileData } from '@/components/ReferrerProfile';
 import { CompanyLeaderboard } from './CompanyLeaderboard';
-import { CompetitionsManager } from './CompetitionsManager';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -140,33 +139,7 @@ export function CompanyCRM({ company, leads, referrers, contacts, onBack, onOpen
       } as any);
       if (profileError) { toast.error('Failed to add agent'); console.error(profileError); return; }
 
-      // If invite + email provided, fetch the agency code and send invite email
-      if (agentForm.sendInvite && email) {
-        const { data: codeRes } = await (supabase.rpc as any)('get_or_create_company_invite_code', { _company_id: company.id });
-        const code = codeRes?.[0]?.code;
-        if (code) {
-          const registerUrl = `${window.location.origin}/register?code=${code}`;
-          const html = `
-            <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
-              <h2 style="color: #333;">You're Invited to Margin Finance</h2>
-              <p>Hi ${agentForm.firstName.trim()},</p>
-              <p>You've been invited to join <strong>Margin Finance</strong> as a referral partner for <strong>${company.name}</strong>.</p>
-              <div style="margin: 24px 0;">
-                <a href="${registerUrl}" style="background-color: #000; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block; font-weight: 600;">Register Now</a>
-              </div>
-              <p style="color: #666; font-size: 14px;">Your agency code: <strong>${code}</strong></p>
-              <p style="color: #666; font-size: 14px;">Or copy this link: <a href="${registerUrl}">${registerUrl}</a></p>
-            </div>`;
-          await supabase.functions.invoke('send-email', {
-            body: { to: email, subject: `You're invited to Margin Finance (${company.name})`, html },
-          });
-          toast.success(`${fullName} added — invite sent to ${email}`);
-        } else {
-          toast.success(`${fullName} added`);
-        }
-      } else {
-        toast.success(`${fullName} added to ${company.name}`);
-      }
+      toast.success(`${fullName} added to ${company.name}`);
 
       setAddAgentOpen(false);
       setAgentForm({ firstName: '', lastName: '', email: '', phone: '', sendInvite: true });
@@ -312,7 +285,7 @@ export function CompanyCRM({ company, leads, referrers, contacts, onBack, onOpen
     const agent = companyAgents.find(a => a.id === agentId);
     if (agent?.source === 'contact') {
       setDirectorOverrides(prev => ({ ...prev, [agentId]: currentValue }));
-      toast.error('This agent has no linked user profile yet. Invite them first to set as Director.');
+      toast.error('This agent has no linked user profile yet. Directors applied to partner logins, which are switched off.');
       return;
     }
     const { error } = await supabase.from('profiles').update({ is_director: newValue } as any).eq('id', agentId);
@@ -341,11 +314,6 @@ export function CompanyCRM({ company, leads, referrers, contacts, onBack, onOpen
               {company.address && <span>{company.address}</span>}
               {company.email && <span className="flex items-center gap-1"><Mail className="w-3 h-3" />{company.email}</span>}
               {company.phone && <span className="flex items-center gap-1"><Phone className="w-3 h-3" />{company.phone}</span>}
-            </div>
-            <div className="flex items-center gap-2 mt-1.5">
-              <KeyRound className="w-3.5 h-3.5 text-primary" />
-              <span className="text-xs font-medium text-muted-foreground">Agency code:</span>
-              <AgencyCode companyId={company.id} isPreviewMode={isPreviewMode} />
             </div>
           </div>
         </div>
@@ -388,11 +356,10 @@ export function CompanyCRM({ company, leads, referrers, contacts, onBack, onOpen
 
       {/* Tabs */}
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="grid w-full grid-cols-6">
+        <TabsList className="grid w-full grid-cols-5">
           <TabsTrigger value="overview" className="gap-1.5"><BarChart3 className="w-4 h-4" /> Overview</TabsTrigger>
           <TabsTrigger value="agents" className="gap-1.5"><Users className="w-4 h-4" /> Agents</TabsTrigger>
           <TabsTrigger value="leads" className="gap-1.5"><TrendingUp className="w-4 h-4" /> Leads</TabsTrigger>
-          <TabsTrigger value="competitions" className="gap-1.5"><Trophy className="w-4 h-4" /> Competitions</TabsTrigger>
           <TabsTrigger value="engagement" className="gap-1.5"><MessageSquare className="w-4 h-4" /> Engagement</TabsTrigger>
           <TabsTrigger value="commissions" className="gap-1.5"><DollarSign className="w-4 h-4" /> Commissions</TabsTrigger>
         </TabsList>
@@ -568,17 +535,6 @@ export function CompanyCRM({ company, leads, referrers, contacts, onBack, onOpen
           <CompanyEngagementPanel companyId={company.id} companyName={company.name} isPreviewMode={isPreviewMode} />
         </TabsContent>
 
-        {/* COMPETITIONS TAB */}
-        <TabsContent value="competitions" className="space-y-4 mt-4">
-          <CompetitionsManager
-            companyId={company.id}
-            companyName={company.name}
-            leads={companyLeads}
-            agents={companyAgents.map(a => ({ id: a.id, user_id: a.user_id, full_name: a.full_name }))}
-            isPreviewMode={isPreviewMode}
-          />
-        </TabsContent>
-
         {/* COMMISSIONS TAB */}
         <TabsContent value="commissions" className="space-y-6 mt-4">
           {/* Summary */}
@@ -673,15 +629,8 @@ export function CompanyCRM({ company, leads, referrers, contacts, onBack, onOpen
             </div>
             <div><Label>Email</Label><Input type="email" value={agentForm.email} onChange={e => setAgentForm(f => ({ ...f, email: e.target.value }))} placeholder="agent@agency.com" maxLength={255} /></div>
             <div><Label>Phone</Label><Input value={agentForm.phone} onChange={e => setAgentForm(f => ({ ...f, phone: e.target.value }))} maxLength={20} /></div>
-            <label className="flex items-start gap-2 rounded-md border p-3 cursor-pointer">
-              <Checkbox checked={agentForm.sendInvite} onCheckedChange={(v) => setAgentForm(f => ({ ...f, sendInvite: !!v }))} className="mt-0.5" />
-              <div className="text-sm">
-                <p className="font-medium">Send invite email</p>
-                <p className="text-xs text-muted-foreground">Emails the agent a registration link pre-filled with this agency's invite code. Requires email above.</p>
-              </div>
-            </label>
             <Button onClick={addAgent} className="w-full" disabled={savingAgent}>
-              {savingAgent ? 'Adding…' : agentForm.sendInvite && agentForm.email ? (<><Send className="w-4 h-4 mr-1.5" /> Add & Invite Agent</>) : 'Add Agent'}
+              {savingAgent ? 'Adding…' : 'Add Agent'}
             </Button>
           </div>
         </DialogContent>

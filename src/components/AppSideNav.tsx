@@ -19,6 +19,10 @@ import {
 
 
 
+/** The menu in the fact-find look: the open page is ink on paper with the red rule of a count tile. */
+const NAV_ON = 'bg-muted text-foreground font-semibold shadow-[inset_3px_0_0_hsl(var(--primary))]';
+const NAV_OFF = 'text-muted-foreground hover:bg-muted hover:text-foreground';
+
 export const CRM_NAV_TABS = [
   { value: 'leads', label: 'Leads', icon: TrendingUp },
   { value: 'onboarding', label: 'Onboarding', icon: ClipboardCheck },
@@ -29,7 +33,7 @@ export const CRM_NAV_TABS = [
   { value: 'lost', label: 'Lost', icon: CircleX },
   { value: 'tasks', label: 'Tasks', icon: ListTodo },
   { value: 'contacts', label: 'Contacts', icon: ContactIcon },
-  { value: 'partners', label: 'Partners', icon: Building2 },
+  { value: 'partners', label: 'Referral Sources', icon: Building2 },
   { value: 'broker_referrals', label: 'Broker Referrals', icon: Share2 },
   { value: 'edm', label: 'Email Campaigns', icon: MailIcon },
   { value: 'pipeline_report', label: 'Pipeline Report', icon: BarChart3 },
@@ -126,16 +130,16 @@ export function AppSideNav({ activeTab, onSelectTab, pendingReferralsCount = 0 }
   );
 
   const rowClass = (isActive: boolean) =>
-    `group w-full flex items-center gap-3 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors ${
-      isActive ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+    `group w-full flex items-center gap-3 rounded-md px-2.5 py-2 text-sm font-medium transition-colors ${
+      isActive ? NAV_ON : NAV_OFF
     } ${navOpen ? '' : 'justify-center'}`;
 
   return (
     <aside
-      className={`sticky top-0 shrink-0 border-r bg-card min-h-[calc(100vh-1px)] transition-all duration-200 ${navOpen ? 'w-56' : 'w-16'}`}
+      className={`sticky top-0 shrink-0 border-r border-border bg-card min-h-[calc(100vh-1px)] transition-all duration-200 ${navOpen ? 'w-56' : 'w-16'}`}
     >
       <div className="flex items-center justify-between px-3 py-3">
-        {navOpen && <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Menu</span>}
+        {navOpen && <span className="ff-eyebrow">Menu</span>}
         <div className="ml-auto flex items-center gap-1">
           {!isPreviewMode && <AlertsBell />}
           <Button
@@ -154,7 +158,7 @@ export function AppSideNav({ activeTab, onSelectTab, pendingReferralsCount = 0 }
       {favouriteEntries.length > 0 && (
         <nav className="px-2 pb-3 mb-1 space-y-1 border-b">
           {navOpen && (
-            <div className="px-1 pb-1 flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-muted-foreground">
+            <div className="ff-eyebrow px-1 pb-1 flex items-center gap-1.5">
               <Star className="w-3 h-3 text-amber-500" fill="currentColor" /> Favourites
             </div>
           )}
@@ -211,8 +215,8 @@ export function AppSideNav({ activeTab, onSelectTab, pendingReferralsCount = 0 }
           <DropdownMenuTrigger asChild>
             <button
               title="Tools"
-              className={`w-full flex items-center gap-3 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors ${
-                onTools ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              className={`w-full flex items-center gap-3 rounded-md px-2.5 py-2 text-sm font-medium transition-colors ${
+                onTools ? NAV_ON : NAV_OFF
               } ${navOpen ? '' : 'justify-center'}`}
             >
               <Wrench className="w-4 h-4 shrink-0" />

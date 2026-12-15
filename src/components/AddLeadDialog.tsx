@@ -329,7 +329,7 @@ export function AddLeadDialog({ leadSources, referrers, contacts, isPreviewMode,
           {/* Referrer picker (for referral_partner source) */}
           {needsReferrer && (
             <div className="space-y-1.5">
-              <Label>Referral Partner</Label>
+              <Label>Referrer</Label>
               <Popover open={referrerOpen} onOpenChange={setReferrerOpen}>
                 <PopoverTrigger asChild>
                   <Button variant="outline" role="combobox" className="w-full justify-between font-normal">
