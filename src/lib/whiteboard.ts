@@ -1,7 +1,7 @@
 /**
  * The Settlements Whiteboard, as pure rules: which settlements belong to a brokerage, the period they fall in, their
  * status chip, the checklist ticks, the totals, what needs attention, search / filter / sort and the CSV export.
- * Dates are plain 'YYYY-MM-DD' strings throughout, so nothing here depends on a time zone.
+ * Dates are plain 'YYYY-MM-DD' strings throughout; the only time-zone rule is that "today" is the date in Melbourne.
  */
 export type PeriodMode = 'month' | 'quarter' | 'fy';
 export interface Period { mode: PeriodMode; from: string; to: string; label: string; months: { year: number; month: number }[] }
@@ -13,7 +13,8 @@ const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate
 const parts = (date: string) => ({ y: Number(date.slice(0, 4)), m: Number(date.slice(5, 7)), d: Number(date.slice(8, 10)) });
 const addMonths = (y: number, m: number, n: number) => { const i = y * 12 + (m - 1) + n; return { y: Math.floor(i / 12), m: (i % 12) + 1 }; };
 export const addDays = (date: string, n: number) => { const { y, m, d } = parts(date); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
-export const todayIso = (now = new Date()) => isoDay(now.getFullYear(), now.getMonth() + 1, now.getDate());
+/** Today's date in Melbourne, wherever the browser is. */
+export const todayIso = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 
 /** The Australian financial year a date falls in, named by the year it ends: 1 Jul 2026 – 30 Jun 2027 is 2027 (FY27). */
 export const fyEndYear = (date: string) => { const { y, m } = parts(date); return m >= 7 ? y + 1 : y; };
@@ -49,7 +50,6 @@ export const inPeriod = (date: string, period: Pick<Period, 'from' | 'to'>) => d
 export const TICKS = [
   { key: 'pre_settlement_check_completed', label: 'Pre-settlement check completed', short: 'Pre-settle check' },
   { key: 'discharge_completed', label: 'Discharge complete & date submitted to OFI', short: 'Discharge / OFI' },
-  { key: 'photo_gift', label: 'Photo / Gift', short: 'Photo / Gift' },
   { key: 'referrer_paid', label: 'Referrer paid', short: 'Referrer paid' },
   { key: 'commission_paid', label: 'Commission paid', short: 'Commission paid' },
 ] as const;
@@ -69,7 +69,7 @@ export const STATUS_LABEL: Record<WbStatus, string> = { settled: 'Settled', docs
 export interface WbSettlement {
   id: string; broker_id: string; lead_id: string | null; client_name: string; settlement_date: string; status: string; loan_amount: number | string | null;
   lender: string | null; application_type: string | null; lead_source: string | null; security_address: string | null; contact_name: string | null; lending_assistant_id: string | null;
-  pre_settlement_check_completed: boolean | null; discharge_completed: boolean | null; discharge_submitted_date: string | null; photo_gift: boolean | null; referrer_paid: boolean | null; commission_paid: boolean | null;
+  pre_settlement_check_completed: boolean | null; discharge_completed: boolean | null; discharge_submitted_date: string | null; referrer_paid: boolean | null; commission_paid: boolean | null;
 }
 export interface WbLead { id: string; status: string | null; wip_status: string | null; source: string | null; loan_purpose: string | null; assigned_to: string | null; referral_partner_id: string | null; referred_by_contact_id: string | null; settled_date: string | null }
 export interface WbSplit { lead_id: string; lender: string | null; security_address: string | null }
@@ -127,7 +127,7 @@ export function buildRows(settlements: WbSettlement[], lookups: WbLookups, broke
       address: clean(s.security_address) ?? (unique(splits.map(x => x.security_address)).join(' | ') || null),
       broker: clean(lookups.people[s.broker_id]), assistant: assistantId ? clean(lookups.people[assistantId]) : null,
       hasReferrer: !!(lead?.referral_partner_id || contact),
-      ticks: { pre_settlement_check_completed: !!s.pre_settlement_check_completed, discharge_completed: !!s.discharge_completed, photo_gift: !!s.photo_gift, referrer_paid: !!s.referrer_paid, commission_paid: !!s.commission_paid },
+      ticks: { pre_settlement_check_completed: !!s.pre_settlement_check_completed, discharge_completed: !!s.discharge_completed, referrer_paid: !!s.referrer_paid, commission_paid: !!s.commission_paid },
       dischargeDate: s.discharge_submitted_date,
     });
   }
@@ -137,12 +137,12 @@ export function buildRows(settlements: WbSettlement[], lookups: WbLookups, broke
 const isRefinance = (row: Pick<WbRow, 'applicationType'>) => /refi/i.test(row.applicationType || '');
 /**
  * The ticks a row is expected to have. Before settlement: the pre-settlement check, plus the discharge on a refinance.
- * Once settled: also Photo / Gift and Commission paid, and Referrer paid when the row names a referrer or contact.
+ * Once settled: also Commission paid, and Referrer paid when the row names a referrer or contact.
  */
 export function requiredTicks(row: Pick<WbRow, 'status' | 'applicationType' | 'hasReferrer'>): TickKey[] {
   const keys: TickKey[] = ['pre_settlement_check_completed'];
   if (isRefinance(row)) keys.push('discharge_completed');
-  if (row.status === 'settled') { keys.push('photo_gift'); if (row.hasReferrer) keys.push('referrer_paid'); keys.push('commission_paid'); }
+  if (row.status === 'settled') { if (row.hasReferrer) keys.push('referrer_paid'); keys.push('commission_paid'); }
   return keys;
 }
 export const missingTicks = (row: WbRow) => requiredTicks(row).filter(key => !row.ticks[key]);
@@ -155,13 +155,46 @@ export function totals(rows: WbRow[]): WbTotals {
   return { count: rows.length, value: sum(rows), settledCount: settled.length, settledValue: sum(settled), toSettleCount: open.length, toSettleValue: sum(open) };
 }
 
-export interface WbTarget { target_year: number; target_month: number | null; target_amount: number | string }
-/** The target for a period: the month's own target, or for a quarter / year the sum of its monthly targets and how many are set. */
-export function periodTarget(targets: WbTarget[], period: Period) {
-  const set = period.months.map(m => targets.find(t => t.target_year === m.year && t.target_month === m.month)).filter(Boolean) as WbTarget[];
-  return { amount: set.reduce((n, t) => n + (Number(t.target_amount) || 0), 0), monthsSet: set.filter(t => Number(t.target_amount) > 0).length, months: period.months.length };
+/** A calendar quarter (Jan–Mar, Apr–Jun, Jul–Sep, Oct–Dec), named by its months and year: "Oct–Dec 2026". */
+export interface Quarter { year: number; startMonth: number; from: string; to: string; label: string }
+/** The calendar quarter holding a date, or the one `offset` quarters after it (1 = the upcoming quarter). */
+export function quarterOf(date: string, offset = 0): Quarter {
+  const { y, m } = parts(date);
+  const start = addMonths(y, Math.floor((m - 1) / 3) * 3 + 1, offset * 3); const end = addMonths(start.y, start.m, 2);
+  return { year: start.y, startMonth: start.m, from: isoDay(start.y, start.m, 1), to: isoDay(end.y, end.m, lastDay(end.y, end.m)), label: `${shortMonth(start.m)}–${shortMonth(end.m)} ${start.y}` };
 }
-export const progressPct = (value: number, target: number) => target > 0 ? Math.round((value / target) * 100) : null;
+
+/** A saved target. Only quarterly targets are used: target_month holds the quarter's first month (1, 4, 7 or 10). */
+export interface WbTarget { target_period: string; target_year: number; target_month: number | null; target_amount: number | string }
+export const isQuarterTarget = (t: WbTarget, q: Pick<Quarter, 'year' | 'startMonth'>) => t.target_period === 'quarterly' && t.target_year === q.year && t.target_month === q.startMonth;
+/** The quarter's own target, or null when none is set. A target saved for a single month is never counted. */
+export function quarterTarget(targets: WbTarget[], q: Pick<Quarter, 'year' | 'startMonth'>): number | null {
+  const amount = Number(targets.find(t => isQuarterTarget(t, q))?.target_amount) || 0;
+  return amount > 0 ? amount : null;
+}
+/** The target list with one quarter's target set (amount) or cleared (null); every other quarter is left alone. */
+export const withQuarterTarget = (targets: WbTarget[], q: Pick<Quarter, 'year' | 'startMonth'>, amount: number | null): WbTarget[] =>
+  [...targets.filter(t => !isQuarterTarget(t, q)), ...(amount && amount > 0 ? [{ target_period: 'quarterly', target_year: q.year, target_month: q.startMonth, target_amount: amount }] : [])];
+/** A typed target as whole dollars, or null when it is blank or zero (a target is cleared, never saved as $0). */
+export const parseTarget = (text: string) => { const amount = Number(text.replace(/[^0-9]/g, '')) || 0; return amount > 0 ? amount : null; };
+
+export interface QuarterProgress {
+  quarter: Quarter; settledCount: number; settledValue: number; bookedCount: number; bookedValue: number; pipelineCount: number; pipelineValue: number;
+  /** null when no target is set: then there is no percentage, remaining or over figure either. */
+  target: number | null; pct: number | null; settledPct: number | null; remaining: number | null; over: number | null;
+}
+/**
+ * One quarter against its target. Settled + booked (everything not yet settled) is the pipeline, by count and by value.
+ * The percentage is rounded down below target, so it reads 100% only once the target is actually reached.
+ */
+export function quarterProgress(rows: WbRow[], quarter: Quarter, target: number | null): QuarterProgress {
+  const t = totals(rows.filter(r => inPeriod(r.date, quarter)));
+  const pctOf = (value: number) => target === null ? null : value >= target ? Math.round((value / target) * 100) : Math.floor((value / target) * 100);
+  return {
+    quarter, settledCount: t.settledCount, settledValue: t.settledValue, bookedCount: t.toSettleCount, bookedValue: t.toSettleValue, pipelineCount: t.count, pipelineValue: t.value,
+    target, pct: pctOf(t.value), settledPct: pctOf(t.settledValue), remaining: target === null ? null : Math.max(0, target - t.value), over: target === null ? null : Math.max(0, t.value - target),
+  };
+}
 
 export interface Attention { row: WbRow; overdue: boolean; missing: TickKey[] }
 /**
@@ -189,12 +222,16 @@ export function sortRows(rows: WbRow[], sort: WbSort) {
 }
 export const applyView = (rows: WbRow[], view: { search: string; filter: WbFilter; sort: WbSort }) => sortRows(rows.filter(r => matchesFilter(r, view.filter) && matchesSearch(r, view.search)), view.sort);
 
-/** Next calendar month's not-yet-settled rows, soonest first. */
-export function comingUp(rows: WbRow[], today: string) {
-  const period = periodFor('month', shiftPeriod('month', today, 1));
-  const list = sortRows(rows.filter(r => r.status !== 'settled' && inPeriod(r.date, period)), 'date_asc');
-  return { period, rows: list, count: list.length, value: list.reduce((n, r) => n + r.amount, 0) };
-}
+export interface Coming { label: string; from: string; to: string; rows: WbRow[]; count: number; value: number }
+/** A panel's loans with a count and value taken from exactly those loans, so the figures always equal the list. */
+const coming = (rows: WbRow[], label: string, from: string, to: string): Coming => {
+  const list = sortRows(rows.filter(r => r.status !== 'settled' && r.date >= from && r.date <= to), 'date_asc');
+  return { label, from, to, rows: list, count: list.length, value: list.reduce((n, r) => n + r.amount, 0) };
+};
+/** Not-yet-settled settlements dated today or later in today's calendar month, soonest first. */
+export function comingUpMonth(rows: WbRow[], today: string): Coming { const month = periodFor('month', today); return coming(rows, month.label, today, month.to); }
+/** Not-yet-settled settlements in the calendar quarter after today's, soonest first. */
+export function upcomingQuarter(rows: WbRow[], today: string): Coming { const q = quarterOf(today, 1); return coming(rows, q.label, q.from, q.to); }
 /** Count and value per lead source, biggest value first; the same source typed in a different case is one line. */
 export function sourceBreakdown(rows: WbRow[]) {
   const map = new Map<string, { source: string; count: number; value: number }>();
@@ -210,7 +247,7 @@ export const money = (value: number) => `${value < 0 ? '-' : ''}$${Math.round(Ma
 export const shortDate = (date: string | null) => { if (!date) return '—'; const { y, m, d } = parts(date); return `${pad(d)}/${pad(m)}/${y}`; };
 
 /** The columns of Damian's Whiteboard sheet, in its order. */
-export const WHITEBOARD_COLUMNS = ['Month', 'Broker', 'Lending Assistant', 'Name', 'Settlement Date', 'Status', 'Loan Amount', 'Pending Approval', 'Pre-Settlement Check Completed', 'Lender', 'Application Type', 'Lead Source', 'Contact', 'Discharge Complete & Date Submitted to OFI', 'Security Address', 'Photo/Gift', 'Referrer Paid', 'Commission Paid'];
+export const WHITEBOARD_COLUMNS = ['Month', 'Broker', 'Lending Assistant', 'Name', 'Settlement Date', 'Status', 'Loan Amount', 'Pending Approval', 'Pre-Settlement Check Completed', 'Lender', 'Application Type', 'Lead Source', 'Contact', 'Discharge Complete & Date Submitted to OFI', 'Security Address', 'Referrer Paid', 'Commission Paid'];
 const yes = (value: boolean) => value ? 'Yes' : 'No';
 /** A cell is quoted, and one that a spreadsheet would run as a formula is made plain text. */
 const cell = (value: string | number | null) => { const text = value === null ? '' : String(value); return `"${(/^[=+\-@]/.test(text) && typeof value !== 'number' ? `'${text}` : text).replace(/"/g, '""')}"`; };
@@ -218,7 +255,7 @@ export function toCsv(rows: WbRow[]) {
   const lines = rows.map(r => [
     monthLabel(r.date), r.broker, r.assistant, r.name, shortDate(r.date), STATUS_LABEL[r.status], Math.round(r.amount), r.pendingApproval === null ? null : Math.round(r.pendingApproval),
     yes(r.ticks.pre_settlement_check_completed), r.lender, r.applicationType, r.source, r.contact,
-    r.ticks.discharge_completed ? `Yes${r.dischargeDate ? ` - ${shortDate(r.dischargeDate)}` : ''}` : 'No', r.address, yes(r.ticks.photo_gift), yes(r.ticks.referrer_paid), yes(r.ticks.commission_paid),
+    r.ticks.discharge_completed ? `Yes${r.dischargeDate ? ` - ${shortDate(r.dischargeDate)}` : ''}` : 'No', r.address, yes(r.ticks.referrer_paid), yes(r.ticks.commission_paid),
   ].map(cell).join(','));
   return [WHITEBOARD_COLUMNS.map(cell).join(','), ...lines].join('\r\n');
 }
@@ -247,22 +284,22 @@ export const viewTitle = (brokerName: string | null | undefined) => { const firs
 /** Made-up settlements for sample mode, spread around today so every panel has something in it. Never saved. */
 export const SAMPLE_BROKER_ID = 'preview-user-id';
 export function sampleWhiteboard(today: string) {
-  const base = { broker_id: SAMPLE_BROKER_ID, lending_assistant_id: null, contact_name: null, discharge_submitted_date: null, discharge_completed: false, photo_gift: false, referrer_paid: false, commission_paid: false, pre_settlement_check_completed: false };
+  const base = { broker_id: SAMPLE_BROKER_ID, lending_assistant_id: null, contact_name: null, discharge_submitted_date: null, discharge_completed: false, referrer_paid: false, commission_paid: false, pre_settlement_check_completed: false };
   const row = (n: number, name: string, days: number, status: string, amount: number, lender: string, type: string, source: string, address: string, patch: Partial<WbSettlement> = {}): WbSettlement =>
     ({ ...base, id: `sample-settlement-${n}`, lead_id: null, client_name: `${name} (Sample)`, settlement_date: addDays(today, days), status, loan_amount: amount, lender, application_type: type, lead_source: source, security_address: address, ...patch });
-  const nextMonth = shiftPeriod('month', today, 1);
+  const nextQuarter = quarterOf(today, 1); const thisQuarter = quarterOf(today);
   const settlements: WbSettlement[] = [
-    row(1, 'Rosa Settled', 0, 'settled', 930_000, 'CBA', 'Purchase', 'client_referral', '12 Sample St, Glenroy VIC 3046', { lead_id: 'sample-lead-st-7', settlement_date: addDays(periodFor('month', today).from, 1), pre_settlement_check_completed: true, photo_gift: true, commission_paid: true }),
+    row(1, 'Rosa Settled', 0, 'settled', 930_000, 'CBA', 'Purchase', 'client_referral', '12 Sample St, Glenroy VIC 3046', { lead_id: 'sample-lead-st-7', settlement_date: addDays(periodFor('month', today).from, 1), pre_settlement_check_completed: true, commission_paid: true }),
     row(2, 'Sam Settled', -40, 'settled', 415_000, 'Macquarie', 'Refinance', 'Existing Client', '4 Demo Ave, Essendon VIC 3040', { lead_id: 'sample-lead-st-8', pre_settlement_check_completed: true, discharge_completed: true, discharge_submitted_date: addDays(today, -50) }),
     row(3, 'Tara Thisweek', 3, 'booked', 720_000, 'ANZ', 'Refinance', 'google', '9 Trial Rd, Coburg VIC 3058'),
     row(4, 'Uri Tomorrow', 1, 'booked', 560_000, 'NAB', 'Purchase', 'Sample Realty', '31 Example Cres, Pascoe Vale VIC 3044', { contact_name: 'Riley Agent (Sample)', pre_settlement_check_completed: true }),
     row(5, 'Vera Overdue', -2, 'docs_returned', 640_000, 'Westpac', 'Purchase', 'instagram', '7 Mock Ct, Brunswick VIC 3056'),
     row(6, 'Wes Later', 12, 'booked', 880_000, 'ING', 'Purchase & Refinance', 'client_referral', '55 Pilot Pde, Preston VIC 3072'),
-    row(7, 'Xena Nextmonth', 0, 'booked', 1_050_000, 'CBA', 'Purchase', 'Sample Realty', '2 Draft Ln, Moonee Ponds VIC 3039', { settlement_date: addDays(nextMonth, 8), contact_name: 'Riley Agent (Sample)' }),
-    row(8, 'Yusuf Nextmonth', 0, 'pending_approval', 495_000, 'Bankwest', 'Refinance', 'Existing Client', '18 Test Tce, Reservoir VIC 3073', { settlement_date: addDays(nextMonth, 20) }),
-    row(9, 'Zoe Lastquarter', -95, 'settled', 610_000, 'Suncorp', 'Top Up', 'google', '40 Sample Blvd, Thornbury VIC 3071', { pre_settlement_check_completed: true, photo_gift: true, commission_paid: true }),
+    row(7, 'Xena Nextquarter', 0, 'booked', 1_050_000, 'CBA', 'Purchase', 'Sample Realty', '2 Draft Ln, Moonee Ponds VIC 3039', { settlement_date: addDays(nextQuarter.from, 8), contact_name: 'Riley Agent (Sample)' }),
+    row(8, 'Yusuf Nextquarter', 0, 'pending_approval', 495_000, 'Bankwest', 'Refinance', 'Existing Client', '18 Test Tce, Reservoir VIC 3073', { settlement_date: addDays(nextQuarter.from, 40) }),
+    row(9, 'Zoe Lastquarter', -95, 'settled', 610_000, 'Suncorp', 'Top Up', 'google', '40 Sample Blvd, Thornbury VIC 3071', { pre_settlement_check_completed: true, commission_paid: true }),
     { ...row(10, 'Other Broker', 2, 'booked', 300_000, 'CBA', 'Purchase', 'google', '1 Elsewhere St'), broker_id: 'sample-other-broker' },
   ];
   const leads: Record<string, WbLead> = Object.fromEntries(['sample-lead-st-7', 'sample-lead-st-8'].map(id => [id, { id, status: 'in_progress', wip_status: 'settled', source: 'client_referral', loan_purpose: 'Purchase — owner occupied', assigned_to: 'sample-assistant', referral_partner_id: null, referred_by_contact_id: null, settled_date: null }]));
-  return { settlements, lookups: { leads, splits: [], people: { [SAMPLE_BROKER_ID]: 'Damian Medici', 'sample-assistant': 'Casey Assistant (Sample)' }, contacts: {} } as WbLookups, targets: [{ target_year: Number(today.slice(0, 4)), target_month: Number(today.slice(5, 7)), target_amount: 3_000_000 }] as WbTarget[] };
+  return { settlements, lookups: { leads, splits: [], people: { [SAMPLE_BROKER_ID]: 'Damian Medici', 'sample-assistant': 'Casey Assistant (Sample)' }, contacts: {} } as WbLookups, targets: withQuarterTarget([], thisQuarter, 6_000_000) };
 }

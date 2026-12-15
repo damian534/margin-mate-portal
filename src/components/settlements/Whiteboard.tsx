@@ -10,13 +10,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useAuth } from '@/hooks/useAuth';
 import { FF, FF_STAT } from '@/lib/ffLook';
 import { whiteboardApi, type WhiteboardData } from '@/lib/whiteboardApi';
+import { ComingPanel, STATUS_CHIP, TargetSection } from '@/components/settlements/TopPanels';
 import {
-  FILTERS, MANUAL_STATUSES, SAMPLE_BROKER_ID, STATUS_LABEL, manualForm, manualPatch, TICKS, applyView, buildRows, comingUp, inPeriod, matchesFilter, missingTicks, money, needsAttention, periodFor, periodTarget, progressPct,
-  sampleWhiteboard, shiftPeriod, shortDate, sourceBreakdown, tickLabel, tickPatch, toCsv, todayIso, totals, viewTitle,
-  type ManualForm, type PeriodMode, type TickKey, type TickPatch, type WbFilter, type WbRow, type WbSort, type WbStatus,
+  FILTERS, MANUAL_STATUSES, SAMPLE_BROKER_ID, STATUS_LABEL, manualForm, manualPatch, TICKS, applyView, buildRows, comingUpMonth, inPeriod, matchesFilter, missingTicks, money, needsAttention, periodFor, quarterOf, quarterProgress, quarterTarget,
+  sampleWhiteboard, shiftPeriod, shortDate, sourceBreakdown, tickLabel, tickPatch, toCsv, todayIso, totals, upcomingQuarter, viewTitle, withQuarterTarget,
+  type ManualForm, type PeriodMode, type Quarter, type TickKey, type TickPatch, type WbFilter, type WbRow, type WbSort,
 } from '@/lib/whiteboard';
 
-const STATUS_CHIP: Record<WbStatus, string> = { settled: FF.green, docs_returned: FF.amber, booked: FF.neutral };
 const MODES: { key: PeriodMode; label: string }[] = [{ key: 'month', label: 'Month' }, { key: 'quarter', label: 'Quarter' }, { key: 'fy', label: 'FY' }];
 const TH = 'sticky top-0 z-20 whitespace-nowrap bg-foreground px-2.5 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-background';
 const TD = 'whitespace-nowrap border-b border-border px-2.5 py-1.5 align-middle';
@@ -24,7 +24,7 @@ const dash = (value: string | null) => value || '—';
 
 export interface WhiteboardProps { api?: typeof whiteboardApi; today?: string }
 
-/** The Settlements Whiteboard: one brokerage's settlements for a period, straight from its deals. Its only writes are checklist ticks and the monthly target. */
+/** The Settlements Whiteboard: one brokerage's settlements for a period, straight from its deals. Its only writes are checklist ticks, corrections to hand-entered rows and the quarterly targets. */
 export function Whiteboard({ api = whiteboardApi, today = todayIso() }: WhiteboardProps) {
   const { effectiveBrokerId, isPreviewMode } = useAuth();
   const navigate = useNavigate();
@@ -49,9 +49,13 @@ export function Whiteboard({ api = whiteboardApi, today = todayIso() }: Whiteboa
   const periodRows = useMemo(() => built.rows.filter(r => inPeriod(r.date, period)), [built, period]);
   const shown = useMemo(() => applyView(periodRows, { search, filter, sort }), [periodRows, search, filter, sort]);
   const sums = useMemo(() => totals(periodRows), [periodRows]);
-  const target = useMemo(() => periodTarget(data?.targets ?? [], period), [data, period]);
   const attention = useMemo(() => needsAttention(built.rows, today), [built, today]);
-  const next = useMemo(() => comingUp(built.rows, today), [built, today]);
+  // Always from today, whatever period, search or filter the grid is on.
+  const thisMonth = useMemo(() => comingUpMonth(built.rows, today), [built, today]);
+  const nextQuarter = useMemo(() => upcomingQuarter(built.rows, today), [built, today]);
+  const targets = data?.targets;
+  const currentTarget = useMemo(() => { const q = quarterOf(today); return quarterProgress(built.rows, q, quarterTarget(targets ?? [], q)); }, [built, targets, today]);
+  const upcomingTarget = useMemo(() => { const q = quarterOf(today, 1); return quarterProgress(built.rows, q, quarterTarget(targets ?? [], q)); }, [built, targets, today]);
   const sources = useMemo(() => sourceBreakdown(periodRows), [periodRows]);
   const brokerName = data?.lookups.people[brokerId || ''] || null;
   const narrowed = shown.length !== periodRows.length;
@@ -60,8 +64,6 @@ export function Whiteboard({ api = whiteboardApi, today = todayIso() }: Whiteboa
   const [feedback, setFeedback] = useState<{ kind: 'saved' | 'error'; text: string } | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
   const [allAttention, setAllAttention] = useState(false);
-  const [editingTarget, setEditingTarget] = useState(false);
-  const [targetDraft, setTargetDraft] = useState('');
   const pendingJump = useRef<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; name: string; form: ManualForm; error: string | null; busy: boolean } | null>(null);
   const editManual = (row: WbRow) => { const found = data?.settlements.find(s => s.id === row.id); if (found && !found.lead_id) setEditing({ id: row.id, name: row.name, form: manualForm(found), error: null, busy: false }); };
@@ -98,19 +100,20 @@ export function Whiteboard({ api = whiteboardApi, today = todayIso() }: Whiteboa
       toast.error(`Couldn't save the tick for ${row.name}`, { description: 'Nothing was changed. Please try again.' });
     } finally { setSaving(null); }
   };
-  const saveTarget = async () => {
-    const amount = Number(targetDraft.replace(/[^0-9]/g, '')) || 0;
-    const { year, month } = period.months[0];
+  /** Sets (an amount) or clears (null) one quarter's target. The other quarter is never touched. */
+  const changeTarget = async (quarter: Quarter, amount: number | null) => {
     const before = queryClient.getQueryData<WhiteboardData>(queryKey);
-    queryClient.setQueryData<WhiteboardData>(queryKey, old => old && { ...old, targets: [...old.targets.filter(t => !(t.target_year === year && t.target_month === month)), { target_year: year, target_month: month, target_amount: amount }] });
-    setEditingTarget(false);
+    const sample = isPreviewMode ? ' (sample — not saved)' : '';
     try {
-      if (!isPreviewMode) await api.saveTarget(brokerId!, year, month, amount);
-      toast.success(`Target for ${period.label} set to ${money(amount)}${isPreviewMode ? ' (sample — not saved)' : ''}`);
+      if (!isPreviewMode) await (amount ? api.saveQuarterTarget(brokerId!, quarter.year, quarter.startMonth, amount) : api.clearQuarterTarget(brokerId!, quarter.year, quarter.startMonth));
+      queryClient.setQueryData<WhiteboardData>(queryKey, old => old && { ...old, targets: withQuarterTarget(old.targets, quarter, amount) });
+      toast.success(amount ? `Target for ${quarter.label} set to ${money(amount)}${sample}` : `Target for ${quarter.label} cleared${sample}`);
+      return true;
     } catch (cause) {
       console.error(cause);
       queryClient.setQueryData(queryKey, before);
-      toast.error(`Couldn't save the target for ${period.label}`, { description: 'The previous target is unchanged.' });
+      toast.error(amount ? `Couldn’t save the target for ${quarter.label}` : `Couldn’t clear the target for ${quarter.label}`, { description: 'The target is unchanged. Please try again.' });
+      return false;
     }
   };
 
@@ -141,8 +144,6 @@ export function Whiteboard({ api = whiteboardApi, today = todayIso() }: Whiteboa
   if (!brokerId) return <p className={FF.empty}>No brokerage is linked to this sign-in, so there are no settlements to show.</p>;
   if (error) return <div className={`${FF.card} text-sm`} role="alert"><p className="font-semibold">The settlements couldn’t be loaded.</p><Button variant="outline" size="sm" className="mt-2" onClick={() => void refetch()}>Try again</Button></div>;
 
-  const settledPct = progressPct(sums.settledValue, target.amount);
-  const withBookedPct = progressPct(sums.value, target.amount);
   const visibleAttention = allAttention ? attention : attention.slice(0, 6);
 
   const tickCell = (row: WbRow, key: TickKey) => {
@@ -155,8 +156,18 @@ export function Whiteboard({ api = whiteboardApi, today = todayIso() }: Whiteboa
   };
 
   return <div className="space-y-4" data-testid="whiteboard">
-    <div className="flex flex-wrap items-end justify-between gap-3">
-      <div><h2 className={FF.pageTitle} data-testid="whiteboard-title">{viewTitle(brokerName)}</h2><p className={FF.pageLead}>Every deal with a settlement date, straight from the deal. Only ticks are saved here; a row entered by hand (pencil) can also be corrected.</p></div>
+    <div><h2 className={FF.pageTitle} data-testid="whiteboard-title">{viewTitle(brokerName)}</h2><p className={FF.pageLead}>Every deal with a settlement date, straight from the deal. Only ticks and the quarterly targets are saved here; a row entered by hand (pencil) can also be corrected.</p></div>
+
+    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2" data-testid="coming-panels">
+      <ComingPanel testId="coming-month" title={`Coming up this month · ${thisMonth.label}`} coming={thisMonth} onOpen={jumpTo}
+        note={`Booked from today (${shortDate(today)}) to ${shortDate(thisMonth.to)}, not yet settled.`} empty={`Nothing else is booked to settle in ${thisMonth.label}.`} />
+      <ComingPanel testId="coming-quarter" title={`Upcoming quarter · ${nextQuarter.label}`} coming={nextQuarter} onOpen={jumpTo}
+        note={`Booked from ${shortDate(nextQuarter.from)} to ${shortDate(nextQuarter.to)}.`} empty={`Nothing is booked for ${nextQuarter.label} yet.`} />
+    </div>
+    <TargetSection current={currentTarget} upcoming={upcomingTarget} onChange={changeTarget} />
+
+    <div className="flex flex-wrap items-end justify-between gap-3 pt-2">
+      <div className="min-w-0"><h3 className={FF.columnTitle}>Whiteboard grid</h3><p className={FF.meta}>The period chosen here sets the grid, its totals and the lead sources. The panels above always count from today.</p></div>
       <div className="flex flex-wrap items-center gap-2">
         <div role="group" aria-label="Period" className={`${FF.viewGroup} max-w-full flex-wrap`}>{MODES.map(m => <button key={m.key} type="button" aria-pressed={mode === m.key} data-testid={`period-${m.key}`} onClick={() => set({ p: m.key === 'month' ? null : m.key })} className={`${FF.viewButton} ${mode === m.key ? FF.viewOn : FF.viewOff}`}>{m.label}</button>)}</div>
         <div className="flex max-w-full flex-wrap items-center gap-1">
@@ -168,27 +179,13 @@ export function Whiteboard({ api = whiteboardApi, today = todayIso() }: Whiteboa
       </div>
     </div>
 
-    <section aria-label={`Totals for ${period.label}`} className="grid grid-cols-2 lg:grid-cols-5 gap-2" data-testid="totals">
+    <section aria-label={`Totals for ${period.label}`} className="grid grid-cols-2 lg:grid-cols-4 gap-2" data-testid="totals">
       {[{ id: 'loans', label: 'Loans', n: sums.count, v: null as number | null }, { id: 'value', label: 'Total value', n: null as number | null, v: sums.value }, { id: 'settled', label: 'Settled', n: sums.settledCount, v: sums.settledValue }, { id: 'to-settle', label: 'Still to settle', n: sums.toSettleCount, v: sums.toSettleValue }].map(tile =>
         <div key={tile.id} className={`${FF_STAT.card} p-3`} data-testid={`total-${tile.id}`}>
           <p className={FF_STAT.label}>{tile.label}</p>
           <p className={`${FF_STAT.number} mt-1 text-2xl`}>{tile.n !== null ? tile.n : money(tile.v ?? 0)}</p>
           <p className={FF_STAT.note}>{tile.n !== null && tile.v !== null ? money(tile.v) : period.label}</p>
         </div>)}
-      <div className={`${FF_STAT.card} col-span-2 lg:col-span-1 p-3`} data-testid="total-target">
-        <div className="flex items-center justify-between gap-2"><p className={FF_STAT.label}>{mode === 'month' ? 'Month target' : `${mode === 'fy' ? 'FY' : 'Quarter'} target`}</p>
-          {mode === 'month' && !editingTarget && <button type="button" className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline" data-testid="edit-target" onClick={() => { setTargetDraft(target.amount ? Math.round(target.amount).toLocaleString('en-AU') : ''); setEditingTarget(true); }}><Pencil className="w-3 h-3" aria-hidden />{target.amount ? 'Edit' : 'Set target'}</button>}</div>
-        {editingTarget && mode === 'month'
-          ? <form className="mt-1 flex items-center gap-1" onSubmit={event => { event.preventDefault(); void saveTarget(); }}>
-              <Input autoFocus inputMode="numeric" aria-label={`Target for ${period.label}`} className="h-9 text-sm" placeholder="$0" value={targetDraft ? `$${targetDraft}` : ''} onChange={event => { const digits = event.target.value.replace(/[^0-9]/g, ''); setTargetDraft(digits ? Number(digits).toLocaleString('en-AU') : ''); }} />
-              <Button type="submit" size="sm" className="h-9" data-testid="save-target">Save</Button><Button type="button" variant="ghost" size="sm" className="h-9" onClick={() => setEditingTarget(false)}>Cancel</Button>
-            </form>
-          : <>
-              <p className={`${FF_STAT.number} mt-1 text-2xl`} data-testid="target-amount">{target.amount ? money(target.amount) : '—'}</p>
-              {target.amount > 0 && <div className={`${FF.bar} mt-1.5`} role="progressbar" aria-label="Settled against target" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, settledPct ?? 0)}><div className="h-full bg-primary" style={{ width: `${Math.min(100, settledPct ?? 0)}%` }} /></div>}
-              <p className={`${FF_STAT.note} mt-1`} data-testid="target-note">{target.amount > 0 ? `${settledPct}% settled · ${withBookedPct}% with booked` : mode === 'month' ? 'No target set for this month' : 'No monthly targets set in this period'}{mode !== 'month' && ` · sum of monthly targets (${target.monthsSet} of ${target.months} months set)`}</p>
-            </>}
-      </div>
     </section>
 
     <section aria-label="Needs attention" data-testid="attention" className={`${FF.card} ${attention.length ? '!border-warning/60' : ''}`}>
@@ -227,12 +224,12 @@ export function Whiteboard({ api = whiteboardApi, today = todayIso() }: Whiteboa
           <th scope="col" className={TH}>Lender</th><th scope="col" className={TH}>Application type</th><th scope="col" className={TH}>Lead source</th><th scope="col" className={TH}>Contact</th>
           <th scope="col" className={TH}>Discharge &amp; date to OFI</th>
           <th scope="col" className={TH}>Security address</th>
-          <th scope="col" className={`${TH} text-center`}>Photo / Gift</th><th scope="col" className={`${TH} text-center`}>Referrer paid</th><th scope="col" className={`${TH} text-center`}>Commission paid</th>
+          <th scope="col" className={`${TH} text-center`}>Referrer paid</th><th scope="col" className={`${TH} text-center`}>Commission paid</th>
           <th scope="col" className={TH}>Broker</th><th scope="col" className={TH}>Lending assistant</th>
         </tr></thead>
         <tbody>
-          {isLoading && <tr><td colSpan={17} className="px-3 py-10 text-center text-muted-foreground">Loading settlements…</td></tr>}
-          {!isLoading && shown.length === 0 && <tr><td colSpan={17} className="px-3 py-10 text-center text-muted-foreground" data-testid="grid-empty">{periodRows.length ? 'No settlement in this period matches your search or filter.' : `No settlements booked or settled in ${period.label}. Put a settlement date on a deal and it appears here.`}</td></tr>}
+          {isLoading && <tr><td colSpan={16} className="px-3 py-10 text-center text-muted-foreground">Loading settlements…</td></tr>}
+          {!isLoading && shown.length === 0 && <tr><td colSpan={16} className="px-3 py-10 text-center text-muted-foreground" data-testid="grid-empty">{periodRows.length ? 'No settlement in this period matches your search or filter.' : `No settlements booked or settled in ${period.label}. Put a settlement date on a deal and it appears here.`}</td></tr>}
           {shown.map(row => {
             const lit = highlight === row.id; const missing = missingTicks(row); const bg = lit ? 'bg-warning/25' : 'bg-card group-hover:bg-muted';
             return <tr key={row.id} id={`wb-row-${row.id}`} data-testid="grid-row" data-highlight={lit} className="group cursor-pointer" onClick={() => openDeal(row)}>
@@ -250,7 +247,7 @@ export function Whiteboard({ api = whiteboardApi, today = todayIso() }: Whiteboa
               <td className={`${TD} ${bg}`}><span className="inline-flex items-center gap-1.5">{tickCell(row, 'discharge_completed')}
                 {row.ticks.discharge_completed && <input type="date" aria-label={`Date the discharge for ${row.name} was submitted to OFI`} data-testid="discharge-date" className="h-7 sm:h-6 rounded border border-border bg-card px-1 text-xs tabular-nums" value={row.dischargeDate || ''} onClick={event => event.stopPropagation()} onChange={event => { if (event.target.value) void saveTick(row, 'discharge_completed', true, event.target.value); }} />}</span></td>
               <td className={`${TD} ${bg} max-w-[18rem] truncate`} title={row.address || undefined}>{dash(row.address)}</td>
-              <td className={`${TD} ${bg} text-center`}>{tickCell(row, 'photo_gift')}</td><td className={`${TD} ${bg} text-center`}>{tickCell(row, 'referrer_paid')}</td><td className={`${TD} ${bg} text-center`}>{tickCell(row, 'commission_paid')}</td>
+              <td className={`${TD} ${bg} text-center`}>{tickCell(row, 'referrer_paid')}</td><td className={`${TD} ${bg} text-center`}>{tickCell(row, 'commission_paid')}</td>
               <td className={`${TD} ${bg}`}>{dash(row.broker)}</td><td className={`${TD} ${bg}`}>{dash(row.assistant)}</td>
             </tr>;
           })}
@@ -258,17 +255,10 @@ export function Whiteboard({ api = whiteboardApi, today = todayIso() }: Whiteboa
       </table>
     </div>
 
-    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-      <section aria-label="Coming up" data-testid="coming-up" className={`${FF.card} min-w-0`}>
-        <div className={FF.columnHead}><h3 className={FF.columnTitle}>Coming up — {next.period.label}</h3><span className={FF.count}>{next.count}</span></div>
-        <p className="text-sm"><span className="ff-head text-xl font-bold tabular-nums">{money(next.value)}</span> <span className="text-muted-foreground">booked across {next.count} {next.count === 1 ? 'settlement' : 'settlements'}</span></p>
-        {next.rows.length ? <ul className="divide-y divide-border text-xs">{next.rows.map(row => <li key={row.id}><button type="button" className="flex w-full items-center justify-between gap-2 py-1.5 text-left hover:underline" onClick={() => jumpTo(row)}><span className="min-w-0 truncate"><span className="font-semibold">{row.name}</span><span className="text-muted-foreground"> · {shortDate(row.date)}{row.lender ? ` · ${row.lender}` : ''}</span></span><span className="shrink-0 font-semibold tabular-nums">{money(row.amount)}</span></button></li>)}</ul> : <p className={FF.empty}>Nothing booked for {next.period.label} yet.</p>}
-      </section>
-      <section aria-label="Lead sources" data-testid="sources" className={`${FF.card} min-w-0`}>
+    <section aria-label="Lead sources" data-testid="sources" className={`${FF.card} min-w-0`}>
         <div className={FF.columnHead}><h3 className={FF.columnTitle}>Lead sources — {period.label}</h3><span className={FF.count}>{sources.length}</span></div>
         {sources.length ? <ul className="space-y-1.5 text-xs">{sources.map(item => <li key={item.source} data-testid="source-row"><div className="flex items-center justify-between gap-2"><span className="min-w-0 truncate font-semibold">{item.source}</span><span className="shrink-0 tabular-nums"><span className="text-muted-foreground">{item.count} · </span><span className="font-semibold">{money(item.value)}</span></span></div><div className={FF.bar}><div className="h-full bg-primary" style={{ width: `${sums.value > 0 ? Math.max(2, Math.round((item.value / sums.value) * 100)) : 0}%` }} /></div></li>)}</ul> : <p className={FF.empty}>No settlements in {period.label}.</p>}
       </section>
-    </div>
     <Dialog open={!!editing} onOpenChange={open => { if (!open && !editing?.busy) setEditing(null); }}>
       {editing && <DialogContent className="sm:max-w-[520px]" data-testid="manual-dialog">
         <DialogHeader><DialogTitle>Edit the settlement for {editing.name}</DialogTitle><DialogDescription>This settlement was entered by hand and has no deal behind it. Its ticks are kept. Nothing is emailed or sent.</DialogDescription></DialogHeader>

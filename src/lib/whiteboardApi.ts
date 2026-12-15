@@ -4,7 +4,7 @@ import { MANUAL_COLUMNS, TICK_COLUMNS, type ManualPatch, type TickPatch, type Wb
 
 export interface WhiteboardData { settlements: WbSettlement[]; lookups: WbLookups; targets: WbTarget[] }
 
-const SETTLEMENT_COLUMNS = 'id, broker_id, lead_id, client_name, settlement_date, status, loan_amount, lender, application_type, lead_source, security_address, contact_name, lending_assistant_id, pre_settlement_check_completed, discharge_completed, discharge_submitted_date, photo_gift, referrer_paid, commission_paid';
+const SETTLEMENT_COLUMNS = 'id, broker_id, lead_id, client_name, settlement_date, status, loan_amount, lender, application_type, lead_source, security_address, contact_name, lending_assistant_id, pre_settlement_check_completed, discharge_completed, discharge_submitted_date, referrer_paid, commission_paid';
 const LEAD_COLUMNS = 'id, status, wip_status, source, loan_purpose, assigned_to, referral_partner_id, referred_by_contact_id, settled_date';
 const db = supabase as any;
 
@@ -31,7 +31,7 @@ export const whiteboardApi = {
     const [leads, splits, targets, leadStatuses, wipStatuses] = await Promise.all([
       inChunks<WbLead>(leadIds, (part, from, to) => db.from('leads').select(LEAD_COLUMNS).in('id', part).order('id').range(from, to)),
       inChunks<WbSplit & { id: string }>(leadIds, (part, from, to) => db.from('loan_splits').select('id, lead_id, lender, security_address').in('lead_id', part).order('display_order').order('id').range(from, to)),
-      everyRow<WbTarget>((from, to) => db.from('settlement_targets').select('id, target_year, target_month, target_amount').eq('broker_id', brokerId).eq('target_period', 'monthly').order('id').range(from, to)),
+      everyRow<WbTarget>((from, to) => db.from('settlement_targets').select('id, target_period, target_year, target_month, target_amount').eq('broker_id', brokerId).eq('target_period', 'quarterly').order('id').range(from, to)),
       everyRow<{ name: string; label: string; dashboard: string | null }>((from, to) => db.from('lead_statuses').select('name, label, dashboard').order('name').range(from, to)),
       everyRow<{ name: string; label: string; dashboard: string | null }>((from, to) => db.from('wip_statuses').select('name, label, dashboard').order('name').range(from, to)),
     ]);
@@ -66,15 +66,24 @@ export const whiteboardApi = {
     if (error) throw error;
     if (!data?.length) throw new Error('This settlement has a deal behind it, so it is changed on the deal');
   },
-  /** Saves one month's target for a brokerage: changes the existing one, or adds it. */
-  async saveTarget(brokerId: string, year: number, month: number, amount: number) {
-    const found = await db.from('settlement_targets').select('id').eq('broker_id', brokerId).eq('target_period', 'monthly').eq('target_year', year).eq('target_month', month).limit(1);
+  /** Saves one calendar quarter's target for a brokerage: changes the existing one, or adds it. `startMonth` is the quarter's first month. */
+  async saveQuarterTarget(brokerId: string, year: number, startMonth: number, amount: number) {
+    if (![1, 4, 7, 10].includes(startMonth) || !(amount > 0)) throw new Error('Enter a target above $0');
+    const found = await db.from('settlement_targets').select('id').eq('broker_id', brokerId).eq('target_period', 'quarterly').eq('target_year', year).eq('target_month', startMonth).limit(1);
     if (found.error) throw found.error;
     const id = found.data?.[0]?.id;
     const saved = id
       ? await db.from('settlement_targets').update({ target_amount: amount }).eq('id', id).select('id')
-      : await db.from('settlement_targets').insert({ broker_id: brokerId, target_period: 'monthly', target_year: year, target_month: month, target_amount: amount }).select('id');
+      : await db.from('settlement_targets').insert({ broker_id: brokerId, target_period: 'quarterly', target_year: year, target_month: startMonth, target_amount: amount }).select('id');
     if (saved.error) throw saved.error;
     if (!saved.data?.length) throw new Error('The target could not be saved');
+  },
+  /** Clears one calendar quarter's target for a brokerage. Only that quarter's quarterly target is removed; nothing else can match. */
+  async clearQuarterTarget(brokerId: string, year: number, startMonth: number) {
+    const cleared = await db.from('settlement_targets').delete().eq('broker_id', brokerId).eq('target_period', 'quarterly').eq('target_year', year).eq('target_month', startMonth).select('id');
+    if (cleared.error) throw cleared.error;
+    const left = await db.from('settlement_targets').select('id').eq('broker_id', brokerId).eq('target_period', 'quarterly').eq('target_year', year).eq('target_month', startMonth).limit(1);
+    if (left.error) throw left.error;
+    if (left.data?.length) throw new Error('The target could not be cleared');
   },
 };
