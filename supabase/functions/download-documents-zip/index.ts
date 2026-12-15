@@ -1,4 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { hasStaffRole } from "../_shared/staffOnly.ts";
 import JSZip from 'npm:jszip@3.10.1';
 import { corsHeaders } from '../_shared/cors.ts';
 
@@ -59,7 +60,6 @@ Deno.serve(async (req) => {
     let canAccess = roles.has('super_admin')
       || (roles.has('broker') && lead.broker_id === user.id)
       || (roles.has('broker_staff') && Boolean(profile?.broker_id) && lead.broker_id === profile?.broker_id)
-      || lead.referral_partner_id === user.id
       || lead.original_broker_id === user.id
       || Boolean(referral);
 
@@ -74,15 +74,8 @@ Deno.serve(async (req) => {
       canAccess = Boolean(partner) && (!lead.broker_id || lead.broker_id === tenantBrokerId);
     }
 
-    if (!canAccess && profile?.is_director && profile.company_id && lead.referral_partner_id) {
-      const { data: companyPartner } = await admin
-        .from('profiles')
-        .select('id')
-        .eq('user_id', lead.referral_partner_id)
-        .eq('company_id', profile.company_id)
-        .maybeSingle();
-      canAccess = Boolean(companyPartner);
-    }
+    // Staff only: the referral partner and company director paths were removed with the partner portal (Dec 2026).
+    if (!hasStaffRole([...roles])) canAccess = false;
 
     if (!canAccess) {
       console.warn('ZIP access denied', { userId: user.id, leadId, roles: [...roles] });

@@ -1,4 +1,5 @@
 import { corsHeaders } from "../_shared/cors.ts";
+import { callerIsStaff, staffOnlyResponse } from "../_shared/staffOnly.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
@@ -53,6 +54,9 @@ Deno.serve(async (req) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+
+    // Staff only: a referral-partner account cannot send email through Connect. A user may read their own roles.
+    if (!(await callerIsStaff(supabaseClient, userData.user.id))) return staffOnlyResponse(corsHeaders);
 
     const { to, subject, html, from, bcc, cc, reply_to, replyTo, attachments } = (await req.json()) as EmailRequest;
 

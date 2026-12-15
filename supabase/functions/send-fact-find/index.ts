@@ -1,4 +1,5 @@
 import { corsHeaders } from "../_shared/cors.ts";
+import { callerIsStaff, staffOnlyResponse } from "../_shared/staffOnly.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
@@ -250,6 +251,8 @@ Deno.serve(async (req) => {
       });
     }
     const userId = claimsData.claims.sub as string;
+    // Staff only: a referral-partner account cannot send a client link or create a portal link for a deal.
+    if (!(await callerIsStaff(supabaseAdmin, userId))) return staffOnlyResponse(corsHeaders);
 
     const { lead_id, app_url, mode = 'factfind', document_names = [], document_groups, rejected_documents = [], recipient_email, recipient_name, applicant_id } = (await req.json()) as SendFactFindRequest;
 

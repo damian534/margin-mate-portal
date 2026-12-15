@@ -1,4 +1,5 @@
 import { corsHeaders } from "../_shared/cors.ts";
+import { callerIsStaff, staffOnlyResponse } from "../_shared/staffOnly.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
@@ -99,6 +100,9 @@ Deno.serve(async (req) => {
     if (!claimsData?.claims) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
+
+    // Staff only: a referral-partner account cannot email about, or write to, a deal.
+    if (!(await callerIsStaff(supabaseAdmin, claimsData.claims.sub as string))) return staffOnlyResponse(corsHeaders);
 
     const body = (await req.json()) as SendMirRequest;
     const { lead_id, app_url, document_names, recipient_email, recipient_name, lender, message, from_email, from_name, reply_to } = body;

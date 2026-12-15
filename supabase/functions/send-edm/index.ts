@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { callerIsStaff, staffOnlyResponse } from "../_shared/staffOnly.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 
 const RESEND_GATEWAY = "https://connector-gateway.lovable.dev/resend/emails";
@@ -41,6 +42,9 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
     );
+
+    // Staff only: a referral-partner account cannot send or test a campaign.
+    if (!(await callerIsStaff(admin, user.id))) return staffOnlyResponse(corsHeaders);
 
     const body = await req.json().catch(() => ({}));
     const action = body.action;

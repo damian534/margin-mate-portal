@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { callerIsStaff, staffOnlyResponse } from "../_shared/staffOnly.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -55,6 +56,9 @@ Deno.serve(async (req) => {
     const userClient = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: auth } } });
     const { data: { user } } = await userClient.auth.getUser();
     if (!user) return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+
+    // Staff only: a referral-partner account cannot add a note to a deal.
+    if (!(await callerIsStaff(createClient(supabaseUrl, serviceKey), user.id))) return staffOnlyResponse(corsHeaders);
 
     const body = await req.json().catch(() => ({}));
     const leadId = body.lead_id as string;
