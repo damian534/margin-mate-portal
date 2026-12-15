@@ -159,6 +159,7 @@ describe('referral source data stays', () => {
 
   it('drops no table or column', () => {
     const migrations = readdirSync('drizzle/migrations').filter(f => f.endsWith('.sql')).sort();
-    expect(migrations[migrations.length - 1]).toMatch(/^0035_/);
+    // Nothing after the close-file migration removes a table or column (the Whiteboard migration only adds).
+    for (const file of migrations.filter(f => f > '0035_')) expect(readFileSync(`drizzle/migrations/${file}`, 'utf8'), file).not.toMatch(/DROP\s+(TABLE|COLUMN)|ALTER\s+TABLE[^;]*\bDROP\b/i);
   });
 });

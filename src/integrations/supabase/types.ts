@@ -3614,9 +3614,11 @@ export type Database = {
           broker_id: string
           client_name: string
           commission_earned: number | null
+          commission_paid: boolean
           contact_name: string | null
           created_at: string
           discharge_completed: boolean | null
+          discharge_submitted_date: string | null
           id: string
           lead_id: string | null
           lead_source: string | null
@@ -3625,7 +3627,9 @@ export type Database = {
           loan_amount: number
           net_to_broker: number | null
           notes: string | null
+          photo_gift: boolean
           pre_settlement_check_completed: boolean | null
+          referrer_paid: boolean
           security_address: string | null
           settlement_date: string
           status: string
@@ -3640,9 +3644,11 @@ export type Database = {
           broker_id: string
           client_name: string
           commission_earned?: number | null
+          commission_paid?: boolean
           contact_name?: string | null
           created_at?: string
           discharge_completed?: boolean | null
+          discharge_submitted_date?: string | null
           id?: string
           lead_id?: string | null
           lead_source?: string | null
@@ -3651,7 +3657,9 @@ export type Database = {
           loan_amount?: number
           net_to_broker?: number | null
           notes?: string | null
+          photo_gift?: boolean
           pre_settlement_check_completed?: boolean | null
+          referrer_paid?: boolean
           security_address?: string | null
           settlement_date: string
           status?: string
@@ -3665,9 +3673,11 @@ export type Database = {
           broker_id?: string
           client_name?: string
           commission_earned?: number | null
+          commission_paid?: boolean
           contact_name?: string | null
           created_at?: string
           discharge_completed?: boolean | null
+          discharge_submitted_date?: string | null
           id?: string
           lead_id?: string | null
           lead_source?: string | null
@@ -3676,7 +3686,9 @@ export type Database = {
           loan_amount?: number
           net_to_broker?: number | null
           notes?: string | null
+          photo_gift?: boolean
           pre_settlement_check_completed?: boolean | null
+          referrer_paid?: boolean
           security_address?: string | null
           settlement_date?: string
           status?: string

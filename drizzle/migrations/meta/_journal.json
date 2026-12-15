@@ -253,6 +253,13 @@
       "when": 1797290326891,
       "tag": "0035_deal_close_to_lost_and_reopen",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797310813836,
+      "tag": "0036_settlement_whiteboard_ticks_and_targets",
+      "breakpoints": true
     }
   ]
 }
