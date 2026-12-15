@@ -67,6 +67,12 @@ describe('database access for partner accounts', () => {
   it('only signed-in accounts may ask whether they are staff', () => {
     expect(sql).toContain('REVOKE EXECUTE ON FUNCTION public.is_connect_staff(uuid) FROM PUBLIC, anon;'); expect(sql).toContain('GRANT EXECUTE ON FUNCTION public.is_connect_staff(uuid) TO authenticated, service_role;');
   });
+  it('the rule is finally written without sub-selects on all 75 places, so tables whose own rules look themselves up (profiles) still save for staff', () => {
+    const fix = read('drizzle/migrations/0038_staff_only_rule_without_subselects.sql');
+    const altered = [...fix.matchAll(/ALTER POLICY "Staff only \(partner portal retired\)" ON (\S+)\n  USING \(public\.is_connect_staff\(auth\.uid\(\)\)\) WITH CHECK \(public\.is_connect_staff\(auth\.uid\(\)\)\);/g)].map(m => m[1]);
+    expect(altered.sort()).toEqual([...restricted].sort());
+    expect(fix).not.toMatch(/\(\s*SELECT/i); expect(fix).not.toMatch(/DROP|CREATE POLICY|DELETE|UPDATE\s+public/i); expect(fix).toContain("SET LOCAL lock_timeout = '4s'");
+  });
   it('no later migration brings a partner rule back', () => {
     for (const file of readdirSync('drizzle/migrations').filter(f => f.endsWith('.sql') && f >= '0038')) expect(read(`drizzle/migrations/${file}`), file).not.toMatch(/referral_partner_id\s*=\s*auth\.uid\(\)|DROP POLICY[^;]*Staff only \(partner portal retired\)/);
   });
