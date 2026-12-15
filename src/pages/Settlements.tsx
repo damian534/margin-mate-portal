@@ -8,6 +8,7 @@ import { Whiteboard } from '@/components/settlements/Whiteboard';
 import { TargetsTab } from '@/components/settlements/TargetsTab';
 import { PerformanceTab } from '@/components/settlements/PerformanceTab';
 import { AttentionTab, useAttentionCount } from '@/components/settlements/AttentionTab';
+import { DealPanel } from '@/components/settlements/DealPanel';
 import { DailyActivityKPIs } from '@/components/activity/DailyActivityKPIs';
 import { WeeklyActivitySummary } from '@/components/activity/WeeklyActivitySummary';
 import { LogActivityPanel } from '@/components/activity/LogActivityPanel';
@@ -65,6 +66,7 @@ export default function Settlements() {
             </div>
           </div>
           {view === 'whiteboard' ? <Whiteboard /> : view === 'targets' ? <TargetsTab /> : view === 'performance' ? <PerformanceTab /> : view === 'attention' ? <AttentionTab /> : <ActivityView />}
+          <DealPanel />
         </main>
       </div>
     </div>

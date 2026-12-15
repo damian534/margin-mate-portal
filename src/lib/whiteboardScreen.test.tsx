@@ -18,6 +18,8 @@ import { Whiteboard } from '@/components/settlements/Whiteboard';
 import { TargetsTab } from '@/components/settlements/TargetsTab';
 import { PerformanceTab } from '@/components/settlements/PerformanceTab';
 import { AttentionTab } from '@/components/settlements/AttentionTab';
+import { DealPanel } from '@/components/settlements/DealPanel';
+import type { DealPanelData } from '@/lib/dealPanel';
 import { whiteboardApi, type WhiteboardData } from '@/lib/whiteboardApi';
 import type { WbSettlement } from '@/lib/whiteboard';
 
@@ -39,12 +41,20 @@ const api = { load: vi.fn(), saveTick: vi.fn(), saveQuarterTarget: vi.fn(), clea
 const block = (kind: 'current' | 'upcoming') => within(screen.getByTestId(kind === 'current' ? 'quarter-2026-10' : 'quarter-2027-1'));
 /** The Settlements tabs as the page switches them: by the view in the address. */
 function Tabs() { const [params] = useSearchParams(); const view = params.get('view'); const props = { api: api as unknown as typeof whiteboardApi, today: TODAY }; return view === 'targets' ? <TargetsTab {...props} /> : view === 'performance' ? <PerformanceTab {...props} /> : view === 'attention' ? <AttentionTab {...props} /> : <Whiteboard {...props} />; }
+const dealData = (): DealPanelData => ({
+  lead: { id: 'lead-a', first_name: 'Alex', last_name: 'Pilot', opportunity_name: null, email: 'alex@example.com', phone: '0400 000 000', loan_amount: 500_000, loan_purpose: 'purchase', application_reference: 'APP-1', estimated_settlement_date: '2026-12-18', settled_date: null, lodged_date: '2026-11-01', approved_date: null, co_applicant_contact_id: null, co_applicant_contact_id_2: null, co_applicant_contact_id_3: null },
+  splits: [{ id: 's1', amount: 300_000, lender: 'CBA', security_address: '1 A St', application_id: 'X1', settled: false, settled_date: null }, { id: 's2', amount: 200_000, lender: 'CBA', security_address: '1 A St', application_id: 'X2', settled: false, settled_date: null }],
+  notes: [{ id: 'n1', content: '📅 Projected settlement date changed from Settlements: 2026-12-10 → 2026-12-18', created_at: '2026-12-14T01:00:00Z', author_id: 'dm-user' }],
+  tasks: [{ id: 't1', title: 'Chase discharge', due_date: '2026-12-10T00:00:00Z', completed: false }, { id: 't2', title: 'Old', due_date: null, completed: true }],
+  docs: [{ status: 'approved', superseded_at: null }, { status: 'pending', superseded_at: null }, { status: 'pending', superseded_at: '2026-12-01' }], authors: { 'dm-user': 'Damian Medici' }, coApplicants: ['Casey Pilot'],
+});
+const loadDeal = vi.fn();
 function Where() { const location = useLocation(); return <p data-testid="where">{location.pathname}{location.search}</p>; }
-const show = (path = '/admin/settlements') => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[path]}><Routes><Route path="/admin/settlements" element={<><Tabs /><Where /></>} /><Route path="/admin" element={<Where />} /></Routes></MemoryRouter></QueryClientProvider>);
+const show = (path = '/admin/settlements') => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[path]}><Routes><Route path="/admin/settlements" element={<><Tabs /><DealPanel api={api as unknown as typeof whiteboardApi} today={TODAY} load={loadDeal} /><Where /></>} /><Route path="/admin" element={<Where />} /></Routes></MemoryRouter></QueryClientProvider>);
 const rowFor = async (name: string) => (await screen.findByText(name, { selector: '[data-testid="row-name"]' })).closest('tr')!;
 const rowNames = () => screen.getAllByTestId('row-name').map(n => n.textContent);
 
-beforeEach(() => { vi.clearAllMocks(); db.calls.length = 0; db.targetRows = []; db.result = { data: [{ id: 'x' }], error: null }; auth.value = { effectiveBrokerId: 'dm-user', isPreviewMode: false }; api.load.mockImplementation(async () => data()); api.saveTick.mockResolvedValue(undefined); api.saveQuarterTarget.mockResolvedValue(undefined); api.clearQuarterTarget.mockResolvedValue(undefined); api.saveManual.mockResolvedValue(undefined); api.setProjectedDate.mockResolvedValue(undefined); });
+beforeEach(() => { vi.clearAllMocks(); db.calls.length = 0; db.targetRows = []; db.result = { data: [{ id: 'x' }], error: null }; auth.value = { effectiveBrokerId: 'dm-user', isPreviewMode: false }; api.load.mockImplementation(async () => data()); api.saveTick.mockResolvedValue(undefined); api.saveQuarterTarget.mockResolvedValue(undefined); api.clearQuarterTarget.mockResolvedValue(undefined); api.saveManual.mockResolvedValue(undefined); api.setProjectedDate.mockResolvedValue(undefined); loadDeal.mockImplementation(async () => dealData()); });
 const targetsPath = '/admin/settlements?view=targets';
 const showTargets = async () => { const view = show(targetsPath); await screen.findByTestId('quarter-cards'); return view; };
 
@@ -124,12 +134,12 @@ describe('the Whiteboard', () => {
   });
   it('a failed correction changes nothing on screen and says so', async () => {
     api.saveManual.mockRejectedValue(new Error('offline')); vi.spyOn(console, 'error').mockImplementation(() => {});
-    show(); fireEvent.click(await rowFor('Bianca Trial')); await screen.findByTestId('manual-dialog');
+    show(); fireEvent.click(within(await rowFor('Bianca Trial')).getByTestId('edit-manual')); await screen.findByTestId('manual-dialog');
     fireEvent.change(screen.getByLabelText('Client name'), { target: { value: 'Changed' } }); fireEvent.click(screen.getByTestId('save-manual'));
     expect((await screen.findByTestId('manual-error')).textContent).toBe('Not saved. Nothing was changed — please try again.'); expect(screen.queryByText('Changed', { selector: '[data-testid="row-name"]' })).toBeNull();
   });
-  it('a row with a deal opens the existing deal view and never the edit form', async () => {
-    show(); fireEvent.click(await rowFor('Alex Pilot')); expect(screen.getByTestId('where').textContent).toBe('/admin?lead=lead-a'); expect(screen.queryByTestId('manual-dialog')).toBeNull(); expect(api.saveManual).not.toHaveBeenCalled();
+  it('a row with a deal opens the deal panel without leaving Settlements, and never the edit form', async () => {
+    show(); fireEvent.click(await rowFor('Alex Pilot')); expect(screen.getByTestId('where').textContent).toBe('/admin/settlements?deal=lead-a'); expect(await screen.findByTestId('deal-panel')).toBeTruthy(); expect(screen.queryByTestId('manual-dialog')).toBeNull(); expect(api.saveManual).not.toHaveBeenCalled();
   });
   it('sample mode shows made-up rows and saves nothing', async () => {
     auth.value = { effectiveBrokerId: null, isPreviewMode: true };
@@ -138,7 +148,7 @@ describe('the Whiteboard', () => {
     fireEvent.click(within(row).getByTestId('tick-pre_settlement_check_completed'));
     await waitFor(() => expect(screen.getByTestId('tick-feedback').textContent).toContain('(sample — not saved)'));
     expect(api.saveTick).not.toHaveBeenCalled(); expect(within(await rowFor('Tara Thisweek (Sample)')).getByTestId('tick-pre_settlement_check_completed').getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(await rowFor('Rosa Settled (Sample)')); expect(screen.getByTestId('where').textContent).toBe('/admin?lead=sample-lead-st-7&preview=true');
+    fireEvent.click(await rowFor('Rosa Settled (Sample)')); expect(await screen.findByTestId('deal-panel-sample')).toBeTruthy(); expect(loadDeal).not.toHaveBeenCalled(); expect(screen.getByTestId('open-full-deal').getAttribute('href')).toBe('/admin?lead=sample-lead-st-7&preview=true');
   });
 });
 
@@ -220,9 +230,11 @@ describe('coming up, from today', () => {
     expect(screen.getByTestId('coming-month-empty').textContent).toBe('Nothing else is due to settle in December 2026.'); expect(screen.getByTestId('coming-quarter-empty').textContent).toBe('No deal has a projected settlement date in Jan–Mar 2027 yet.');
     expect(screen.getByTestId('coming-month-remaining').textContent).toContain('$0'); expect(screen.getByTestId('coming-quarter-count').textContent).toBe('0'); expect(screen.queryByTestId('coming-month-split')).toBeNull();
   });
-  it('clicking a loan shows it in the grid', async () => {
+  it('clicking a loan opens its panel, and the panel can show it in the grid', async () => {
     show(); await rowFor('Alex Pilot'); fireEvent.click(within(screen.getByTestId('coming-quarter')).getByText('Dana January'));
-    await waitFor(() => expect(screen.getByTestId('period-label').textContent).toBe('January 2027')); expect(rowNames()).toEqual(['Dana January']);
+    expect((await screen.findByTestId('deal-panel-name')).textContent).toBe('Dana January'); expect(screen.getByTestId('period-label').textContent).toBe('December 2026');
+    fireEvent.click(screen.getByTestId('panel-show-in-grid'));
+    await waitFor(() => expect(screen.getByTestId('period-label').textContent).toBe('January 2027')); expect(rowNames()).toEqual(['Dana January']); expect(screen.queryByTestId('deal-panel')).toBeNull();
   });
 });
 
@@ -283,11 +295,11 @@ describe('changing a projected settlement date from Settlements', () => {
 });
 
 describe('the Needs attention tab', () => {
-  it('lists the client, date and what is missing, away from the Whiteboard, and a click shows the loan in the grid', async () => {
+  it('lists the client, date and what is missing, away from the Whiteboard, and its arrow shows the loan in the grid', async () => {
     show('/admin/settlements?view=attention&p=fy&f=settled'); const items = await screen.findAllByTestId('attention-item');
     expect(screen.getByTestId('attention-total').textContent).toBe('1'); expect(items.map(i => i.textContent)).toEqual(['Alex Pilot']);
     expect(screen.getByTestId('attention').textContent).toContain('18/12/2026'); expect(screen.getByTestId('attention').textContent).toContain('no pre-settle check'); expect(screen.queryByTestId('grid')).toBeNull();
-    fireEvent.click(items[0]);
+    fireEvent.click(screen.getByTestId('attention-jump'));
     await waitFor(() => expect((document.getElementById('wb-row-a') as HTMLElement).getAttribute('data-highlight')).toBe('true'));
     expect(screen.getByTestId('period-label').textContent).toBe('December 2026'); expect(screen.getByTestId('where').textContent).not.toMatch(/view=|hl=|f=/);
   });
@@ -434,5 +446,63 @@ describe('what is no longer on the page', () => {
   it('a settled row is not reported as missing a tick that no longer exists', async () => {
     api.load.mockResolvedValue({ ...data(), settlements: [settlement('b', { client_name: 'Bianca Trial', status: 'settled', settlement_date: '2026-12-03', pre_settlement_check_completed: true, commission_paid: true })] });
     show(); await rowFor('Bianca Trial'); fireEvent.click(screen.getByTestId('filter-missing')); expect(screen.queryAllByTestId('row-name')).toHaveLength(0);
+  });
+});
+
+describe('the deal side panel', () => {
+  const open = async (name = 'Alex Pilot', path = '/admin/settlements?p=quarter&f=booked&q=a') => { show(path); fireEvent.click(within(await rowFor(name)).getByTestId('row-name')); return within(await screen.findByTestId('deal-panel')); };
+  const kept = () => { expect(screen.queryByTestId('deal-panel')).toBeNull(); expect(screen.getByTestId('where').textContent).toBe('/admin/settlements?p=quarter&f=booked&q=a'); expect(screen.getByTestId('filter-booked').getAttribute('aria-pressed')).toBe('true'); expect(screen.getByTestId('period-label').textContent).toBe('FY27 Q2 (Oct – Dec 2026)'); };
+  it('opens over Settlements with the deal’s details, read through one load for that deal', async () => {
+    const panel = await open();
+    expect(screen.getByTestId('where').textContent).toBe('/admin/settlements?p=quarter&f=booked&q=a&deal=lead-a'); expect(screen.getByTestId('grid')).toBeTruthy();
+    expect(panel.getByTestId('deal-panel-name').textContent).toBe('Alex Pilot'); expect(panel.getByTestId('deal-panel-amount').textContent).toBe('$500,000'); expect(panel.getByTestId('status-chip').textContent).toBe('Booked');
+    await panel.findByTestId('panel-loan'); expect(loadDeal).toHaveBeenCalledWith('lead-a');
+    expect(panel.getAllByTestId('panel-split')).toHaveLength(2); expect(panel.getByTestId('panel-client').textContent).toContain('alex@example.com'); expect(panel.getByTestId('panel-client').textContent).toContain('Casey Pilot');
+    expect(panel.getByTestId('panel-doc-summary').textContent).toContain('1 approved'); expect(panel.getByTestId('panel-doc-summary').textContent).toContain('of 2 requested');
+    expect(panel.getAllByTestId('panel-task')).toHaveLength(1); expect(panel.getByTestId('panel-task').textContent).toContain('Overdue'); expect(panel.getByTestId('panel-tasks').textContent).toContain('1 completed task');
+    expect(panel.getByTestId('panel-note').textContent).toContain('Damian Medici'); expect(panel.getByTestId('send-client-email')).toBeTruthy();
+  });
+  it('closes by the X, by Escape and by a click outside, each leaving the tab, period, filter and search as they were', async () => {
+    let panel = await open(); fireEvent.click(panel.getByTestId('deal-panel-close')); await waitFor(kept); cleanup();
+    panel = await open(); fireEvent.keyDown(screen.getByTestId('deal-panel'), { key: 'Escape' }); await waitFor(kept); cleanup();
+    await open(); fireEvent.pointerDown(screen.getByTestId('deal-panel-backdrop'), { button: 0 }); await waitFor(kept);
+  });
+  it('Open full deal goes to that deal’s full view', async () => {
+    const panel = await open(); expect(panel.getByTestId('open-full-deal').getAttribute('href')).toBe('/admin?lead=lead-a');
+    fireEvent.click(panel.getByTestId('open-full-deal')); await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/admin?lead=lead-a'));
+  });
+  it('a name is a real link to the full deal, so a Ctrl, Cmd or middle click is left to the browser and opens no panel', async () => {
+    show(); const name = within(await rowFor('Alex Pilot')).getByTestId('row-name');
+    expect(name.tagName).toBe('A'); expect(name.getAttribute('href')).toBe('/admin?lead=lead-a');
+    for (const how of [{ ctrlKey: true }, { metaKey: true }, { button: 1 }]) { const event = new MouseEvent('click', { bubbles: true, cancelable: true, ...how }); name.dispatchEvent(event); expect(event.defaultPrevented).toBe(false); }
+    expect(screen.queryByTestId('deal-panel')).toBeNull(); expect(screen.getByTestId('where').textContent).toBe('/admin/settlements');
+  });
+  it('the date is changed in the panel through the same save as the grid, and the panel, grid and panels all follow', async () => {
+    let list = data().settlements; api.load.mockImplementation(async () => ({ ...data(), settlements: list })); api.setProjectedDate.mockImplementation(async (target: { settlementId: string | null }, date: string) => { list = list.map(row => row.id === target.settlementId ? { ...row, settlement_date: date } : row); });
+    const panel = await open('Alex Pilot', '/admin/settlements'); await panel.findByTestId('panel-loan');
+    fireEvent.click(within(panel.getByTestId('panel-date')).getByTestId('date-edit')); fireEvent.change(await screen.findByTestId('date-input'), { target: { value: '2027-01-20' } }); fireEvent.click(screen.getByTestId('date-save'));
+    await waitFor(() => expect(api.setProjectedDate).toHaveBeenCalledWith({ settlementId: 'a', leadId: 'lead-a' }, '2027-01-20'));
+    await waitFor(() => expect(within(screen.getByTestId('panel-date')).getByTestId('date-edit').textContent).toContain('20/01/2027'));
+    expect(screen.getByTestId('deal-panel-name').textContent).toBe('Alex Pilot'); expect(rowNames()).not.toContain('Alex Pilot'); expect(within(screen.getByTestId('coming-quarter')).getByText('Alex Pilot')).toBeTruthy();
+    await waitFor(() => expect(loadDeal).toHaveBeenCalledTimes(2));
+  });
+  it('a settled loan’s date is read-only in the panel', async () => {
+    api.load.mockResolvedValue({ ...data(), settlements: [settlement('b', { client_name: 'Bianca Trial', lead_id: 'lead-b', status: 'settled', settlement_date: '2026-12-03' })] });
+    const panel = await open('Bianca Trial', '/admin/settlements'); expect(within(panel.getByTestId('panel-date')).getByTestId('date-settled').textContent).toBe('03/12/2026'); expect(panel.queryByTestId('date-edit')).toBeNull();
+  });
+  it('a hand-entered settlement opens a small panel that says there is no linked deal, loads no deal and offers no full deal', async () => {
+    const panel = await open('Bianca Trial', '/admin/settlements');
+    expect(screen.getByTestId('where').textContent).toBe('/admin/settlements?row=b'); expect(panel.getByTestId('no-linked-deal').textContent).toContain('No linked deal');
+    expect(panel.getByTestId('panel-settlement').textContent).toContain('ANZ'); expect(panel.queryByTestId('open-full-deal')).toBeNull(); expect(panel.queryByTestId('panel-loan')).toBeNull(); expect(loadDeal).not.toHaveBeenCalled(); expect(screen.queryByTestId('manual-dialog')).toBeNull();
+  });
+  it('opens from the coming-up month list and from Needs attention, staying on that tab', async () => {
+    show(); await rowFor('Alex Pilot'); fireEvent.click(within(screen.getByTestId('coming-month-remaining-list')).getByText('Erin Estimate'));
+    expect((await screen.findByTestId('deal-panel-name')).textContent).toBe('Erin Estimate'); cleanup();
+    show('/admin/settlements?view=attention'); fireEvent.click((await screen.findAllByTestId('attention-item'))[0]);
+    expect((await screen.findByTestId('deal-panel-name')).textContent).toBe('Alex Pilot'); expect(screen.getByTestId('where').textContent).toBe('/admin/settlements?view=attention&deal=lead-a'); expect(screen.getByTestId('attention-tab')).toBeTruthy();
+  });
+  it('a failed read of the deal says so and keeps the settlement details', async () => {
+    loadDeal.mockRejectedValue(new Error('offline')); const panel = await open('Alex Pilot', '/admin/settlements');
+    expect((await panel.findByTestId('deal-panel-error')).textContent).toContain('couldn’t be loaded'); expect(panel.getByTestId('panel-settlement')).toBeTruthy();
   });
 });

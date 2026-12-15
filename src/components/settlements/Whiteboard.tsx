@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { AlertTriangle, ArrowDown, ArrowUp, Check, Download, Loader2, Pencil, Search } from 'lucide-react';
@@ -13,6 +12,7 @@ import { MonthPanel, QuarterPanel, StatusChip } from '@/components/settlements/T
 import { ProjectedDate } from '@/components/settlements/DateEdit';
 import { PeriodControls, usePeriod } from '@/components/settlements/PeriodControls';
 import { useWhiteboard } from '@/hooks/useWhiteboard';
+import { DealName, useDealPanel } from '@/components/settlements/DealPanel';
 import {
   FILTERS, MANUAL_STATUSES, manualForm, manualPatch, applyView, inPeriod, matchesFilter, missingTicks, money, monthView,
   sourceBreakdown, tickLabel, tickPatch, toCsv, todayIso, totals, upcomingQuarter, viewTitle,
@@ -27,7 +27,7 @@ export interface WhiteboardProps { api?: typeof whiteboardApi; today?: string }
 
 /** The Settlements Whiteboard: one brokerage's settlements for a period, straight from its deals. Its writes are checklist ticks, corrections to hand-entered rows and a not-yet-settled loan's projected settlement date. */
 export function Whiteboard({ api = whiteboardApi, today = todayIso() }: WhiteboardProps) {
-  const navigate = useNavigate();
+  const dealPanel = useDealPanel();
   const queryClient = useQueryClient();
   const { data, isLoading, error, refetch, queryKey, brokerId, isPreviewMode, built, brokerName, changeDate } = useWhiteboard(api, today);
   const { params, mode, anchor, period, set } = usePeriod(today);
@@ -84,11 +84,6 @@ export function Whiteboard({ api = whiteboardApi, today = todayIso() }: Whiteboa
       toast.error(`Couldn't save the tick for ${row.name}`, { description: 'Nothing was changed. Please try again.' });
     } finally { setSaving(null); }
   };
-  const openDeal = (row: WbRow) => {
-    if (!row.leadId) { editManual(row); return; }
-    navigate(`/admin?lead=${row.leadId}${isPreviewMode ? '&preview=true' : ''}`);
-  };
-  const jumpTo = (row: WbRow) => { pendingJump.current = row.id; set({ p: 'month', d: row.date, f: null, q: null }); setHighlight(row.id); };
   // Arriving from the Needs attention tab: show and light up the loan it named.
   const wanted = params.get('hl');
   useEffect(() => { if (!wanted) return; pendingJump.current = wanted; setHighlight(wanted); set({ hl: null }); }, [wanted]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -124,11 +119,11 @@ export function Whiteboard({ api = whiteboardApi, today = todayIso() }: Whiteboa
   };
 
   return <div className="space-y-4" data-testid="whiteboard">
-    <div><h2 className={FF.pageTitle} data-testid="whiteboard-title">{viewTitle(brokerName)}</h2><p className={FF.pageLead}>Every deal with a settlement date, straight from the deal. Ticks are saved here, and the projected date of a loan that has not settled can be changed (it updates the deal). A row entered by hand (pencil) can also be corrected.</p></div>
+    <div><h2 className={FF.pageTitle} data-testid="whiteboard-title">{viewTitle(brokerName)}</h2><p className={FF.pageLead}>Every deal with a settlement date, straight from the deal. Click a name to open its deal beside this page. Ticks are saved here, and the projected date of a loan that has not settled can be changed (it updates the deal). A row entered by hand (pencil) can also be corrected.</p></div>
 
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 lg:items-start" data-testid="coming-panels">
-      <MonthPanel view={thisMonth} today={today} onOpen={jumpTo} onDate={changeDate} />
-      <QuarterPanel coming={nextQuarter} today={today} onOpen={jumpTo} onDate={changeDate} />
+      <MonthPanel view={thisMonth} today={today} onDate={changeDate} />
+      <QuarterPanel coming={nextQuarter} today={today} onDate={changeDate} />
     </div>
 
     <div className="flex flex-wrap items-end justify-between gap-3 pt-2">
@@ -178,9 +173,9 @@ export function Whiteboard({ api = whiteboardApi, today = todayIso() }: Whiteboa
           {!isLoading && shown.length === 0 && <tr><td colSpan={16} className="px-3 py-10 text-center text-muted-foreground" data-testid="grid-empty">{periodRows.length ? 'No settlement in this period matches your search or filter.' : `No settlements booked or settled in ${period.label}. Put a settlement date on a deal and it appears here.`}</td></tr>}
           {shown.map(row => {
             const lit = highlight === row.id; const missing = missingTicks(row); const bg = lit ? 'bg-warning/25' : 'bg-card group-hover:bg-muted';
-            return <tr key={row.id} id={`wb-row-${row.id}`} data-testid="grid-row" data-highlight={lit} className="group cursor-pointer" onClick={() => openDeal(row)}>
+            return <tr key={row.id} id={`wb-row-${row.id}`} data-testid="grid-row" data-highlight={lit} className="group cursor-pointer" onClick={() => dealPanel.open(row)}>
               <th scope="row" className={`${TD} ${bg} sm:sticky sm:left-0 z-10 max-w-[15rem] border-r text-left font-semibold`}>
-                <button type="button" className="max-w-[calc(100%-2.75rem)] truncate align-middle text-left hover:underline underline-offset-4 focus-visible:outline-none focus-visible:underline" title={row.leadId ? `Open the deal for ${row.name}` : `${row.name} — entered by hand: opens its details to edit`} data-testid="row-name" onClick={event => { event.stopPropagation(); openDeal(row); }}>{row.name}</button>
+                <DealName row={row} testId="row-name" className="inline-block max-w-[calc(100%-2.75rem)] truncate align-middle" />
                 {!row.leadId && <button type="button" data-testid="edit-manual" aria-label={`Edit the hand-entered settlement for ${row.name}`} title="Entered by hand — edit its details" className="ml-1 inline-flex h-7 w-7 sm:h-5 sm:w-5 items-center justify-center rounded align-middle text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={event => { event.stopPropagation(); editManual(row); }}><Pencil className="w-3 h-3" aria-hidden /></button>}
                 {missing.length > 0 && <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-warning align-middle" title={`Missing: ${missing.map(tickLabel).join(', ')}`} aria-label={`${missing.length} ticks missing`} />}
               </th>

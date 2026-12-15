@@ -424,10 +424,10 @@ describe('the page and its storage', () => {
     const api = read('src/lib/whiteboardApi.ts');
     expect(api.match(/'quarterly'/g)!.length).toBeGreaterThanOrEqual(4); expect(api).toContain(".eq('broker_id', brokerId).eq('target_period', 'quarterly')");
   });
-  it('the page is in the fact-find look and opens the existing deal view', () => {
-    const board = ['Whiteboard', 'TopPanels', 'TargetsTab', 'PeriodControls', 'AttentionTab', 'PerformanceTab'].map(name => read(`src/components/settlements/${name}.tsx`)).join('\n');
+  it('the page is in the fact-find look and opens the deal beside it, with the full deal one link away', () => {
+    const board = ['Whiteboard', 'TopPanels', 'TargetsTab', 'PeriodControls', 'AttentionTab', 'PerformanceTab', 'DealPanel'].map(name => read(`src/components/settlements/${name}.tsx`)).join('\n');
     for (const name of ['columnHead', 'columnTitle', 'meta', 'pageTitle', 'viewGroup', 'viewButton', 'viewOn', 'viewOff', 'search', 'chip', 'green', 'amber', 'neutral', 'card', 'count', 'bar', 'empty']) expect(board, name).toContain(`FF.${name}`);
-    expect(board).toContain('FF_STAT.card'); expect(board).toContain('navigate(`/admin?lead=${row.leadId}');
+    expect(board).toContain('FF_STAT.card'); expect(board).toContain('fullDealPath(row.leadId'); expect(board).not.toContain('navigate(');
     expect(board).toContain('sticky top-0'); expect(board).toContain('sm:sticky sm:left-0');
   });
 });

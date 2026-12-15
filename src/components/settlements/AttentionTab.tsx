@@ -6,6 +6,7 @@ import { FF } from '@/lib/ffLook';
 import { useWhiteboard } from '@/hooks/useWhiteboard';
 import type { whiteboardApi } from '@/lib/whiteboardApi';
 import { StatusChip } from '@/components/settlements/TopPanels';
+import { DealName } from '@/components/settlements/DealPanel';
 import { TICKS, money, needsAttention, shortDate, todayIso, type WbRow } from '@/lib/whiteboard';
 
 /** How many loans need attention, for the tab's badge. */
@@ -21,7 +22,7 @@ export function AttentionTab({ api, today = todayIso() }: { api?: typeof whitebo
   if (wb.isLoading) return <p className="py-16 text-center text-muted-foreground">Loading…</p>;
   return <div className="space-y-4" data-testid="attention-tab">
     <div className="flex flex-wrap items-end justify-between gap-3">
-      <div><h2 className={`${FF.pageTitle} inline-flex items-center gap-2`}>Needs attention<span className={FF.count} data-testid="attention-total">{attention.length}</span></h2><p className={FF.pageLead}>Due within 7 days with ticks missing, or overdue and not marked settled. Click a loan to see it in the Whiteboard grid.</p></div>
+      <div><h2 className={`${FF.pageTitle} inline-flex items-center gap-2`}>Needs attention<span className={FF.count} data-testid="attention-total">{attention.length}</span></h2><p className={FF.pageLead}>Due within 7 days with ticks missing, or overdue and not marked settled. Click a name to open its deal beside this page, or the arrow to see it in the Whiteboard grid.</p></div>
       <Button variant="outline" className="h-10" data-testid="attention-missing" onClick={() => go({ f: 'missing' })}>All missing ticks in the Whiteboard<ArrowRight className="ml-1.5 h-4 w-4" aria-hidden /></Button>
     </div>
     {attention.length === 0
@@ -29,11 +30,11 @@ export function AttentionTab({ api, today = todayIso() }: { api?: typeof whitebo
       : <ul className={FF.list} data-testid="attention">{attention.map(item => <li key={item.row.id} className={FF.row}><div className={FF.rowHead}>
           <div className={FF.rowMain}>
             <AlertTriangle className={`h-4 w-4 shrink-0 ${item.overdue ? 'text-primary' : 'text-warning'}`} aria-hidden />
-            <button type="button" data-testid="attention-item" className={`${FF.rowTitle} ${FF.rowTitleButton}`} onClick={() => jumpTo(item.row)}>{item.row.name}</button>
+            <DealName row={item.row} testId="attention-item" className={`${FF.rowTitle} ${FF.rowTitleButton}`} />
             <span className="text-xs tabular-nums">{shortDate(item.row.date)}</span><StatusChip row={item.row} />
             <span className={`${FF.iconChip} ${item.overdue ? FF.red : FF.amber} !rounded-md`}>{[item.overdue ? 'overdue, not marked settled' : null, ...item.missing.map(key => `no ${TICKS.find(t => t.key === key)!.short.toLowerCase()}`)].filter(Boolean).join(', ')}</span>
           </div>
-          <span className="shrink-0 text-xs font-semibold tabular-nums">{item.row.amount ? money(item.row.amount) : '—'}</span>
+          <div className={FF.rowActions}><span className="shrink-0 text-xs font-semibold tabular-nums">{item.row.amount ? money(item.row.amount) : '—'}</span><Button variant="ghost" size="icon" className={FF.iconButton} data-testid="attention-jump" aria-label={`Show ${item.row.name} in the Whiteboard grid`} title="Show in the Whiteboard grid" onClick={() => jumpTo(item.row)}><ArrowRight className="h-4 w-4" aria-hidden /></Button></div>
         </div></li>)}</ul>}
   </div>;
 }
