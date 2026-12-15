@@ -39,10 +39,6 @@ export function FundingPositionTab({
   isPreviewMode?: boolean;
 }) {
   const [inputs, setInputs] = useState<FundsPositionInputs | null>(null);
-  const [referral, setReferral] = useState<{ email: string | null; name: string | null }>({
-    email: null,
-    name: null,
-  });
 
   useEffect(() => {
     let cancelled = false;
@@ -100,22 +96,6 @@ export function FundingPositionTab({
         } catch {
           /* prefill is best-effort */
         }
-
-        // Referral partner email for the "Email" action.
-        if (lead.referral_partner_id) {
-          const { data: partner } = await supabase
-            .from('profiles')
-            .select('full_name, email')
-            .or(`user_id.eq.${lead.referral_partner_id},id.eq.${lead.referral_partner_id}`)
-            .limit(1)
-            .maybeSingle();
-          if (partner && !cancelled) {
-            setReferral({
-              email: (partner as any).email ?? null,
-              name: (partner as any).full_name ?? null,
-            });
-          }
-        }
       }
 
       // Reopen the most recently saved funding position for this deal, exactly as entered.
@@ -145,7 +125,7 @@ export function FundingPositionTab({
     return () => {
       cancelled = true;
     };
-  }, [lead.id, lead.loan_amount, lead.loan_purpose, lead.pre_approval_purchase_price, lead.pre_approval_loan_amount, lead.referral_partner_id, lead.source_contact_id, isPreviewMode]);
+  }, [lead.id, lead.loan_amount, lead.loan_purpose, lead.pre_approval_purchase_price, lead.pre_approval_loan_amount, lead.source_contact_id, isPreviewMode]);
 
   if (!inputs) {
     return <p className="text-sm text-muted-foreground">Loading the client's figures…</p>;
@@ -156,8 +136,6 @@ export function FundingPositionTab({
       initialInputs={inputs}
       leadId={lead.id}
       clientName={[lead.first_name, lead.last_name].filter(Boolean).join(' ') || undefined}
-      referralEmail={referral.email}
-      referralName={referral.name}
       isPreviewMode={isPreviewMode}
     />
   );

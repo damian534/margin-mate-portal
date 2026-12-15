@@ -106,6 +106,15 @@ describe('nothing emails a referral partner', () => {
     for (const src of appSources()) expect(read(src), src).not.toMatch(/notify-partner|notifyPartnerStatusChange|notifyPartnerNote/);
   });
 
+  it('has no "Email partner" button on the Funds Position card, and no referrer prefilled in the funding email', () => {
+    const card = read('src/components/funds/FundsSnapshotCard.tsx');
+    expect(card).not.toMatch(/Email partner|EmailFundsPositionDialog|referralPartnerId|profiles/);
+    for (const src of ['src/components/funds/FundsPositionCalculator.tsx', 'src/components/lead/tabs/FundingPositionTab.tsx']) {
+      expect(read(src), src).not.toMatch(/referralEmail|referralName|\.from\('profiles'\)/);
+    }
+    expect(read('src/components/funds/EmailFundsPositionDialog.tsx')).not.toMatch(/partner@/);
+  });
+
   it('does not email on a status change, Lost included', () => {
     const crm = read('src/pages/AdminCRM.tsx');
     const start = crm.indexOf('const updateStatus');

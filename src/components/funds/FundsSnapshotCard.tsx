@@ -1,12 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
-import { supabase } from '@/integrations/supabase/client';
+import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Download, History, Mail, Wallet } from 'lucide-react';
+import { Download, History, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { downloadFundsPositionPdf } from '@/lib/pdf/fundsPositionPdf';
-import { EmailFundsPositionDialog } from './EmailFundsPositionDialog';
 import { ScenarioVersionsDialog } from './ScenarioVersionsDialog';
 import { useFundsScenarios } from './useFundsScenarios';
 
@@ -16,7 +14,6 @@ const money = (n: number) =>
 interface Props {
   leadId: string;
   clientName?: string;
-  referralPartnerId?: string | null;
   isPreviewMode?: boolean;
   className?: string;
 }
@@ -40,44 +37,19 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: 'ne
 
 /**
  * Compact funding-position snapshot for a Lead / WIP deal card — latest saved
- * scenario, its version history, a one-click partner update and a PDF export.
+ * scenario, its version history and a PDF export. It emails nobody.
  */
 export function FundsSnapshotCard({
   leadId,
   clientName,
-  referralPartnerId,
   isPreviewMode,
   className,
 }: Props) {
   const { groups, restore, remove } = useFundsScenarios(leadId, !isPreviewMode);
   const [versionsOpen, setVersionsOpen] = useState(false);
-  const [emailOpen, setEmailOpen] = useState(false);
-  const [partner, setPartner] = useState<{ email: string | null; name: string | null }>({
-    email: null,
-    name: null,
-  });
 
   const group = groups[0] ?? null;
   const latest = group?.latest ?? null;
-
-  useEffect(() => {
-    if (!referralPartnerId || isPreviewMode) return;
-    let cancelled = false;
-    (async () => {
-      const { data } = await supabase
-        .from('profiles')
-        .select('full_name, email')
-        .or(`user_id.eq.${referralPartnerId},id.eq.${referralPartnerId}`)
-        .limit(1)
-        .maybeSingle();
-      if (data && !cancelled) {
-        setPartner({ email: (data as any).email ?? null, name: (data as any).full_name ?? null });
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [referralPartnerId, isPreviewMode]);
 
   const lmiLabel = useMemo(() => {
     if (!latest) return '—';
@@ -120,9 +92,6 @@ export function FundsSnapshotCard({
         <Button variant="ghost" size="sm" onClick={exportPdf}>
           <Download className="mr-1 h-3.5 w-3.5" /> PDF
         </Button>
-        <Button variant="outline" size="sm" onClick={() => setEmailOpen(true)}>
-          <Mail className="mr-1 h-3.5 w-3.5" /> Email partner
-        </Button>
       </div>
 
       <div className="grid grid-cols-2 gap-3 px-3 py-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -145,19 +114,6 @@ export function FundsSnapshotCard({
         clientName={clientName}
         onRestore={restore}
         onDelete={remove}
-      />
-
-      <EmailFundsPositionDialog
-        open={emailOpen}
-        onOpenChange={setEmailOpen}
-        inputs={latest.inputs}
-        result={latest.result}
-        warnings={[]}
-        clientName={clientName}
-        defaultTo={partner.email}
-        defaultRecipientName={partner.name}
-        scenarioName={latest.name}
-        versionLabel={`v${latest.version}`}
       />
     </div>
   );

@@ -49,9 +49,6 @@ export interface FundsPositionCalculatorProps {
   /** Scope saved scenarios to a deal. */
   leadId?: string | null;
   clientName?: string;
-  /** Default recipient for the "Email" action (usually the referral partner). */
-  referralEmail?: string | null;
-  referralName?: string | null;
   /** Disable persistence in preview mode. */
   isPreviewMode?: boolean;
 }
@@ -60,8 +57,6 @@ export function FundsPositionCalculator({
   initialInputs,
   leadId = null,
   clientName,
-  referralEmail,
-  referralName,
   isPreviewMode = false,
 }: FundsPositionCalculatorProps = {}) {
   const [i, setI] = useState<FundsPositionInputs>(() => initialInputs ?? defaultFundsInputs());
@@ -695,8 +690,6 @@ export function FundsPositionCalculator({
         result={r}
         warnings={warnings}
         clientName={clientName}
-        defaultTo={referralEmail}
-        defaultRecipientName={referralName}
       />
     </div>
   );

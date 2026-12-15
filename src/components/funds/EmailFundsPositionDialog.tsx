@@ -122,7 +122,7 @@ export function EmailFundsPositionDialog({
         <div className="space-y-3">
           <div className="space-y-1">
             <Label className="text-xs">To</Label>
-            <Input value={to} onChange={e => setTo(e.target.value)} placeholder="partner@agency.com.au" maxLength={255} />
+            <Input value={to} onChange={e => setTo(e.target.value)} placeholder="name@example.com" maxLength={255} />
           </div>
           <div className="space-y-1">
             <Label className="text-xs">Subject</Label>

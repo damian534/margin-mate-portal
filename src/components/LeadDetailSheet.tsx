@@ -2437,7 +2437,6 @@ export function LeadDetailSheet({
             <FundsSnapshotCard
               leadId={lead.id}
               clientName={lead.opportunity_name || [lead.first_name, lead.last_name].filter(Boolean).join(' ')}
-              referralPartnerId={lead.referral_partner_id}
               isPreviewMode={isPreviewMode}
               className="mt-3"
             />
