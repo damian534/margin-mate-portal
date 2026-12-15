@@ -1,4 +1,5 @@
 import { FF, FF_AGING } from '@/lib/ffLook';
+import { settlementTransition } from '@/lib/settlementTransition';
 import { DealFactFindBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
 import { getStatusDashboard, WIP_BOARD_OPTIONS } from '@/lib/crmDashboardGroups';
 import { LeadStatus } from '@/hooks/useLeadStatuses';
@@ -278,7 +279,9 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
       toast.success('WIP status updated (preview)');
       return;
     }
-    const { error } = await supabase.from('leads').update({ wip_status } as any).eq('id', leadId);
+    // Moving to Settled records the settled date too, so the loan always reaches Settlements.
+    const payload = settlementTransition('wip_status', wip_status, leads.find(l => l.id === leadId)?.settled_date);
+    const { error } = await supabase.from('leads').update(payload as any).eq('id', leadId);
     if (error) {
       toast.error('Failed to update WIP status');
     } else {
