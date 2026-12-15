@@ -49,6 +49,7 @@ export function MonthPanel({ view, today, onOpen, onDate }: { view: MonthView; t
       <Figure testId="coming-month-settled" label="Settled this month" count={view.settledCount} value={view.settledValue} />
       <Figure testId="coming-month-total" label="Month total" count={view.count} value={view.value} strong />
     </dl>
+    <p className={FF.meta} data-testid="coming-month-note">Remaining includes estimated settlements as well as booked ones. Booked = at Pending Settlement; Estimated = any earlier stage.</p>
     {view.estimatedCount > 0 && <p className={FF.meta} data-testid="coming-month-split">Remaining is <span className="font-semibold text-foreground">{loans(view.bookedCount)} booked · {money(view.bookedValue)}</span> and <span className="font-semibold text-foreground">{loans(view.estimatedCount)} estimated · {money(view.estimatedValue)}</span>.</p>}
     <Section testId="coming-month-remaining-list" title="Remaining to settle" count={view.remaining.length}>
       {view.remaining.length ? <LoanTable testId="coming-month-remaining" rows={view.remaining} today={today} onOpen={onOpen} onDate={onDate} /> : <p className={FF.empty} data-testid="coming-month-empty">Nothing else is due to settle in {view.label}.</p>}
@@ -73,7 +74,7 @@ export function QuarterPanel({ coming, today, onOpen, onDate }: { coming: Coming
       <Figure testId="coming-quarter-estimated" label="Estimated (not booked)" count={coming.estimatedCount} value={coming.estimatedValue} />
       <Figure testId="coming-quarter-total" label="Total pipeline" count={coming.count} value={coming.value} strong />
     </dl>
-    <p className={FF.meta}>Every active deal with a projected settlement date from {shortDate(coming.from)} to {shortDate(coming.to)}, whatever its stage. Booked = at Pending Settlement.</p>
+    <p className={FF.meta} data-testid="coming-quarter-note">All estimated settlements are included, not just booked: every active deal with a projected date from {shortDate(coming.from)} to {shortDate(coming.to)}, whatever its stage. Booked = at Pending Settlement; Estimated = any earlier stage. Each row shows both.</p>
     {coming.rows.length ? <LoanTable tall testId="coming-quarter" rows={coming.rows} today={today} onOpen={onOpen} onDate={onDate} /> : <p className={FF.empty} data-testid="coming-quarter-empty">No deal has a projected settlement date in {coming.label} yet.</p>}
   </section>;
 }
