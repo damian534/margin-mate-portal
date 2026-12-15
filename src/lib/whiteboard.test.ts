@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  PENDING_APPROVAL_STAGES, TICK_COLUMNS, WHITEBOARD_COLUMNS, TICKS, FILTERS, applyView, buildRows, comingUpMonth, fyEndYear, fyQuarter, inPeriod, matchesFilter, missingTicks, money, needsAttention, parseTarget, periodFor, quarterOf, quarterProgress, quarterTarget,
+  PENDING_APPROVAL_STAGES, TICK_COLUMNS, WHITEBOARD_COLUMNS, TICKS, FILTERS, BOOKED_STAGES, against, applyView, buildRows, fyEndYear, fyQuarters, isOverdue, monthView, performance, split, targetFor, yearProgress, fyQuarter, inPeriod, matchesFilter, missingTicks, money, needsAttention, parseTarget, periodFor, quarterOf, quarterProgress, quarterTarget,
   requiredTicks, todayIso, upcomingQuarter, withQuarterTarget, manualForm, manualPatch, MANUAL_COLUMNS, sampleWhiteboard, shiftPeriod, sourceBreakdown, statusFor, tickPatch, toCsv, totals, viewTitle,
   type WbLead, type WbLookups, type WbSettlement, type WbTarget,
 } from './whiteboard';
@@ -67,14 +67,18 @@ describe('status chip', () => {
     expect(statusFor({ status: 'booked' }, { wip_status: 'pending_settlement', settled_date: '2026-12-01' })).toBe('settled');
     expect(statusFor({ status: 'settled' }, null)).toBe('settled');
   });
-  it('a booked date reads Booked, future or not', () => {
-    expect(statusFor({ status: 'booked' }, { wip_status: 'pending_settlement', settled_date: null })).toBe('booked');
+  it('a deal is Booked only at a Pending Settlement stage; any earlier stage with a date is Estimated', () => {
+    expect(BOOKED_STAGES).toEqual(['pending_settlement_conditions', 'pending_settlement']);
+    for (const stage of BOOKED_STAGES) expect(statusFor({ status: 'booked' }, { wip_status: stage, settled_date: null })).toBe('booked');
+    for (const stage of ['formal_approval', 'conditional_approval', 'loan_docs_issued', 'loan_docs_certified', 'new_application', 'preapproved', 'meeting_booked', null]) expect(statusFor({ status: 'booked' }, { wip_status: stage, settled_date: null })).toBe('estimated');
+  });
+  it('a hand-entered settlement with a date reads Booked, future or not', () => {
     for (const status of ['pending', 'docs_issued', 'pending_approval', 'estimated']) expect(statusFor({ status }, null)).toBe('booked');
   });
   it('Docs Returned comes from the deal stage, or from a hand-entered row marked docs returned', () => {
     expect(statusFor({ status: 'booked' }, { wip_status: 'loan_docs_returned', settled_date: null })).toBe('docs_returned');
     expect(statusFor({ status: 'docs_returned' }, null)).toBe('docs_returned');
-    expect(statusFor({ status: 'docs_returned' }, { wip_status: 'formal_approval', settled_date: null })).toBe('booked');
+    expect(statusFor({ status: 'docs_returned' }, { wip_status: 'formal_approval', settled_date: null })).toBe('estimated');
   });
 });
 
@@ -196,35 +200,56 @@ describe('calendar quarters', () => {
 });
 
 describe('coming up this month and the upcoming quarter', () => {
+  const est = lead('est', { wip_status: 'formal_approval' }); const early = lead('early', { wip_status: 'conditional_approval' });
   const rows = rowsOf([
-    settlement('yesterday', { settlement_date: '2026-12-14', loan_amount: 111_000 }), settlement('today', { settlement_date: TODAY, loan_amount: 200_000 }),
-    settlement('docs', { settlement_date: '2026-12-20', status: 'docs_returned', loan_amount: 300_000 }), settlement('settledDec', { settlement_date: '2026-12-22', status: 'settled', loan_amount: 5_000_000 }),
+    settlement('overdue', { settlement_date: '2026-12-14', loan_amount: 111_000 }), settlement('today', { settlement_date: TODAY, loan_amount: 200_000 }),
+    settlement('docs', { settlement_date: '2026-12-20', status: 'docs_returned', loan_amount: 300_000 }), settlement('settledDec', { settlement_date: '2026-12-02', status: 'settled', loan_amount: 5_000_000 }),
+    settlement('estDec', { settlement_date: '2026-12-28', lead_id: 'est', loan_amount: 150_000 }),
     settlement('dec31', { settlement_date: '2026-12-31', loan_amount: 400_000.4 }), settlement('jan1', { settlement_date: '2027-01-01', loan_amount: 700_000 }),
-    settlement('feb', { settlement_date: '2027-02-10', loan_amount: 100_000 }), settlement('mar31', { settlement_date: '2027-03-31', status: 'pending_approval', loan_amount: 250_000 }),
+    settlement('feb', { settlement_date: '2027-02-10', lead_id: 'early', loan_amount: 100_000 }), settlement('mar31', { settlement_date: '2027-03-31', status: 'pending_approval', loan_amount: 250_000 }),
     settlement('settledJan', { settlement_date: '2027-01-05', status: 'settled', loan_amount: 2_000_000 }), settlement('apr1', { settlement_date: '2027-04-01', loan_amount: 999_000 }),
-    settlement('other', { settlement_date: '2026-12-18', broker_id: OTHER, loan_amount: 1 }),
-  ]);
-  const month = comingUpMonth(rows, TODAY); const quarter = upcomingQuarter(rows, TODAY);
-  it('this month is today to the end of the month, not yet settled, soonest first', () => {
-    expect(month.label).toBe('December 2026'); expect(month).toMatchObject({ from: TODAY, to: '2026-12-31' });
-    expect(month.rows.map(r => r.id)).toEqual(['today', 'docs', 'dec31']);
+    settlement('nov30', { settlement_date: '2026-11-30', loan_amount: 5 }), settlement('other', { settlement_date: '2026-12-18', broker_id: OTHER, loan_amount: 1 }),
+  ], lookups({ leads: { est, early } }));
+  const month = monthView(rows, TODAY); const quarter = upcomingQuarter(rows, TODAY);
+  it('this month is the whole calendar month: remaining first (overdue included), then settled, then the full list in date order', () => {
+    expect(month).toMatchObject({ label: 'December 2026', from: '2026-12-01', to: '2026-12-31', overdueCount: 1 });
+    expect(month.remaining.map(r => r.id)).toEqual(['overdue', 'today', 'docs', 'estDec', 'dec31']); expect(month.settled.map(r => r.id)).toEqual(['settledDec']);
+    expect(month.all.map(r => r.id)).toEqual(['settledDec', 'overdue', 'today', 'docs', 'estDec', 'dec31']);
+    expect(isOverdue(month.remaining[0], TODAY)).toBe(true); expect(isOverdue(month.remaining[1], TODAY)).toBe(false); expect(isOverdue(month.settled[0], TODAY)).toBe(false);
   });
-  it('the upcoming quarter in December is Jan–Mar of the next year, first to last day', () => {
-    expect(quarter.label).toBe('Jan–Mar 2027'); expect(quarter).toMatchObject({ from: '2027-01-01', to: '2027-03-31' });
-    expect(quarter.rows.map(r => r.id)).toEqual(['jan1', 'feb', 'mar31']);
+  it('settled + remaining is exactly the month total, and it equals the month’s grid totals', () => {
+    expect(month.settledCount + month.pipelineCount).toBe(month.count); expect(month.settledValue + month.pipelineValue).toBeCloseTo(month.value);
+    expect(month).toMatchObject({ settledCount: 1, settledValue: 5_000_000, pipelineCount: 5, count: 6 }); expect(month.pipelineValue).toBeCloseTo(1_161_000.4);
+    const grid = totals(rows.filter(r => inPeriod(r.date, periodFor('month', TODAY))));
+    expect([month.count, month.value, month.settledCount, month.settledValue, month.pipelineCount, month.pipelineValue]).toEqual([grid.count, grid.value, grid.settledCount, grid.settledValue, grid.toSettleCount, grid.toSettleValue]);
   });
-  it('each panel’s count and total are exactly the loans it lists', () => {
-    for (const panel of [month, quarter]) { expect(panel.count).toBe(panel.rows.length); expect(panel.value).toBe(panel.rows.reduce((n, r) => n + r.amount, 0)); }
-    expect(month.value).toBeCloseTo(900_000.4); expect(quarter.value).toBe(1_050_000);
+  it('remaining splits into booked and estimated: an earlier-stage deal and Docs Returned are estimated, not booked', () => {
+    expect(month).toMatchObject({ bookedCount: 3, estimatedCount: 2, estimatedValue: 450_000 }); expect(month.bookedValue).toBeCloseTo(711_000.4);
+    expect(month.bookedCount + month.estimatedCount).toBe(month.pipelineCount); expect(month.remaining.find(r => r.id === 'estDec')!.status).toBe('estimated');
   });
-  it('a loan is never in both panels, and nothing listed is settled', () => {
-    expect(month.rows.some(r => quarter.rows.includes(r))).toBe(false); expect([...month.rows, ...quarter.rows].every(r => r.status !== 'settled')).toBe(true);
+  it('the upcoming quarter in December is Jan–Mar of the next year and lists every unsettled deal, booked or estimated', () => {
+    expect(quarter).toMatchObject({ label: 'Jan–Mar 2027', from: '2027-01-01', to: '2027-03-31' });
+    expect(quarter.rows.map(r => [r.id, r.status])).toEqual([['jan1', 'booked'], ['feb', 'estimated'], ['mar31', 'booked']]);
+    expect(quarter).toMatchObject({ bookedCount: 2, bookedValue: 950_000, estimatedCount: 1, estimatedValue: 100_000, count: 3, value: 1_050_000, pipelineCount: 3, pipelineValue: 1_050_000, settledCount: 0 });
+  });
+  it('each panel’s figures are exactly the loans it lists', () => {
+    expect(quarter.count).toBe(quarter.rows.length); expect(quarter.value).toBe(quarter.rows.reduce((n, r) => n + r.amount, 0));
+    expect(month.count).toBe(month.all.length); expect(month.value).toBe(month.all.reduce((n, r) => n + r.amount, 0)); expect(month.pipelineValue).toBe(month.remaining.reduce((n, r) => n + r.amount, 0));
+  });
+  it('a loan is never in both panels, nothing in the quarter is settled, and another broker never appears', () => {
+    expect(month.all.some(r => quarter.rows.includes(r))).toBe(false); expect(quarter.rows.every(r => r.status !== 'settled')).toBe(true); expect([...month.all, ...quarter.rows].some(r => r.id === 'other')).toBe(false);
   });
   it('late in a quarter the month ends where the next quarter begins', () => {
-    expect(comingUpMonth(rows, '2026-12-31').rows.map(r => r.id)).toEqual(['dec31']); expect(comingUpMonth(rows, '2027-01-01').rows.map(r => r.id)).toEqual(['jan1']);
+    expect(monthView(rows, '2026-12-31').all.map(r => r.id)).toEqual(month.all.map(r => r.id)); expect(monthView(rows, '2027-01-01').all.map(r => r.id)).toEqual(['jan1', 'settledJan']);
     expect(upcomingQuarter(rows, '2027-01-01').label).toBe('Apr–Jun 2027'); expect(upcomingQuarter(rows, '2027-01-01').rows.map(r => r.id)).toEqual(['apr1']);
   });
-  it('is empty with zero totals when nothing is booked', () => { expect(upcomingQuarter([], TODAY)).toMatchObject({ rows: [], count: 0, value: 0 }); expect(comingUpMonth(rows, '2026-11-10')).toMatchObject({ count: 0, value: 0 }); });
+  it('is empty with zero totals when there is nothing', () => { expect(upcomingQuarter([], TODAY)).toMatchObject({ rows: [], count: 0, value: 0, bookedCount: 0, estimatedCount: 0 }); expect(monthView(rows, '2026-10-10')).toMatchObject({ count: 0, value: 0, remaining: [], settled: [], all: [] }); });
+  it('a deal with a projected date and no settlement row is counted once, and never when it already has a row, is settled or is shelved', () => {
+    const virtual = (id: string, leadId: string) => settlement(id, { lead_id: leadId, virtual: true, settlement_date: '2027-02-01', loan_amount: 300_000 });
+    const look = lookups({ leads: { est, early, done: lead('done', { wip_status: 'settled' }), gone: lead('gone', { status: 'lost/archived', wip_status: null }) } });
+    const built = buildRows([settlement('real', { lead_id: 'est', settlement_date: '2027-02-02' }), virtual('v-dup', 'est'), virtual('v-new', 'early'), virtual('v-done', 'done'), virtual('v-gone', 'gone'), virtual('v-nolead', 'missing')], look, DM);
+    expect(built.rows.map(r => [r.id, r.virtual, r.status])).toEqual([['real', false, 'estimated'], ['v-new', true, 'estimated']]); expect(built.hidden).toEqual({ lost: 0, parked: 0 });
+  });
 
   describe('quarterly target', () => {
     const now = quarterOf(TODAY); const next = quarterOf(TODAY, 1);
@@ -247,12 +272,13 @@ describe('coming up this month and the upcoming quarter', () => {
     const q = rowsOf([
       settlement('s1', { settlement_date: '2026-10-01', status: 'settled', loan_amount: 400_000 }), settlement('b1', { settlement_date: '2026-12-31', loan_amount: 600_000 }),
       settlement('b2', { settlement_date: '2026-11-11', status: 'docs_returned', loan_amount: 250_000 }), settlement('sep', { settlement_date: '2026-09-30', status: 'settled', loan_amount: 9_000_000 }),
-      settlement('n1', { settlement_date: '2027-01-01', loan_amount: 300_000 }), settlement('n2', { settlement_date: '2027-03-31', loan_amount: 450_000 }), settlement('ns', { settlement_date: '2027-02-02', status: 'settled', loan_amount: 100_000 }),
-    ]);
-    it('settled plus booked is the pipeline, by count and by value', () => {
+      settlement('n1', { settlement_date: '2027-01-01', loan_amount: 300_000 }), settlement('n2', { settlement_date: '2027-03-31', lead_id: 'early', loan_amount: 450_000 }), settlement('ns', { settlement_date: '2027-02-02', status: 'settled', loan_amount: 100_000 }),
+      settlement('jun', { settlement_date: '2027-06-30', loan_amount: 70_000 }), settlement('jul', { settlement_date: '2027-07-01', loan_amount: 1 }),
+    ], lookups({ leads: { early } }));
+    it('settled + booked + estimated is the total, and booked + estimated is the pipeline, by count and by value', () => {
       const p = quarterProgress(q, now, 2_500_000);
-      expect(p).toMatchObject({ settledCount: 1, settledValue: 400_000, bookedCount: 2, bookedValue: 850_000, pipelineCount: 3, pipelineValue: 1_250_000 });
-      expect(p.settledCount + p.bookedCount).toBe(p.pipelineCount); expect(p.settledValue + p.bookedValue).toBe(p.pipelineValue);
+      expect(p).toMatchObject({ settledCount: 1, settledValue: 400_000, bookedCount: 1, bookedValue: 600_000, estimatedCount: 1, estimatedValue: 250_000, pipelineCount: 2, pipelineValue: 850_000, count: 3, value: 1_250_000 });
+      expect(p.bookedCount + p.estimatedCount).toBe(p.pipelineCount); expect(p.settledCount + p.pipelineCount).toBe(p.count); expect(p.settledValue + p.bookedValue + p.estimatedValue).toBe(p.value);
     });
     it('under target: percentage, settled percentage and what remains', () => { expect(quarterProgress(q, now, 2_500_000)).toMatchObject({ target: 2_500_000, pct: 50, settledPct: 16, remaining: 1_250_000, over: 0 }); });
     it('over target: more than 100% and the amount over, nothing remaining', () => { expect(quarterProgress(q, now, 1_000_000)).toMatchObject({ pct: 125, remaining: 0, over: 250_000 }); });
@@ -260,11 +286,38 @@ describe('coming up this month and the upcoming quarter', () => {
       expect(quarterProgress(q, now, 1_250_000)).toMatchObject({ pct: 100, remaining: 0, over: 0 }); expect(quarterProgress(q, now, 1_250_001)).toMatchObject({ pct: 99, remaining: 1, over: 0 });
     });
     it('no target: the figures stay, with no percentage, remaining or over', () => {
-      expect(quarterProgress(q, now, null)).toMatchObject({ pipelineValue: 1_250_000, target: null, pct: null, settledPct: null, remaining: null, over: null });
+      expect(quarterProgress(q, now, null)).toMatchObject({ value: 1_250_000, target: null, pct: null, settledPct: null, remaining: null, over: null });
     });
-    it('the upcoming quarter’s booked figures equal the Upcoming quarter panel', () => {
+    it('the upcoming quarter’s booked, estimated and pipeline figures equal the Upcoming quarter panel', () => {
       const p = quarterProgress(q, next, 1_500_000); const panel = upcomingQuarter(q, TODAY);
-      expect([p.bookedCount, p.bookedValue]).toEqual([panel.count, panel.value]); expect(p).toMatchObject({ bookedCount: 2, bookedValue: 750_000, settledCount: 1, settledValue: 100_000, pipelineValue: 850_000, pct: 56, remaining: 650_000 });
+      expect([p.bookedCount, p.bookedValue, p.estimatedCount, p.estimatedValue, p.pipelineCount, p.pipelineValue]).toEqual([panel.bookedCount, panel.bookedValue, panel.estimatedCount, panel.estimatedValue, panel.count, panel.value]);
+      expect(p).toMatchObject({ bookedCount: 1, bookedValue: 300_000, estimatedCount: 1, estimatedValue: 450_000, settledCount: 1, settledValue: 100_000, value: 850_000, pct: 56, remaining: 650_000 });
+    });
+    it('a financial year is its four quarters in order: FY27 is Jul–Sep 2026, Oct–Dec 2026, Jan–Mar 2027, Apr–Jun 2027', () => {
+      expect(fyQuarters(2027).map(x => [x.label, x.from, x.to, x.year, x.startMonth])).toEqual([['Jul–Sep 2026', '2026-07-01', '2026-09-30', 2026, 7], ['Oct–Dec 2026', '2026-10-01', '2026-12-31', 2026, 10], ['Jan–Mar 2027', '2027-01-01', '2027-03-31', 2027, 1], ['Apr–Jun 2027', '2027-04-01', '2027-06-30', 2027, 4]]);
+      expect(fyQuarters(2028)[0].from).toBe('2027-07-01'); expect(fyQuarters(2027)[1]).toEqual(now);
+    });
+    it('the year row is the four quarters added up, against the sum of the targets that are set', () => {
+      const targets = [quarterly(2026, 10, 2_500_000), quarterly(2027, 1, 1_500_000), quarterly(2027, 7, 99)];
+      const quarters = fyQuarters(2027).map(x => quarterProgress(q, x, quarterTarget(targets, x))); const year = yearProgress(2027, quarters);
+      expect(quarters.map(x => x.value)).toEqual([9_000_000, 1_250_000, 850_000, 70_000]); expect(quarters.map(x => x.target)).toEqual([null, 2_500_000, 1_500_000, null]);
+      expect(year).toMatchObject({ label: 'FY27', targetsSet: 2, target: 4_000_000, settledCount: 3, settledValue: 9_500_000, bookedCount: 3, bookedValue: 970_000, estimatedCount: 2, estimatedValue: 700_000, pipelineCount: 5, pipelineValue: 1_670_000, count: 8, value: 11_170_000, pct: 279, remaining: 0, over: 7_170_000 });
+      for (const key of ['settledValue', 'bookedValue', 'estimatedValue', 'pipelineValue', 'value', 'count'] as const) expect(year[key]).toBe(quarters.reduce((n, x) => n + x[key], 0));
+      expect(yearProgress(2027, fyQuarters(2027).map(x => quarterProgress(q, x, null)))).toMatchObject({ target: null, pct: null, remaining: null, targetsSet: 0, value: 11_170_000 });
+    });
+    it('a period’s target: a quarter’s own, the set quarters added up for a financial year, and never one for a month', () => {
+      const targets = [quarterly(2026, 10, 2_500_000), quarterly(2027, 1, 1_500_000)];
+      expect(targetFor(targets, periodFor('month', TODAY)).target).toBeNull(); expect(targetFor(targets, periodFor('quarter', TODAY)).target).toBe(2_500_000);
+      expect(targetFor(targets, periodFor('quarter', '2026-08-01')).target).toBeNull(); expect(targetFor(targets, periodFor('fy', TODAY))).toMatchObject({ target: 4_000_000 }); expect(targetFor(targets, periodFor('fy', TODAY)).note).toContain('2 of 4 quarters');
+      expect(targetFor([], periodFor('fy', TODAY)).target).toBeNull(); expect(against({ value: 50, settledValue: 10 }, null)).toEqual({ target: null, pct: null, settledPct: null, remaining: null, over: null });
+    });
+    it('Performance uses the same figures for a month, a quarter and a financial year, and compares with the period before', () => {
+      const dec = performance(q, periodFor('month', TODAY)); const qtr = performance(q, periodFor('quarter', TODAY)); const fy = performance(q, periodFor('fy', TODAY));
+      expect(dec).toMatchObject({ settledCount: 0, bookedCount: 1, bookedValue: 600_000, estimatedCount: 0, value: 600_000, previousLabel: 'November 2026', growth: null, avgLoan: 0 });
+      expect(qtr).toMatchObject({ ...split(q.filter(r => inPeriod(r.date, quarterOf(TODAY)))), previousLabel: 'FY27 Q1 (Jul – Sep 2026)', previousSettledValue: 9_000_000, avgLoan: 400_000 }); expect(qtr.growth).toBeCloseTo(-95.56, 1);
+      expect(fy).toMatchObject({ settledCount: 3, settledValue: 9_500_000, pipelineValue: 1_670_000, value: 11_170_000, previousLabel: 'FY26 (Jul 2025 – Jun 2026)', growth: null }); expect(fy.settledRows.map(r => r.id)).toEqual(['sep', 's1', 'ns']);
+      const typed = rowsOf([settlement('p', { status: 'settled', application_type: 'Purchase', lender: 'CBA', lead_source: 'google' }), settlement('r', { status: 'settled', application_type: 'refinance', lender: 'CBA' }), settlement('p2', { status: 'settled', application_type: 'purchase', lender: 'ANZ', lead_source: 'google' }), settlement('pr', { status: 'settled', application_type: 'Purchase & Refinance' })]);
+      expect(performance(typed, periodFor('month', TODAY))).toMatchObject({ purchasePct: 67, refinancePct: 33, topLender: 'CBA', topSource: 'Google' });
     });
   });
 });
@@ -294,7 +347,7 @@ describe('CSV export', () => {
     ], look);
     const lines = toCsv(rows).split('\r\n');
     expect(lines).toHaveLength(3);
-    expect(lines[1]).toBe('"December 2026","Damian Medici","Simmon Sleiman","Smith, ""Jo"" & Co","18/12/2026","Booked","750000","750000","Yes","CBA","Refinance","Google","Tony","Yes - 10/12/2026","1 A St, Glenroy","No","Yes"');
+    expect(lines[1]).toBe('"December 2026","Damian Medici","Simmon Sleiman","Smith, ""Jo"" & Co","18/12/2026","Estimated","750000","750000","Yes","CBA","Refinance","Google","Tony","Yes - 10/12/2026","1 A St, Glenroy","No","Yes"');
     expect(lines.every(line => line.split('","').length === 17)).toBe(true);
     expect(lines[2]).toBe('"January 2027","Damian Medici","","\'=HYPERLINK(""x"")","02/01/2027","Settled","0","","No","","","","","No","","No","No"');
   });
@@ -318,7 +371,7 @@ describe('sample mode', () => {
     expect(sample.settlements.every(s => s.id.startsWith('sample-settlement-') && s.client_name.includes('(Sample)'))).toBe(true);
     const built = buildRows(sample.settlements, sample.lookups, 'preview-user-id');
     expect(built.rows).toHaveLength(sample.settlements.length - 1); expect(built.rows.some(r => r.name.startsWith('Other Broker'))).toBe(false);
-    expect(needsAttention(built.rows, TODAY).length).toBeGreaterThan(0); expect(upcomingQuarter(built.rows, TODAY).count).toBe(2); expect(comingUpMonth(built.rows, TODAY).rows.map(r => r.name.split(' ')[0])).toEqual(['Uri', 'Tara', 'Wes']);
+    expect(needsAttention(built.rows, TODAY).length).toBeGreaterThan(0); expect(upcomingQuarter(built.rows, TODAY)).toMatchObject({ count: 2, bookedCount: 1, estimatedCount: 1 }); expect(monthView(built.rows, TODAY).remaining.map(r => r.name.split(' ')[0])).toEqual(['Vera', 'Uri', 'Tara', 'Wes']); expect(monthView(built.rows, TODAY).settled.map(r => r.name.split(' ')[0])).toEqual(['Rosa']);
     expect(quarterTarget(sample.targets, quarterOf(TODAY))).toBe(6_000_000); expect(quarterTarget(sample.targets, quarterOf(TODAY, 1))).toBeNull();
   });
 });
@@ -334,10 +387,18 @@ describe('the page and its storage', () => {
     expect(sql).toMatch(/FOR INSERT TO authenticated/); expect(sql).toMatch(/FOR UPDATE TO authenticated/);
     expect(sql).toContain("'broker_staff'"); expect(sql).toContain('get_my_broker_id');
   });
-  it('the Whiteboard never writes a deal, and writes settlements only through the tick save', () => {
+  it('the one change to a deal is its projected settlement date, through one database action that refuses settled loans and records the timeline', () => {
+    const api = read('src/lib/whiteboardApi.ts'); const fn = read('drizzle/migrations/0040_settlement_set_projected_date.sql');
+    expect(api.match(/\.rpc\(/g)).toHaveLength(1); expect(api).toContain("db.rpc('settlement_set_projected_date', { _settlement_id: target.settlementId, _lead_id: target.leadId, _new_date: date })");
+    expect(fn).toContain('SECURITY INVOKER'); expect(fn).not.toContain('SECURITY DEFINER'); expect(fn).toMatch(/REVOKE ALL ON FUNCTION[^;]+FROM PUBLIC, anon/); expect(fn).toMatch(/GRANT EXECUTE ON FUNCTION[^;]+TO authenticated;/);
+    expect(fn).toContain('UPDATE public.leads SET estimated_settlement_date = _new_date WHERE id = _lead'); expect(fn).toContain("UPDATE public.settlements SET settlement_date = _new_date\n      WHERE lead_id = _lead AND status <> 'settled'");
+    expect(fn.match(/This loan has settled/g)).toHaveLength(2); expect(fn).toContain("_l.settled_date IS NOT NULL OR _l.wip_status = 'settled'"); expect(fn).toContain('Projected settlement date changed from Settlements: ');
+    expect(fn).not.toMatch(/\bDROP\b|DELETE FROM|TRUNCATE|settled_date\s*=|wip_status\s*=\s*_|loan_amount\s*=|referral_partner|\bTO anon\b|\bTO public\b/i);
+  });
+  it('the Whiteboard never writes a deal directly, and writes settlements only through the tick save and the hand-entered correction', () => {
     const api = read('src/lib/whiteboardApi.ts'); const page = [read('src/components/settlements/Whiteboard.tsx'), read('src/pages/Settlements.tsx')].join('\n');
     expect(api).not.toMatch(/from\('(leads|loan_splits|contacts|profiles|lead_statuses|wip_statuses)'\)\s*\.(update|insert|delete|upsert)/);
-    expect(api).not.toMatch(/\.(upsert|rpc)\(/);
+    expect(api).not.toMatch(/\.upsert\(/);
     // The one delete clears a single quarter's target; nothing else on the page can delete.
     expect(api.match(/\.delete\(/g)).toHaveLength(1); expect(api).toContain("from('settlement_targets').delete().eq('broker_id', brokerId).eq('target_period', 'quarterly').eq('target_year', year).eq('target_month', startMonth)");
     // Two writes to settlements exist: the tick save, and the correction of a hand-entered row, which the database filter limits to rows with no deal.
@@ -353,7 +414,7 @@ describe('the page and its storage', () => {
     expect(q).not.toMatch(/\bDROP\b|DELETE FROM|TRUNCATE|\bUPDATE\b|\bINSERT\b|referral_partner|TO anon|TO public/i);
     expect(q).toContain('DEPRECATED: Photo / Gift');
   });
-  const sources = ['src/lib/whiteboard.ts', 'src/lib/whiteboardApi.ts', 'src/components/settlements/Whiteboard.tsx', 'src/components/settlements/TopPanels.tsx', 'src/pages/Settlements.tsx'].map(path => [path, read(path)] as const);
+  const sources = ['src/lib/whiteboard.ts', 'src/lib/whiteboardApi.ts', 'src/hooks/useWhiteboard.ts', 'src/components/settlements/Whiteboard.tsx', 'src/components/settlements/TopPanels.tsx', 'src/components/settlements/TargetsTab.tsx', 'src/components/settlements/PerformanceTab.tsx', 'src/components/settlements/AttentionTab.tsx', 'src/components/settlements/DateEdit.tsx', 'src/components/settlements/PeriodControls.tsx', 'src/pages/Settlements.tsx'].map(path => [path, read(path)] as const);
   it('Photo / Gift is gone from the rules, the saves, the screen and the export', () => {
     for (const [path, text] of sources) expect(text, path).not.toMatch(/photo|gift/i);
     expect(FILTERS.map(f => f.key)).toEqual(['all', 'booked', 'settled', 'missing']); expect(TICK_COLUMNS as readonly string[]).not.toContain('photo_gift');
@@ -364,7 +425,7 @@ describe('the page and its storage', () => {
     expect(api.match(/'quarterly'/g)!.length).toBeGreaterThanOrEqual(4); expect(api).toContain(".eq('broker_id', brokerId).eq('target_period', 'quarterly')");
   });
   it('the page is in the fact-find look and opens the existing deal view', () => {
-    const board = read('src/components/settlements/Whiteboard.tsx') + read('src/components/settlements/TopPanels.tsx');
+    const board = ['Whiteboard', 'TopPanels', 'TargetsTab', 'PeriodControls', 'AttentionTab', 'PerformanceTab'].map(name => read(`src/components/settlements/${name}.tsx`)).join('\n');
     for (const name of ['columnHead', 'columnTitle', 'meta', 'pageTitle', 'viewGroup', 'viewButton', 'viewOn', 'viewOff', 'search', 'chip', 'green', 'amber', 'neutral', 'card', 'count', 'bar', 'empty']) expect(board, name).toContain(`FF.${name}`);
     expect(board).toContain('FF_STAT.card'); expect(board).toContain('navigate(`/admin?lead=${row.leadId}');
     expect(board).toContain('sticky top-0'); expect(board).toContain('sm:sticky sm:left-0');

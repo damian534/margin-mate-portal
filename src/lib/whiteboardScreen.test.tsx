@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation, useSearchParams } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
@@ -15,6 +15,9 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: { from: (table: str
   return chain;
 } } }));
 import { Whiteboard } from '@/components/settlements/Whiteboard';
+import { TargetsTab } from '@/components/settlements/TargetsTab';
+import { PerformanceTab } from '@/components/settlements/PerformanceTab';
+import { AttentionTab } from '@/components/settlements/AttentionTab';
 import { whiteboardApi, type WhiteboardData } from '@/lib/whiteboardApi';
 import type { WbSettlement } from '@/lib/whiteboard';
 
@@ -27,31 +30,36 @@ const data = (): WhiteboardData => ({
   settlements: [
     settlement('a', { client_name: 'Alex Pilot', lead_id: 'lead-a' }), settlement('b', { client_name: 'Bianca Trial', status: 'settled', settlement_date: '2026-12-03', loan_amount: 900_000, lender: 'ANZ' }),
     settlement('c', { client_name: 'Not Mine', broker_id: 'other-broker' }), settlement('d', { client_name: 'Dana January', settlement_date: '2027-01-10', loan_amount: 250_000 }),
+    settlement('e', { client_name: 'Erin Estimate', lead_id: 'lead-e', settlement_date: '2026-12-29', loan_amount: 350_000, pre_settlement_check_completed: true }),
   ],
-  lookups: { leads: { 'lead-a': { id: 'lead-a', status: 'in_progress', wip_status: 'pending_settlement', source: 'google', loan_purpose: null, assigned_to: null, referral_partner_id: null, referred_by_contact_id: null, settled_date: null } }, splits: [], people: { 'dm-user': 'Damian Medici' }, contacts: {} },
+  lookups: { leads: { 'lead-a': { id: 'lead-a', status: 'in_progress', wip_status: 'pending_settlement', source: 'google', loan_purpose: null, assigned_to: null, referral_partner_id: null, referred_by_contact_id: null, settled_date: null }, 'lead-e': { id: 'lead-e', status: 'in_progress', wip_status: 'formal_approval', source: 'google', loan_purpose: null, assigned_to: null, referral_partner_id: null, referred_by_contact_id: null, settled_date: null } }, stageLabel: lead => ({ pending_settlement: 'Pending Settlement', formal_approval: 'Formal Approval' } as Record<string, string>)[lead.wip_status || ''] ?? null, splits: [], people: { 'dm-user': 'Damian Medici' }, contacts: {} },
   targets: [{ target_period: 'quarterly', target_year: 2026, target_month: 10, target_amount: 2_800_000 }],
 });
-const api = { load: vi.fn(), saveTick: vi.fn(), saveQuarterTarget: vi.fn(), clearQuarterTarget: vi.fn(), saveManual: vi.fn() };
-const block = (kind: 'current' | 'upcoming') => within(screen.getByTestId(`target-${kind}`));
+const api = { load: vi.fn(), saveTick: vi.fn(), saveQuarterTarget: vi.fn(), clearQuarterTarget: vi.fn(), saveManual: vi.fn(), setProjectedDate: vi.fn() };
+const block = (kind: 'current' | 'upcoming') => within(screen.getByTestId(kind === 'current' ? 'quarter-2026-10' : 'quarter-2027-1'));
+/** The Settlements tabs as the page switches them: by the view in the address. */
+function Tabs() { const [params] = useSearchParams(); const view = params.get('view'); const props = { api: api as unknown as typeof whiteboardApi, today: TODAY }; return view === 'targets' ? <TargetsTab {...props} /> : view === 'performance' ? <PerformanceTab {...props} /> : view === 'attention' ? <AttentionTab {...props} /> : <Whiteboard {...props} />; }
 function Where() { const location = useLocation(); return <p data-testid="where">{location.pathname}{location.search}</p>; }
-const show = (path = '/admin/settlements') => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[path]}><Routes><Route path="/admin/settlements" element={<><Whiteboard api={api as unknown as typeof whiteboardApi} today={TODAY} /><Where /></>} /><Route path="/admin" element={<Where />} /></Routes></MemoryRouter></QueryClientProvider>);
+const show = (path = '/admin/settlements') => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[path]}><Routes><Route path="/admin/settlements" element={<><Tabs /><Where /></>} /><Route path="/admin" element={<Where />} /></Routes></MemoryRouter></QueryClientProvider>);
 const rowFor = async (name: string) => (await screen.findByText(name, { selector: '[data-testid="row-name"]' })).closest('tr')!;
 const rowNames = () => screen.getAllByTestId('row-name').map(n => n.textContent);
 
-beforeEach(() => { vi.clearAllMocks(); db.calls.length = 0; db.targetRows = []; db.result = { data: [{ id: 'x' }], error: null }; auth.value = { effectiveBrokerId: 'dm-user', isPreviewMode: false }; api.load.mockImplementation(async () => data()); api.saveTick.mockResolvedValue(undefined); api.saveQuarterTarget.mockResolvedValue(undefined); api.clearQuarterTarget.mockResolvedValue(undefined); api.saveManual.mockResolvedValue(undefined); });
+beforeEach(() => { vi.clearAllMocks(); db.calls.length = 0; db.targetRows = []; db.result = { data: [{ id: 'x' }], error: null }; auth.value = { effectiveBrokerId: 'dm-user', isPreviewMode: false }; api.load.mockImplementation(async () => data()); api.saveTick.mockResolvedValue(undefined); api.saveQuarterTarget.mockResolvedValue(undefined); api.clearQuarterTarget.mockResolvedValue(undefined); api.saveManual.mockResolvedValue(undefined); api.setProjectedDate.mockResolvedValue(undefined); });
+const targetsPath = '/admin/settlements?view=targets';
+const showTargets = async () => { const view = show(targetsPath); await screen.findByTestId('quarter-cards'); return view; };
 
 describe('the Whiteboard', () => {
   it('loads the signed-in brokerage only, titles the view, defaults to the current month and never shows another broker', async () => {
     show(); await rowFor('Alex Pilot');
     expect(api.load).toHaveBeenCalledWith('dm-user');
     expect(screen.getByTestId('whiteboard-title').textContent).toBe('Damian’s settlements'); expect(screen.getByTestId('period-label').textContent).toBe('December 2026');
-    expect(rowNames()).toEqual(['Bianca Trial', 'Alex Pilot']); expect(screen.queryByText('Not Mine')).toBeNull();
-    expect(screen.getAllByTestId('status-chip').map(c => c.textContent)).toEqual(['Settled', 'Booked']);
+    expect(rowNames()).toEqual(['Bianca Trial', 'Alex Pilot', 'Erin Estimate']); expect(screen.queryByText('Not Mine')).toBeNull();
+    expect(within(screen.getByTestId('grid')).getAllByTestId('status-chip').map(c => c.textContent)).toEqual(['Settled', 'Booked', 'Estimated']);
   });
   it('the totals come from the period’s rows and reconcile', async () => {
     show(); await rowFor('Alex Pilot');
-    expect(screen.getByTestId('total-loans').textContent).toContain('2'); expect(screen.getByTestId('total-value').textContent).toContain('$1,400,000');
-    expect(screen.getByTestId('total-settled').textContent).toContain('$900,000'); expect(screen.getByTestId('total-to-settle').textContent).toContain('$500,000');
+    expect(screen.getByTestId('total-loans').textContent).toContain('3'); expect(screen.getByTestId('total-value').textContent).toContain('$1,750,000');
+    expect(screen.getByTestId('total-settled').textContent).toContain('$900,000'); expect(screen.getByTestId('total-to-settle').textContent).toContain('$850,000');
     expect(screen.queryByTestId('total-target')).toBeNull(); expect(screen.getByTestId('totals').children).toHaveLength(4);
   });
   it('period toggle and next / previous move the grid and the label', async () => {
@@ -59,23 +67,23 @@ describe('the Whiteboard', () => {
     fireEvent.click(screen.getByLabelText('Next period')); expect(screen.getByTestId('period-label').textContent).toBe('January 2027'); expect(rowNames()).toEqual(['Dana January']);
     fireEvent.click(screen.getByLabelText('Previous period')); fireEvent.click(screen.getByTestId('period-quarter'));
     expect(screen.getByTestId('period-label').textContent).toBe('FY27 Q2 (Oct – Dec 2026)');
-    fireEvent.click(screen.getByTestId('period-fy')); expect(screen.getByTestId('period-label').textContent).toBe('FY27 (Jul 2026 – Jun 2027)'); expect(rowNames()).toHaveLength(3);
+    fireEvent.click(screen.getByTestId('period-fy')); expect(screen.getByTestId('period-label').textContent).toBe('FY27 (Jul 2026 – Jun 2027)'); expect(rowNames()).toHaveLength(4);
   });
   it('search and filters narrow the grid, say so, and leave the totals alone', async () => {
     show(); await rowFor('Alex Pilot');
     expect(screen.getByTestId('narrow-note').textContent).toContain('the totals above match this grid');
     fireEvent.click(screen.getByTestId('filter-settled')); expect(rowNames()).toEqual(['Bianca Trial']);
-    expect(screen.getByTestId('narrow-note').textContent).toContain('Showing 1 of 2'); expect(screen.getByTestId('narrow-note').textContent).toContain('The totals above still cover all of December 2026');
-    expect(screen.getByTestId('total-value').textContent).toContain('$1,400,000');
-    fireEvent.click(screen.getByTestId('filter-booked')); expect(rowNames()).toEqual(['Alex Pilot']);
+    expect(screen.getByTestId('narrow-note').textContent).toContain('Showing 1 of 3'); expect(screen.getByTestId('narrow-note').textContent).toContain('The totals above still cover all of December 2026');
+    expect(screen.getByTestId('total-value').textContent).toContain('$1,750,000');
+    fireEvent.click(screen.getByTestId('filter-booked')); expect(rowNames()).toEqual(['Alex Pilot', 'Erin Estimate']);
     fireEvent.click(screen.getByTestId('filter-missing')); expect(rowNames()).toEqual(['Bianca Trial', 'Alex Pilot']);
     fireEvent.click(screen.getByTestId('filter-all')); fireEvent.change(screen.getByLabelText('Search by client, lender or address'), { target: { value: 'anz' } }); expect(rowNames()).toEqual(['Bianca Trial']);
   });
   it('sorts by amount as well as date', async () => {
     show(); await rowFor('Alex Pilot');
-    fireEvent.click(screen.getByTestId('sort-amount')); expect(rowNames()).toEqual(['Bianca Trial', 'Alex Pilot']);
-    fireEvent.click(screen.getByTestId('sort-amount')); expect(rowNames()).toEqual(['Alex Pilot', 'Bianca Trial']);
-    fireEvent.click(screen.getByTestId('sort-date')); expect(rowNames()).toEqual(['Bianca Trial', 'Alex Pilot']);
+    fireEvent.click(screen.getByTestId('sort-amount')); expect(rowNames()).toEqual(['Bianca Trial', 'Alex Pilot', 'Erin Estimate']);
+    fireEvent.click(screen.getByTestId('sort-amount')); expect(rowNames()).toEqual(['Erin Estimate', 'Alex Pilot', 'Bianca Trial']);
+    fireEvent.click(screen.getByTestId('sort-date')); expect(rowNames()).toEqual(['Bianca Trial', 'Alex Pilot', 'Erin Estimate']);
   });
   it('a tick saves at once with only its own column, shows on screen and says Saved', async () => {
     show(); const row = await rowFor('Alex Pilot'); const tick = within(row).getByTestId('tick-pre_settlement_check_completed');
@@ -100,18 +108,8 @@ describe('the Whiteboard', () => {
     expect(toasts.error).toHaveBeenCalledTimes(1);
     expect(within(await rowFor('Alex Pilot')).getByTestId('tick-commission_paid').getAttribute('aria-checked')).toBe('false');
   });
-  it('needs attention names the client, date and what is missing, and a click highlights its row', async () => {
-    show(); await rowFor('Alex Pilot');
-    const item = screen.getByTestId('attention-item'); expect(item.textContent).toContain('Alex Pilot'); expect(item.textContent).toContain('18/12/2026'); expect(item.textContent).toContain('no pre-settle check');
-    fireEvent.click(screen.getByTestId('filter-settled')); fireEvent.click(item);
-    await waitFor(() => expect((document.getElementById('wb-row-a') as HTMLElement).getAttribute('data-highlight')).toBe('true'));
-  });
-  it('shows a calm all clear when nothing needs attention', async () => {
-    api.load.mockResolvedValue({ ...data(), settlements: [settlement('a', { client_name: 'Alex Pilot', pre_settlement_check_completed: true })] });
-    show(); await rowFor('Alex Pilot'); expect(screen.getByTestId('attention').textContent).toContain('All clear.'); expect(screen.queryByTestId('attention-item')).toBeNull();
-  });
   it('lead sources break the period down', async () => {
-    show(); await rowFor('Alex Pilot'); expect(screen.getAllByTestId('source-row').map(r => r.textContent)).toEqual(['Google2 · $1,400,000']);
+    show(); await rowFor('Alex Pilot'); expect(screen.getAllByTestId('source-row').map(r => r.textContent)).toEqual(['Google3 · $1,750,000']);
   });
   it('only a hand-entered row has an Edit button, and its details can be corrected', async () => {
     show(); const manual = await rowFor('Bianca Trial'); expect(within(await rowFor('Alex Pilot')).queryByTestId('edit-manual')).toBeNull();
@@ -121,7 +119,7 @@ describe('the Whiteboard', () => {
     expect((await screen.findByTestId('manual-error')).textContent).toBe('Enter the client name.'); expect(api.saveManual).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText('Client name'), { target: { value: 'Bianca Trial-Smith' } }); fireEvent.change(screen.getByLabelText('Loan amount'), { target: { value: '950000' } }); fireEvent.click(screen.getByTestId('save-manual'));
     await waitFor(() => expect(api.saveManual).toHaveBeenCalledWith('b', { client_name: 'Bianca Trial-Smith', settlement_date: '2026-12-03', loan_amount: 950_000, status: 'settled', lender: 'ANZ', application_type: 'Purchase', lead_source: 'google', contact_name: null, security_address: '1 A St' }));
-    expect(within(await rowFor('Bianca Trial-Smith')).getByText('$950,000')).toBeTruthy(); expect(screen.getByTestId('total-value').textContent).toContain('$1,450,000');
+    expect(within(await rowFor('Bianca Trial-Smith')).getByText('$950,000')).toBeTruthy(); expect(screen.getByTestId('total-value').textContent).toContain('$1,800,000');
     expect(toasts.success).toHaveBeenCalledWith('Settlement for Bianca Trial-Smith updated');
   });
   it('a failed correction changes nothing on screen and says so', async () => {
@@ -184,28 +182,43 @@ describe('what is sent to the database', () => {
 });
 
 describe('coming up, from today', () => {
-  it('shows this month and the upcoming quarter side by side above the grid, each with its count, total and every loan', async () => {
-    show(); await rowFor('Alex Pilot');
-    const month = screen.getByTestId('coming-month'); const quarter = screen.getByTestId('coming-quarter');
-    expect(month.textContent).toContain('Coming up this month · December 2026'); expect(screen.getByTestId('coming-month-count').textContent).toBe('1'); expect(screen.getByTestId('coming-month-value').textContent).toBe('$500,000');
-    expect(within(month).getAllByTestId('coming-month-row').map(r => [...r.children].map(c => c.textContent))).toEqual([['18/12/2026', 'Alex Pilot', 'CBA', 'Booked', '$500,000']]);
-    expect(quarter.textContent).toContain('Upcoming quarter · Jan–Mar 2027'); expect(screen.getByTestId('coming-quarter-count').textContent).toBe('1'); expect(screen.getByTestId('coming-quarter-value').textContent).toBe('$250,000');
-    expect(within(quarter).getAllByTestId('coming-quarter-row').map(r => [...r.children].map(c => c.textContent))).toEqual([['10/01/2027', 'Dana January', 'CBA', 'Booked', '$250,000']]);
-    expect(month.textContent).not.toContain('Bianca Trial'); expect(screen.getByTestId('coming-panels').textContent).not.toContain('Not Mine');
+  const cells = (testId: string) => screen.getAllByTestId(testId).map(r => [...r.children].map(c => c.textContent));
+  it('this month shows what remains first, then what has settled, then the full month, with totals that add up', async () => {
+    show(); await rowFor('Alex Pilot'); const month = screen.getByTestId('coming-month');
+    expect(month.textContent).toContain('Coming up this month · December 2026'); expect(screen.getByTestId('coming-month-count').textContent).toBe('3');
+    expect(screen.getByTestId('coming-month-remaining').textContent).toBe('Remaining to settle$850,0002 loans'); expect(screen.getByTestId('coming-month-settled').textContent).toBe('Settled this month$900,0001 loan'); expect(screen.getByTestId('coming-month-total').textContent).toBe('Month total$1,750,0003 loans');
+    expect(screen.getByTestId('coming-month-split').textContent).toBe('Remaining is 1 loan booked · $500,000 and 1 loan estimated · $350,000.');
+    expect(cells('coming-month-remaining-row')).toEqual([['18/12/2026', 'Alex Pilot', 'CBA', 'BookedPending Settlement', '$500,000'], ['29/12/2026', 'Erin Estimate', 'CBA', 'EstimatedFormal Approval', '$350,000']]);
+    expect(cells('coming-month-settled-row')).toEqual([['03/12/2026', 'Bianca Trial', 'ANZ', 'Settled', '$900,000']]);
+    expect(cells('coming-month-all-row').map(c => c[1])).toEqual(['Bianca Trial', 'Alex Pilot', 'Erin Estimate']);
     const order = (a: Element, b: Element) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING;
-    expect(order(screen.getByTestId('coming-panels'), screen.getByTestId('grid'))).toBeTruthy(); expect(order(screen.getByTestId('target-section'), screen.getByTestId('grid'))).toBeTruthy();
+    expect(order(screen.getByTestId('coming-month-remaining-list'), screen.getByTestId('coming-month-settled-list'))).toBeTruthy(); expect(order(screen.getByTestId('coming-month-settled-list'), screen.getByTestId('coming-month-all-list'))).toBeTruthy();
+    expect(order(screen.getByTestId('coming-panels'), screen.getByTestId('grid'))).toBeTruthy(); expect(screen.getByTestId('coming-panels').textContent).not.toContain('Not Mine');
+    expect(screen.getByTestId('total-loans').textContent).toContain('3'); expect(screen.getByTestId('total-value').textContent).toContain('$1,750,000'); expect(screen.getByTestId('total-settled').textContent).toContain('$900,000'); expect(screen.getByTestId('total-to-settle').textContent).toContain('$850,000');
+  });
+  it('an earlier date this month that has not settled is listed as overdue', async () => {
+    api.load.mockResolvedValue({ ...data(), settlements: [settlement('late', { client_name: 'Larry Late', settlement_date: '2026-12-08' })] });
+    show(); await rowFor('Larry Late'); const row = within(screen.getByTestId('coming-month-remaining-list')).getByTestId('coming-month-remaining-row');
+    expect(within(row).getByTestId('overdue').textContent).toBe('Overdue'); expect(screen.getByTestId('coming-month-remaining').textContent).toContain('$500,000');
+  });
+  it('the upcoming quarter lists every deal with a projected date, booked or estimated, with subtotals that add up', async () => {
+    api.load.mockResolvedValue({ ...data(), settlements: [...data().settlements, settlement('f', { client_name: 'Faye February', lead_id: 'lead-e', settlement_date: '2027-02-20', loan_amount: 400_000, lender: 'NAB' })] });
+    show(); await rowFor('Alex Pilot'); const quarter = screen.getByTestId('coming-quarter');
+    expect(quarter.textContent).toContain('Upcoming quarter · Jan–Mar 2027'); expect(screen.getByTestId('coming-quarter-count').textContent).toBe('2');
+    expect(screen.getByTestId('coming-quarter-booked').textContent).toBe('Booked$250,0001 loan'); expect(screen.getByTestId('coming-quarter-estimated').textContent).toBe('Estimated (not booked)$400,0001 loan'); expect(screen.getByTestId('coming-quarter-total').textContent).toBe('Total pipeline$650,0002 loans');
+    expect(cells('coming-quarter-row')).toEqual([['10/01/2027', 'Dana January', 'CBA', 'Booked', '$250,000'], ['20/02/2027', 'Faye February', 'NAB', 'EstimatedFormal Approval', '$400,000']]);
   });
   it('is not changed by the period toggle, the filters or the search', async () => {
-    show(); await rowFor('Alex Pilot'); const before = screen.getByTestId('coming-panels').textContent; const target = screen.getByTestId('target-section').textContent;
+    show(); await rowFor('Alex Pilot'); const before = screen.getByTestId('coming-panels').textContent;
     fireEvent.click(screen.getByTestId('period-fy')); fireEvent.click(screen.getByLabelText('Previous period')); fireEvent.click(screen.getByTestId('filter-settled'));
     fireEvent.change(screen.getByLabelText('Search by client, lender or address'), { target: { value: 'zzz' } });
-    expect(screen.queryAllByTestId('row-name')).toHaveLength(0); expect(screen.getByTestId('coming-panels').textContent).toBe(before); expect(screen.getByTestId('target-section').textContent).toBe(target);
+    expect(screen.queryAllByTestId('row-name')).toHaveLength(0); expect(screen.getByTestId('coming-panels').textContent).toBe(before);
   });
   it('shows a clean empty state with zero totals', async () => {
     api.load.mockResolvedValue({ ...data(), settlements: [settlement('b', { client_name: 'Bianca Trial', status: 'settled', settlement_date: '2026-12-03' })] });
     show(); await rowFor('Bianca Trial');
-    expect(screen.getByTestId('coming-month-empty').textContent).toBe('Nothing else is booked to settle in December 2026.'); expect(screen.getByTestId('coming-quarter-empty').textContent).toBe('Nothing is booked for Jan–Mar 2027 yet.');
-    expect(screen.getByTestId('coming-month-value').textContent).toBe('$0'); expect(screen.getByTestId('coming-quarter-count').textContent).toBe('0');
+    expect(screen.getByTestId('coming-month-empty').textContent).toBe('Nothing else is due to settle in December 2026.'); expect(screen.getByTestId('coming-quarter-empty').textContent).toBe('No deal has a projected settlement date in Jan–Mar 2027 yet.');
+    expect(screen.getByTestId('coming-month-remaining').textContent).toContain('$0'); expect(screen.getByTestId('coming-quarter-count').textContent).toBe('0'); expect(screen.queryByTestId('coming-month-split')).toBeNull();
   });
   it('clicking a loan shows it in the grid', async () => {
     show(); await rowFor('Alex Pilot'); fireEvent.click(within(screen.getByTestId('coming-quarter')).getByText('Dana January'));
@@ -213,52 +226,163 @@ describe('coming up, from today', () => {
   });
 });
 
-describe('the quarterly Target section', () => {
-  it('this quarter: target, settled, booked, pipeline, % of target and what remains', async () => {
-    show(); await rowFor('Alex Pilot'); const now = block('current');
-    expect(now.getByTestId('target-quarter').textContent).toBe('Oct–Dec 2026'); expect(now.getByTestId('target-amount').textContent).toBe('$2,800,000');
-    expect(now.getByTestId('target-settled').textContent).toContain('$900,000'); expect(now.getByTestId('target-settled').textContent).toContain('1 loan');
-    expect(now.getByTestId('target-booked').textContent).toContain('$500,000'); expect(now.getByTestId('target-pipeline').textContent).toContain('$1,400,000'); expect(now.getByTestId('target-pipeline').textContent).toContain('2 loans');
-    expect(now.getByTestId('target-pct').textContent).toBe('50%'); expect(now.getByTestId('target-remaining').textContent).toBe('$1,400,000 to go'); expect(now.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('50');
+describe('changing a projected settlement date from Settlements', () => {
+  /** A stand-in for the database: the deal's date and its settlement row move together, and a fresh load reads them back. */
+  const stored = () => { let list = data().settlements; api.load.mockImplementation(async () => ({ ...data(), settlements: list })); api.setProjectedDate.mockImplementation(async (target: { settlementId: string | null }, date: string) => { list = list.map(s => s.id === target.settlementId ? { ...s, settlement_date: date } : s); }); };
+  const pick = async (scope: HTMLElement, date: string) => { fireEvent.click(within(scope).getByTestId('date-edit')); const input = await screen.findByTestId('date-input'); fireEvent.change(input, { target: { value: date } }); };
+  it('a settled loan shows its actual date and cannot be changed; an unsettled one has a deliberate edit control', async () => {
+    show(); const settled = await rowFor('Bianca Trial'); expect(within(settled).queryByTestId('date-edit')).toBeNull(); expect(within(settled).getByTestId('date-settled').textContent).toBe('03/12/2026');
+    expect(within(await rowFor('Alex Pilot')).getByTestId('date-edit').getAttribute('aria-label')).toBe('Change the projected settlement date for Alex Pilot, now 18/12/2026');
+    expect(within(screen.getByTestId('coming-month-settled-list')).queryByTestId('date-edit')).toBeNull(); expect(within(screen.getByTestId('coming-month-remaining-list')).getAllByTestId('date-edit')).toHaveLength(2); expect(within(screen.getByTestId('coming-quarter')).getAllByTestId('date-edit')).toHaveLength(1);
+    expect(screen.queryByTestId('date-popover')).toBeNull();
   });
-  it('the upcoming quarter with no target shows its figures, a Set quarterly target action and no percentage; its booked figure matches the panel', async () => {
-    show(); await rowFor('Alex Pilot'); const next = block('upcoming');
-    expect(next.getByTestId('target-quarter').textContent).toBe('Jan–Mar 2027'); expect(next.getByTestId('target-amount').textContent).toBe('Not set');
-    expect(next.getByTestId('set-target').textContent).toBe('Set quarterly target'); expect(next.queryByTestId('target-pct')).toBeNull(); expect(next.queryByTestId('target-remaining')).toBeNull(); expect(next.queryByRole('progressbar')).toBeNull();
-    expect(next.getByTestId('target-none').textContent).not.toContain('%');
-    expect(next.getByTestId('target-booked').textContent).toContain(screen.getByTestId('coming-quarter-value').textContent!); expect(next.getByTestId('target-booked').textContent).toContain('1 loan');
+  it('opening the picker and cancelling changes nothing, and Save is off until a different date is chosen', async () => {
+    show(); const row = await rowFor('Alex Pilot'); fireEvent.click(within(row).getByTestId('date-edit'));
+    expect((await screen.findByTestId('date-save')).hasAttribute('disabled')).toBe(true); expect(screen.getByTestId('where').textContent).toBe('/admin/settlements');
+    fireEvent.change(screen.getByTestId('date-input'), { target: { value: '2027-01-20' } }); expect(screen.getByTestId('date-change').textContent).toBe('18/12/2026 → 20/01/2027'); expect(screen.getByTestId('date-save').hasAttribute('disabled')).toBe(false);
+    fireEvent.click(screen.getByTestId('date-cancel')); await waitFor(() => expect(screen.queryByTestId('date-popover')).toBeNull());
+    expect(api.setProjectedDate).not.toHaveBeenCalled(); expect(within(await rowFor('Alex Pilot')).getByTestId('date-edit').textContent).toBe('18/12/2026');
+  });
+  it('saving from the grid writes the deal, moves the loan out of December into January and Jan–Mar, and every total follows', async () => {
+    stored(); show(); await pick(await rowFor('Alex Pilot'), '2027-01-20'); fireEvent.click(screen.getByTestId('date-save'));
+    await waitFor(() => expect(api.setProjectedDate).toHaveBeenCalledWith({ settlementId: 'a', leadId: 'lead-a' }, '2027-01-20'));
+    await waitFor(() => expect(rowNames()).toEqual(['Bianca Trial', 'Erin Estimate']));
+    expect(screen.getByTestId('total-value').textContent).toContain('$1,250,000'); expect(screen.getByTestId('total-to-settle').textContent).toContain('$350,000');
+    expect(screen.getByTestId('coming-month-total').textContent).toBe('Month total$1,250,0002 loans'); expect(screen.getByTestId('coming-month-remaining').textContent).toBe('Remaining to settle$350,0001 loan');
+    expect(screen.getByTestId('coming-quarter-total').textContent).toBe('Total pipeline$750,0002 loans'); expect(screen.getByTestId('coming-quarter-booked').textContent).toBe('Booked$750,0002 loans');
+    expect(screen.getAllByTestId('coming-quarter-row').map(r => r.children[1].textContent)).toEqual(['Dana January', 'Alex Pilot']);
+    expect(toasts.success).toHaveBeenCalledWith('Alex Pilot: projected settlement 18/12/2026 → 20/01/2027', { description: 'Moved from December 2026 to January 2027 (Jan–Mar 2027). The deal’s estimated settlement date and timeline are updated.' });
+    await waitFor(() => expect(api.load).toHaveBeenCalledTimes(2));
+  });
+  it('saving from the Upcoming quarter list moves the loan too, and the targets and Performance tabs agree afterwards', async () => {
+    stored(); const view = show(); await rowFor('Alex Pilot'); await pick(screen.getByTestId('coming-quarter'), '2026-12-22'); fireEvent.click(screen.getByTestId('date-save'));
+    await waitFor(() => expect(api.setProjectedDate).toHaveBeenCalledWith({ settlementId: 'd', leadId: null }, '2026-12-22'));
+    await waitFor(() => expect(screen.getByTestId('coming-quarter-count').textContent).toBe('0')); expect(screen.getByTestId('coming-month-total').textContent).toBe('Month total$2,000,0004 loans');
+    view.unmount(); await showTargets(); expect(block('current').getByTestId('target-total').textContent).toContain('4 loans · $2,000,000'); expect(block('upcoming').getByTestId('target-total').textContent).toContain('0 loans · $0');
+  });
+  it('a failed save leaves the old date on screen everywhere and says so', async () => {
+    api.setProjectedDate.mockRejectedValue(new Error('offline')); vi.spyOn(console, 'error').mockImplementation(() => {});
+    show(); await pick(await rowFor('Alex Pilot'), '2027-01-20'); fireEvent.click(screen.getByTestId('date-save'));
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith('Couldn’t change the date for Alex Pilot', { description: 'It is still 18/12/2026 — nothing was changed. Please try again.' }));
+    fireEvent.click(screen.getByTestId('date-cancel')); expect(within(await rowFor('Alex Pilot')).getByTestId('date-edit').textContent).toBe('18/12/2026');
+    expect(rowNames()).toEqual(['Bianca Trial', 'Alex Pilot', 'Erin Estimate']); expect(screen.getByTestId('coming-month-total').textContent).toBe('Month total$1,750,0003 loans'); expect(toasts.success).not.toHaveBeenCalled();
+  });
+  it('sample mode moves the date on screen only', async () => {
+    auth.value = { effectiveBrokerId: null, isPreviewMode: true };
+    show('/admin/settlements?preview=true'); await pick(await rowFor('Tara Thisweek (Sample)'), '2026-12-30'); fireEvent.click(screen.getByTestId('date-save'));
+    await waitFor(() => expect(within(screen.getAllByText('Tara Thisweek (Sample)', { selector: '[data-testid="row-name"]' })[0].closest('tr')!).getByTestId('date-edit').textContent).toBe('30/12/2026'));
+    expect(api.setProjectedDate).not.toHaveBeenCalled(); expect(toasts.success.mock.calls[0][0]).toContain('(sample — not saved)');
+  });
+  it('the save sends the settlement, its deal and the new date to the one database action, and rejects a bad date', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: { changed: true }, error: null }); const { supabase } = await import('@/integrations/supabase/client'); (supabase as unknown as { rpc: unknown }).rpc = rpc;
+    await whiteboardApi.setProjectedDate({ settlementId: 's1', leadId: 'l1' }, '2027-01-20');
+    expect(rpc).toHaveBeenCalledWith('settlement_set_projected_date', { _settlement_id: 's1', _lead_id: 'l1', _new_date: '2027-01-20' }); expect(db.calls).toHaveLength(0);
+    await expect(whiteboardApi.setProjectedDate({ settlementId: 's1', leadId: null }, 'soon')).rejects.toThrow('Choose a date'); await expect(whiteboardApi.setProjectedDate({ settlementId: null, leadId: null }, '2027-01-20')).rejects.toThrow('Nothing to change');
+    rpc.mockResolvedValue({ data: null, error: new Error('This loan has settled') }); await expect(whiteboardApi.setProjectedDate({ settlementId: 's1', leadId: 'l1' }, '2027-01-20')).rejects.toThrow('This loan has settled'); expect(rpc).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the Needs attention tab', () => {
+  it('lists the client, date and what is missing, away from the Whiteboard, and a click shows the loan in the grid', async () => {
+    show('/admin/settlements?view=attention&p=fy&f=settled'); const items = await screen.findAllByTestId('attention-item');
+    expect(screen.getByTestId('attention-total').textContent).toBe('1'); expect(items.map(i => i.textContent)).toEqual(['Alex Pilot']);
+    expect(screen.getByTestId('attention').textContent).toContain('18/12/2026'); expect(screen.getByTestId('attention').textContent).toContain('no pre-settle check'); expect(screen.queryByTestId('grid')).toBeNull();
+    fireEvent.click(items[0]);
+    await waitFor(() => expect((document.getElementById('wb-row-a') as HTMLElement).getAttribute('data-highlight')).toBe('true'));
+    expect(screen.getByTestId('period-label').textContent).toBe('December 2026'); expect(screen.getByTestId('where').textContent).not.toMatch(/view=|hl=|f=/);
+  });
+  it('its missing-ticks button opens the Whiteboard grid on the Missing ticks filter', async () => {
+    show('/admin/settlements?view=attention'); fireEvent.click(await screen.findByTestId('attention-missing'));
+    await rowFor('Alex Pilot'); expect(screen.getByTestId('filter-missing').getAttribute('aria-pressed')).toBe('true'); expect(screen.getByTestId('where').textContent).toBe('/admin/settlements?f=missing');
+  });
+  it('shows a calm all clear when nothing needs attention', async () => {
+    api.load.mockResolvedValue({ ...data(), settlements: [settlement('a', { client_name: 'Alex Pilot', pre_settlement_check_completed: true })] });
+    show('/admin/settlements?view=attention'); expect((await screen.findByTestId('attention-clear')).textContent).toContain('All clear.'); expect(screen.queryByTestId('attention-item')).toBeNull();
+  });
+});
+
+describe('Performance by period', () => {
+  const fig = (id: string) => screen.getByTestId(`perf-${id}`).textContent;
+  it('defaults to the current month, with no target invented for a month', async () => {
+    show('/admin/settlements?view=performance'); await screen.findByTestId('performance-figures');
+    expect(screen.getByTestId('period-label').textContent).toBe('December 2026');
+    expect(fig('settled')).toBe('Settled$900,0001 loan'); expect(fig('booked')).toBe('Booked$500,0001 loan'); expect(fig('estimated')).toBe('Estimated (not booked)$350,0001 loan'); expect(fig('total')).toBe('Total (settled + pipeline)$1,750,0003 loans');
+    expect(fig('target')).toContain('No target'); expect(fig('target')).toContain('Targets are quarterly'); expect(fig('target')).not.toContain('%');
+  });
+  it('a quarter uses that quarter’s target and a financial year the set quarter targets added up', async () => {
+    show('/admin/settlements?view=performance'); await screen.findByTestId('performance-figures'); fireEvent.click(screen.getByTestId('period-quarter'));
+    expect(screen.getByTestId('period-label').textContent).toBe('FY27 Q2 (Oct – Dec 2026)'); expect(fig('total')).toContain('$1,750,000'); expect(fig('target')).toContain('62% of $2,800,000'); expect(fig('target')).toContain('$1,050,000 to go');
+    fireEvent.click(screen.getByLabelText('Next period')); expect(screen.getByTestId('period-label').textContent).toBe('FY27 Q3 (Jan – Mar 2027)'); expect(fig('settled')).toContain('$0'); expect(fig('booked')).toBe('Booked$250,0001 loan'); expect(fig('target')).toContain('No target is set for Jan–Mar 2027');
+    expect(screen.getByTestId('performance-empty').textContent).toContain('Nothing settled in FY27 Q3');
+    fireEvent.click(screen.getByTestId('period-fy')); expect(screen.getByTestId('period-label').textContent).toBe('FY27 (Jul 2026 – Jun 2027)'); expect(fig('total')).toBe('Total (settled + pipeline)$2,000,0004 loans'); expect(fig('target')).toContain('71% of $2,800,000'); expect(fig('target')).toContain('1 of 4 quarters');
+  });
+});
+
+describe('the Quarterly Targets tab', () => {
+  it('shows all four quarters of the current financial year, with the current quarter highlighted', async () => {
+    await showTargets();
+    expect(screen.getByTestId('fy-label').textContent).toBe('FY27 (Jul 2026 – Jun 2027)');
+    expect([...screen.getByTestId('quarter-cards').children].map(card => within(card as HTMLElement).getByTestId('target-quarter').textContent)).toEqual(['Jul–Sep 2026', 'Oct–Dec 2026', 'Jan–Mar 2027', 'Apr–Jun 2027']);
+    expect([...screen.getByTestId('quarter-cards').children].map(card => card.getAttribute('data-current'))).toEqual(['false', 'true', 'false', 'false']); expect(screen.getAllByTestId('current-quarter')).toHaveLength(1);
+  });
+  it('this quarter: target, settled, booked, estimated, total, % of target and what remains', async () => {
+    await showTargets(); const now = block('current');
+    expect(now.getByTestId('target-amount').textContent).toBe('$2,800,000');
+    expect(now.getByTestId('target-settled').textContent).toContain('1 loan · $900,000'); expect(now.getByTestId('target-booked').textContent).toContain('1 loan · $500,000'); expect(now.getByTestId('target-estimated').textContent).toContain('1 loan · $350,000');
+    expect(now.getByTestId('target-pipeline').textContent).toContain('2 loans · $850,000'); expect(now.getByTestId('target-total').textContent).toContain('3 loans · $1,750,000');
+    expect(now.getByTestId('target-pct').textContent).toBe('62%'); expect(now.getByTestId('target-remaining').textContent).toBe('$1,050,000 to go'); expect(now.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('62');
+  });
+  it('a quarter with no target shows its figures, a Set quarterly target action and no percentage', async () => {
+    await showTargets(); const next = block('upcoming');
+    expect(next.getByTestId('target-amount').textContent).toBe('Not set'); expect(next.getByTestId('set-target').textContent).toBe('Set quarterly target');
+    expect(next.queryByTestId('target-pct')).toBeNull(); expect(next.queryByTestId('target-remaining')).toBeNull(); expect(next.queryByRole('progressbar')).toBeNull(); expect(next.getByTestId('target-none').textContent).not.toContain('%');
+    expect(next.getByTestId('target-booked').textContent).toContain('1 loan · $250,000'); expect(next.getByTestId('target-total').textContent).toContain('1 loan · $250,000');
+  });
+  it('the year row adds the four quarters up against the targets that are set, and says how many are set', async () => {
+    await showTargets(); const year = within(screen.getByTestId('year-total'));
+    expect(year.getByTestId('year-target').textContent).toBe('$2,800,000'); expect(screen.getByTestId('year-note').textContent).toContain('1 of 4 quarters');
+    expect(year.getByTestId('target-settled').textContent).toContain('1 loan · $900,000'); expect(year.getByTestId('target-booked').textContent).toContain('2 loans · $750,000'); expect(year.getByTestId('target-estimated').textContent).toContain('1 loan · $350,000');
+    expect(year.getByTestId('target-total').textContent).toContain('4 loans · $2,000,000'); expect(year.getByTestId('target-pct').textContent).toBe('71%'); expect(year.getByTestId('target-remaining').textContent).toBe('$800,000 to go');
+  });
+  it('previous and next show other financial years, each with its own four quarters and targets', async () => {
+    await showTargets(); fireEvent.click(screen.getByLabelText('Next financial year'));
+    expect(screen.getByTestId('fy-label').textContent).toBe('FY28 (Jul 2027 – Jun 2028)'); expect(screen.getAllByTestId('target-quarter').map(n => n.textContent)).toEqual(['Jul–Sep 2027', 'Oct–Dec 2027', 'Jan–Mar 2028', 'Apr–Jun 2028']);
+    expect(screen.queryByTestId('current-quarter')).toBeNull(); expect(screen.getByTestId('year-target').textContent).toBe('Not set'); expect(screen.getByTestId('where').textContent).toContain('fy=2028');
+    fireEvent.click(within(screen.getByTestId('quarter-2027-7')).getByTestId('set-target')); fireEvent.change(screen.getByLabelText('Quarterly target for Jul–Sep 2027'), { target: { value: '750000' } }); fireEvent.click(screen.getByTestId('save-target'));
+    await waitFor(() => expect(api.saveQuarterTarget).toHaveBeenCalledWith('dm-user', 2027, 7, 750_000));
+    fireEvent.click(screen.getByText('This year')); expect(screen.getByTestId('fy-label').textContent).toBe('FY27 (Jul 2026 – Jun 2027)'); expect(block('current').getByTestId('target-amount').textContent).toBe('$2,800,000');
   });
   it('sets the upcoming quarter’s target on its own', async () => {
-    show(); await rowFor('Alex Pilot'); fireEvent.click(block('upcoming').getByTestId('set-target'));
+    await showTargets(); fireEvent.click(block('upcoming').getByTestId('set-target'));
     fireEvent.change(screen.getByLabelText('Quarterly target for Jan–Mar 2027'), { target: { value: '1000000' } }); fireEvent.click(block('upcoming').getByTestId('save-target'));
     await waitFor(() => expect(api.saveQuarterTarget).toHaveBeenCalledWith('dm-user', 2027, 1, 1_000_000));
     await waitFor(() => expect(block('upcoming').getByTestId('target-amount').textContent).toBe('$1,000,000'));
-    expect(block('upcoming').getByTestId('target-pct').textContent).toBe('25%'); expect(block('upcoming').getByTestId('target-remaining').textContent).toBe('$750,000 to go');
+    expect(block('upcoming').getByTestId('target-pct').textContent).toBe('25%'); expect(block('upcoming').getByTestId('target-remaining').textContent).toBe('$750,000 to go'); expect(screen.getByTestId('year-target').textContent).toBe('$3,800,000');
     expect(block('current').getByTestId('target-amount').textContent).toBe('$2,800,000'); expect(toasts.success).toHaveBeenCalledWith('Target for Jan–Mar 2027 set to $1,000,000'); expect(api.clearQuarterTarget).not.toHaveBeenCalled();
   });
   it('edits this quarter’s target, and shows the amount over once it is beaten', async () => {
-    show(); await rowFor('Alex Pilot'); fireEvent.click(block('current').getByTestId('edit-target'));
+    await showTargets(); fireEvent.click(block('current').getByTestId('edit-target'));
     const box = screen.getByLabelText('Quarterly target for Oct–Dec 2026') as HTMLInputElement; expect(box.value).toBe('$2,800,000');
     fireEvent.change(box, { target: { value: '$1,000,000' } }); fireEvent.click(block('current').getByTestId('save-target'));
     await waitFor(() => expect(api.saveQuarterTarget).toHaveBeenCalledWith('dm-user', 2026, 10, 1_000_000));
-    await waitFor(() => expect(block('current').getByTestId('target-pct').textContent).toBe('140%')); expect(block('current').getByTestId('target-remaining').textContent).toBe('$400,000 over target');
+    await waitFor(() => expect(block('current').getByTestId('target-pct').textContent).toBe('175%')); expect(block('current').getByTestId('target-remaining').textContent).toBe('$750,000 over target');
     expect(block('upcoming').getByTestId('target-amount').textContent).toBe('Not set');
   });
   it('clears a target from the page after a confirmation', async () => {
-    show(); await rowFor('Alex Pilot'); fireEvent.click(block('current').getByTestId('clear-target')); expect(api.clearQuarterTarget).not.toHaveBeenCalled();
+    await showTargets(); fireEvent.click(block('current').getByTestId('clear-target')); expect(api.clearQuarterTarget).not.toHaveBeenCalled();
     fireEvent.click(block('current').getByTestId('confirm-clear-target'));
     await waitFor(() => expect(api.clearQuarterTarget).toHaveBeenCalledWith('dm-user', 2026, 10));
     await waitFor(() => expect(block('current').getByTestId('target-amount').textContent).toBe('Not set'));
-    expect(block('current').queryByTestId('target-pct')).toBeNull(); expect(block('current').getByTestId('set-target')).toBeTruthy(); expect(block('current').getByTestId('target-pipeline').textContent).toContain('$1,400,000');
+    expect(block('current').queryByTestId('target-pct')).toBeNull(); expect(block('current').getByTestId('set-target')).toBeTruthy(); expect(block('current').getByTestId('target-total').textContent).toContain('$1,750,000');
     expect(toasts.success).toHaveBeenCalledWith('Target for Oct–Dec 2026 cleared'); expect(api.saveQuarterTarget).not.toHaveBeenCalled();
   });
   it('a blank or zero amount is not saved', async () => {
-    show(); await rowFor('Alex Pilot'); fireEvent.click(block('upcoming').getByTestId('set-target')); fireEvent.click(block('upcoming').getByTestId('save-target'));
+    await showTargets(); fireEvent.click(block('upcoming').getByTestId('set-target')); fireEvent.click(block('upcoming').getByTestId('save-target'));
     expect(block('upcoming').getByTestId('target-error').textContent).toBe('Enter a target above $0.'); expect(api.saveQuarterTarget).not.toHaveBeenCalled();
   });
   it('a failed save or clear leaves the target as it was and says so', async () => {
     api.saveQuarterTarget.mockRejectedValue(new Error('offline')); api.clearQuarterTarget.mockRejectedValue(new Error('offline')); vi.spyOn(console, 'error').mockImplementation(() => {});
-    show(); await rowFor('Alex Pilot'); fireEvent.click(block('current').getByTestId('edit-target'));
+    await showTargets(); fireEvent.click(block('current').getByTestId('edit-target'));
     fireEvent.change(screen.getByLabelText('Quarterly target for Oct–Dec 2026'), { target: { value: '9' } }); fireEvent.click(block('current').getByTestId('save-target'));
     await waitFor(() => expect(toasts.error).toHaveBeenCalledWith('Couldn’t save the target for Oct–Dec 2026', expect.anything()));
     fireEvent.click(screen.getByText('Cancel')); expect(block('current').getByTestId('target-amount').textContent).toBe('$2,800,000');
@@ -271,17 +395,17 @@ describe('the quarterly Target section', () => {
     api.load.mockImplementation(async () => ({ ...data(), targets: stored }));
     api.saveQuarterTarget.mockImplementation(async (_b: string, year: number, month: number, amount: number) => { stored = [...stored.filter(t => !(t.target_year === year && t.target_month === month)), { target_period: 'quarterly', target_year: year, target_month: month, target_amount: amount }]; });
     api.clearQuarterTarget.mockImplementation(async (_b: string, year: number, month: number) => { stored = stored.filter(t => !(t.target_year === year && t.target_month === month)); });
-    let view = show(); await rowFor('Alex Pilot'); fireEvent.click(block('upcoming').getByTestId('set-target'));
+    let view = await showTargets(); fireEvent.click(block('upcoming').getByTestId('set-target'));
     fireEvent.change(screen.getByLabelText('Quarterly target for Jan–Mar 2027'), { target: { value: '500000' } }); fireEvent.click(block('upcoming').getByTestId('save-target'));
     await waitFor(() => expect(block('upcoming').getByTestId('target-amount').textContent).toBe('$500,000'));
     fireEvent.click(block('current').getByTestId('clear-target')); fireEvent.click(block('current').getByTestId('confirm-clear-target'));
     await waitFor(() => expect(block('current').getByTestId('target-amount').textContent).toBe('Not set'));
-    view.unmount(); view = show(); await rowFor('Alex Pilot');
+    view.unmount(); view = await showTargets();
     expect(block('upcoming').getByTestId('target-amount').textContent).toBe('$500,000'); expect(block('upcoming').getByTestId('target-pct').textContent).toBe('50%'); expect(block('current').getByTestId('target-amount').textContent).toBe('Not set');
   });
   it('sample mode changes a target on screen only', async () => {
     auth.value = { effectiveBrokerId: null, isPreviewMode: true };
-    show('/admin/settlements?preview=true'); await rowFor('Tara Thisweek (Sample)');
+    show('/admin/settlements?view=targets&preview=true'); await screen.findByTestId('quarter-cards');
     expect(block('current').getByTestId('target-amount').textContent).toBe('$6,000,000'); fireEvent.click(block('upcoming').getByTestId('set-target'));
     fireEvent.change(screen.getByLabelText('Quarterly target for Jan–Mar 2027'), { target: { value: '2000000' } }); fireEvent.click(block('upcoming').getByTestId('save-target'));
     await waitFor(() => expect(toasts.success).toHaveBeenCalledWith('Target for Jan–Mar 2027 set to $2,000,000 (sample — not saved)'));
@@ -297,10 +421,15 @@ describe('what is no longer on the page', () => {
     expect([...screen.getByTestId('grid').querySelectorAll('thead th')].map(th => th.textContent)).toEqual(['Name', 'Settlement date', 'Status', 'Loan amount', 'Pending approval', 'Pre-settle check', 'Lender', 'Application type', 'Lead source', 'Contact', 'Discharge & date to OFI', 'Security address', 'Referrer paid', 'Commission paid', 'Broker', 'Lending assistant']);
     expect(screen.getAllByRole('button').filter(b => b.getAttribute('data-testid')?.startsWith('filter-')).map(b => b.getAttribute('data-testid'))).toEqual(['filter-all', 'filter-booked', 'filter-settled', 'filter-missing']);
   });
-  it('has no monthly target anywhere, on any period', async () => {
+  it('the Whiteboard no longer shows the needs-attention strip or the quarterly targets', async () => {
+    show(); await rowFor('Alex Pilot');
+    expect(screen.queryByTestId('attention')).toBeNull(); expect(screen.queryByTestId('attention-item')).toBeNull(); expect(document.body.textContent).not.toMatch(/needs attention/i);
+    expect(screen.queryByTestId('target-section')).toBeNull(); expect(screen.queryByTestId('quarter-cards')).toBeNull(); expect(screen.queryByTestId('set-target')).toBeNull(); expect(screen.queryByText('Quarterly target')).toBeNull();
+  });
+  it('has no monthly target anywhere, on any tab or period', async () => {
     show(); await rowFor('Alex Pilot');
     for (const mode of ['month', 'quarter', 'fy']) { fireEvent.click(screen.getByTestId(`period-${mode}`)); expect(document.body.textContent).not.toMatch(/month(ly)? target|monthly targets/i); expect(screen.queryByTestId('total-target')).toBeNull(); }
-    expect(screen.getAllByText('Quarterly target')).toHaveLength(2);
+    cleanup(); await showTargets(); expect(document.body.textContent).not.toMatch(/month(ly)? target|monthly targets/i); expect(screen.getAllByText('Quarterly target')).toHaveLength(4);
   });
   it('a settled row is not reported as missing a tick that no longer exists', async () => {
     api.load.mockResolvedValue({ ...data(), settlements: [settlement('b', { client_name: 'Bianca Trial', status: 'settled', settlement_date: '2026-12-03', pre_settlement_check_completed: true, commission_paid: true })] });

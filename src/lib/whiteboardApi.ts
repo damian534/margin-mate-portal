@@ -23,10 +23,25 @@ const inChunks = async <T,>(ids: string[], read: (ids: string[], from: number, t
   (await Promise.all(chunks(ids).map(part => everyRow<T>((from, to) => read(part, from, to))))).flat();
 const ids = (values: (string | null | undefined)[]) => [...new Set(values.filter(Boolean) as string[])];
 
+interface DatedLead { id: string; first_name: string | null; last_name: string | null; opportunity_name: string | null; loan_amount: number | null; estimated_settlement_date: string; wip_status: string | null }
+/** A stand-in row for each unsettled deal that has a projected date but no settlement row, so no deal is missed and none is counted twice. */
+export function dealsWithoutRow(rows: Pick<WbSettlement, 'lead_id'>[], dated: DatedLead[], brokerId: string): WbSettlement[] {
+  const have = new Set(rows.map(r => r.lead_id).filter(Boolean));
+  return dated.filter(l => !have.has(l.id) && l.wip_status !== 'settled').map(l => ({
+    id: `deal-${l.id}`, virtual: true, broker_id: brokerId, lead_id: l.id, client_name: `${l.first_name || ''} ${l.last_name || ''}`.trim() || l.opportunity_name || 'Lead', settlement_date: l.estimated_settlement_date, status: 'booked', loan_amount: l.loan_amount ?? 0,
+    lender: null, application_type: null, lead_source: null, security_address: null, contact_name: null, lending_assistant_id: null, pre_settlement_check_completed: false, discharge_completed: false, discharge_submitted_date: null, referrer_paid: false, commission_paid: false,
+  }));
+}
+
 export const whiteboardApi = {
   /** One brokerage's settlements with the deal details that fill their gaps. Reads only. */
   async load(brokerId: string): Promise<WhiteboardData> {
-    const settlements = await everyRow<WbSettlement>((from, to) => db.from('settlements').select(SETTLEMENT_COLUMNS).eq('broker_id', brokerId).order('settlement_date').order('id').range(from, to));
+    const [rows, dated] = await Promise.all([
+      everyRow<WbSettlement>((from, to) => db.from('settlements').select(SETTLEMENT_COLUMNS).eq('broker_id', brokerId).order('settlement_date').order('id').range(from, to)),
+      // Unsettled deals with a projected date: any of them without a settlement row yet still belongs in the pipeline.
+      everyRow<DatedLead>((from, to) => db.from('leads').select('id, first_name, last_name, opportunity_name, loan_amount, estimated_settlement_date, wip_status').eq('broker_id', brokerId).not('estimated_settlement_date', 'is', null).is('settled_date', null).order('id').range(from, to)),
+    ]);
+    const settlements = [...rows, ...dealsWithoutRow(rows, dated, brokerId)];
     const leadIds = ids(settlements.map(s => s.lead_id));
     const [leads, splits, targets, leadStatuses, wipStatuses] = await Promise.all([
       inChunks<WbLead>(leadIds, (part, from, to) => db.from('leads').select(LEAD_COLUMNS).in('id', part).order('id').range(from, to)),
@@ -47,6 +62,7 @@ export const whiteboardApi = {
         leads: Object.fromEntries(leads.map(l => [l.id, l])), splits,
         people: Object.fromEntries(people.map(p => [p.user_id, p.full_name || ''])),
         contacts: Object.fromEntries(contacts.map(c => [c.id, `${c.first_name || ''} ${c.last_name || ''}`.trim()])),
+        stageLabel: lead => (lead.wip_status ? wipStatuses.find(x => x.name === lead.wip_status)?.label : leadStatuses.find(x => x.name === lead.status)?.label) ?? null,
         shelved: lead => { const board = getDealDashboard({ status: lead.status || '', wip_status: lead.wip_status }, leadStatuses, wipStatuses); return board === 'lost' || board === 'parked' ? board : null; },
       },
     };
@@ -65,6 +81,16 @@ export const whiteboardApi = {
     const { data, error } = await db.from('settlements').update(allowed).eq('id', settlementId).is('lead_id', null).select('id');
     if (error) throw error;
     if (!data?.length) throw new Error('This settlement has a deal behind it, so it is changed on the deal');
+  },
+  /**
+   * Changes a not-yet-settled loan's projected settlement date. One database action writes the deal's estimated
+   * settlement date and its settlement row together and records the change on the deal's timeline; a settled loan is refused.
+   */
+  async setProjectedDate(target: { settlementId: string | null; leadId: string | null }, date: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) throw new Error('Choose a date');
+    if (!target.settlementId && !target.leadId) throw new Error('Nothing to change');
+    const { error } = await db.rpc('settlement_set_projected_date', { _settlement_id: target.settlementId, _lead_id: target.leadId, _new_date: date });
+    if (error) throw error;
   },
   /** Saves one calendar quarter's target for a brokerage: changes the existing one, or adds it. `startMonth` is the quarter's first month. */
   async saveQuarterTarget(brokerId: string, year: number, startMonth: number, amount: number) {

@@ -12,7 +12,10 @@ interface KPIProps {
     refinancePct: number;
     topLender: string;
     topSource: string;
-    momGrowth: number;
+    /** null when there is no earlier period to compare with. */
+    momGrowth: number | null;
+    growthSub?: string;
+    pendingSub?: string;
   };
 }
 
@@ -25,10 +28,10 @@ function formatCurrency(value: number) {
 export function SettlementKPIs({ kpis }: KPIProps) {
   const cards = [
     { label: 'Settled Volume', value: formatCurrency(kpis.totalSettledVolume), icon: DollarSign, sub: `${kpis.settledCount} deals` },
-    { label: 'Pending Volume', value: formatCurrency(kpis.totalPendingVolume), icon: TrendingUp, sub: `${kpis.totalDeals} total` },
-    { label: 'Projected Total', value: formatCurrency(kpis.totalSettledVolume + kpis.totalPendingVolume), icon: Sigma, sub: 'Settled + Pending' },
+    { label: 'Pipeline Volume', value: formatCurrency(kpis.totalPendingVolume), icon: TrendingUp, sub: kpis.pendingSub ?? `${kpis.totalDeals} total` },
+    { label: 'Projected Total', value: formatCurrency(kpis.totalSettledVolume + kpis.totalPendingVolume), icon: Sigma, sub: 'Settled + pipeline' },
     { label: 'Avg Loan Size', value: formatCurrency(kpis.avgLoanSize), icon: BarChart3, sub: `${kpis.purchasePct}% Purchase / ${kpis.refinancePct}% Refi` },
-    { label: 'MoM Growth', value: `${kpis.momGrowth >= 0 ? '+' : ''}${kpis.momGrowth.toFixed(1)}%`, icon: kpis.momGrowth >= 0 ? ArrowUpRight : ArrowDownRight, sub: 'vs last month', positive: kpis.momGrowth >= 0 },
+    kpis.momGrowth === null ? { label: 'Growth', value: '—', icon: ArrowUpRight, sub: kpis.growthSub ? `${kpis.growthSub}: nothing settled then` : 'no earlier period' } : { label: 'Growth', value: `${kpis.momGrowth >= 0 ? '+' : ''}${kpis.momGrowth.toFixed(1)}%`, icon: kpis.momGrowth >= 0 ? ArrowUpRight : ArrowDownRight, sub: kpis.growthSub ?? 'vs last month', positive: kpis.momGrowth >= 0 },
     { label: 'Top Lender', value: kpis.topLender, icon: Landmark, sub: '' },
     { label: 'Top Source', value: kpis.topSource, icon: Home, sub: '' },
   ];

@@ -2,12 +2,12 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AppHeader } from '@/components/AppHeader';
 import { AppSideNav } from '@/components/AppSideNav';
-import { useSettlements } from '@/hooks/useSettlements';
 import { useBrokerActivity } from '@/hooks/useBrokerActivity';
 import { useAuth } from '@/hooks/useAuth';
 import { Whiteboard } from '@/components/settlements/Whiteboard';
-import { SettlementKPIs } from '@/components/settlements/SettlementKPIs';
-import { SettlementCharts } from '@/components/settlements/SettlementCharts';
+import { TargetsTab } from '@/components/settlements/TargetsTab';
+import { PerformanceTab } from '@/components/settlements/PerformanceTab';
+import { AttentionTab, useAttentionCount } from '@/components/settlements/AttentionTab';
 import { DailyActivityKPIs } from '@/components/activity/DailyActivityKPIs';
 import { WeeklyActivitySummary } from '@/components/activity/WeeklyActivitySummary';
 import { LogActivityPanel } from '@/components/activity/LogActivityPanel';
@@ -17,18 +17,8 @@ import { SetTargetsPanel } from '@/components/activity/SetTargetsPanel';
 import { FF } from '@/lib/ffLook';
 import { supabase } from '@/integrations/supabase/client';
 
-type ViewMode = 'whiteboard' | 'performance' | 'activity';
-const VIEWS: { key: ViewMode; label: string }[] = [{ key: 'whiteboard', label: 'Whiteboard' }, { key: 'performance', label: 'Performance' }, { key: 'activity', label: 'Activity' }];
-
-/** The settlement charts, unchanged from before the Whiteboard: read-only. */
-function PerformanceView() {
-  const { settlements, kpis, loading } = useSettlements();
-  if (loading) return <p className="py-16 text-center text-muted-foreground">Loading settlements…</p>;
-  return <div className="space-y-6">
-    <div><h2 className="text-lg font-heading font-semibold mb-3">Settlements &amp; Pipeline</h2><SettlementKPIs kpis={kpis} /></div>
-    <SettlementCharts settlements={settlements} />
-  </div>;
-}
+type ViewMode = 'whiteboard' | 'targets' | 'performance' | 'activity' | 'attention';
+const VIEWS: { key: ViewMode; label: string }[] = [{ key: 'whiteboard', label: 'Whiteboard' }, { key: 'targets', label: 'Quarterly Targets' }, { key: 'performance', label: 'Performance' }, { key: 'activity', label: 'Activity' }, { key: 'attention', label: 'Needs attention' }];
 
 /** Daily activity logging and targets, unchanged from before the Whiteboard. */
 function ActivityView() {
@@ -60,6 +50,7 @@ export default function Settlements() {
   const [params, setParams] = useSearchParams();
   const view = (VIEWS.some(v => v.key === params.get('view')) ? params.get('view') : 'whiteboard') as ViewMode;
   const setView = (key: ViewMode) => setParams(prev => { const next = new URLSearchParams(prev); if (key === 'whiteboard') next.delete('view'); else next.set('view', key); return next; }, { replace: true });
+  const attention = useAttentionCount();
 
   return (
     <div className="min-h-screen bg-background">
@@ -70,10 +61,10 @@ export default function Settlements() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h1 className="ff-eyebrow">Settlements</h1>
             <div role="group" aria-label="Settlements view" className={`${FF.viewGroup} max-w-full flex-wrap`}>
-              {VIEWS.map(v => <button key={v.key} type="button" aria-pressed={view === v.key} data-testid={`settlements-view-${v.key}`} onClick={() => setView(v.key)} className={`${FF.viewButton} ${view === v.key ? FF.viewOn : FF.viewOff}`}>{v.label}</button>)}
+              {VIEWS.map(v => <button key={v.key} type="button" aria-pressed={view === v.key} data-testid={`settlements-view-${v.key}`} onClick={() => setView(v.key)} className={`${FF.viewButton} ${view === v.key ? FF.viewOn : FF.viewOff}`}>{v.label}{v.key === 'attention' && attention > 0 && <span data-testid="attention-badge" aria-label={`${attention} need attention`} className="rounded-full bg-muted px-1.5 text-[10px] font-bold tabular-nums text-muted-foreground">{attention}</span>}</button>)}
             </div>
           </div>
-          {view === 'whiteboard' ? <Whiteboard /> : view === 'performance' ? <PerformanceView /> : <ActivityView />}
+          {view === 'whiteboard' ? <Whiteboard /> : view === 'targets' ? <TargetsTab /> : view === 'performance' ? <PerformanceTab /> : view === 'attention' ? <AttentionTab /> : <ActivityView />}
         </main>
       </div>
     </div>

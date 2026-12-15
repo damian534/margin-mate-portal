@@ -281,6 +281,13 @@
       "when": 1797320180776,
       "tag": "0039_settlement_quarterly_targets",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797322237626,
+      "tag": "0040_settlement_set_projected_date",
+      "breakpoints": true
     }
   ]
 }

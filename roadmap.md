@@ -48,3 +48,4 @@
 - [ ] Finish Facebook callback setup — user must paste Connect's verify token into Facebook, verify the callback, then subscribe to leadgen.
 - [ ] Add Facebook app secret and Page access token securely — credentials are not configured, so leads cannot be pulled yet.
 - [ ] Verify a real Facebook form lead — requires the user's Facebook app credentials, Page access and subscription.
+- [x] Settlements, 15 Dec 2026 evening: Quarterly Targets tab (four FY quarters + year row), projected settlement date editable from Settlements and written to the deal with a timeline entry, Upcoming quarter with booked and estimated, Coming up this month with settled and the full list, Needs attention moved to its own tab, Performance by Month / Quarter / FY. Proved on one dummy deal (removed); not published.
