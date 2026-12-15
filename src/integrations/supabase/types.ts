@@ -3548,6 +3548,40 @@ export type Database = {
           },
         ]
       }
+      report_targets: {
+        Row: {
+          broker_id: string
+          created_at: string
+          id: string
+          metric: string
+          target_amount: number
+          target_month: number
+          target_year: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          broker_id: string
+          created_at?: string
+          id?: string
+          metric: string
+          target_amount: number
+          target_month: number
+          target_year: number
+          updated_at?: string
+        }
+        Update: {
+          broker_id?: string
+          created_at?: string
+          id?: string
+          metric?: string
+          target_amount?: number
+          target_month?: number
+          target_year?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
       settlement_duplicate_archive: {
         Row: {
           archived_at: string

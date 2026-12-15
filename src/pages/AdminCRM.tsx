@@ -1,4 +1,4 @@
-import { BusinessMetrics } from '@/components/BusinessMetrics';
+import { ReportsTab } from '@/components/reports/ReportsTab';
 import { useEffect, useState, useMemo } from 'react';
 import { LeadDetailSheet } from '@/components/LeadDetailSheet';
 import { supabase } from '@/integrations/supabase/client';
@@ -33,7 +33,6 @@ import { StageDashboard } from '@/components/StageDashboard';
 import { useWipStatuses } from '@/hooks/useWipStatuses';
 import { getDealDashboard, getStatusDashboard, getLeadsColumnKey, stageDashboard, LEAD_BOARD_OPTIONS, WIP_BOARD_OPTIONS } from '@/lib/crmDashboardGroups';
 import { PipelineReport } from '@/components/PipelineReport';
-import { LeadsReport } from '@/components/LeadsReport';
 import { AssigneeFilter } from '@/components/AssigneePicker';
 
 
@@ -1267,9 +1266,7 @@ export default function AdminCRM() {
           </TabsContent>
 
           <TabsContent value="reports" className="mt-4">
-            <BusinessMetrics leads={leads} leadSources={leadSources} />
-            <div className="h-6" />
-            <LeadsReport leads={leads} leadSources={leadSources} getReferrerName={getReferrerName} onLeadUpdated={() => { if (!isPreviewMode) fetchLeads(); }} />
+            <ReportsTab leads={leads as any} leadSources={leadSources} getReferrerName={getReferrerName} onLeadUpdated={() => { if (!isPreviewMode) fetchLeads(); }} />
           </TabsContent>
 
           <TabsContent value="pipeline_report" className="mt-4">

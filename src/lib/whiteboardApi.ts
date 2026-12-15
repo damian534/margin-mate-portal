@@ -9,7 +9,7 @@ const LEAD_COLUMNS = 'id, status, wip_status, source, loan_purpose, assigned_to,
 const db = supabase as any;
 
 /** Every row of a read, a page at a time, moving on by the number of rows actually received. */
-async function everyRow<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> {
+export async function everyRow<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> {
   const out: T[] = [];
   for (;;) {
     const { data, error } = await page(out.length, out.length + 999);
@@ -19,7 +19,7 @@ async function everyRow<T>(page: (from: number, to: number) => PromiseLike<{ dat
   }
 }
 const chunks = <T,>(list: T[], size = 100) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
-const inChunks = async <T,>(ids: string[], read: (ids: string[], from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>) =>
+export const inChunks = async <T,>(ids: string[], read: (ids: string[], from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>) =>
   (await Promise.all(chunks(ids).map(part => everyRow<T>((from, to) => read(part, from, to))))).flat();
 const ids = (values: (string | null | undefined)[]) => [...new Set(values.filter(Boolean) as string[])];
 

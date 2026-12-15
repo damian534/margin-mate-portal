@@ -10,11 +10,12 @@ const NO_LOOKUPS = { leads: {}, splits: [], people: {}, contacts: {} };
 /**
  * One brokerage's settlements, shared by every Settlements tab (same cache, so a change on one tab shows on the others),
  * with the two saves the tabs share: a quarter's target and a loan's projected settlement date.
+ * Reports may pass another brokerage (super admins only can read it); everything else uses the signed-in brokerage.
  */
-export function useWhiteboard(api: typeof whiteboardApi = whiteboardApi, today: string = todayIso()) {
+export function useWhiteboard(api: typeof whiteboardApi = whiteboardApi, today: string = todayIso(), brokerOverride?: string | null) {
   const { effectiveBrokerId, isPreviewMode } = useAuth();
   const queryClient = useQueryClient();
-  const brokerId = isPreviewMode ? SAMPLE_BROKER_ID : effectiveBrokerId;
+  const brokerId = isPreviewMode ? SAMPLE_BROKER_ID : (brokerOverride || effectiveBrokerId);
   const queryKey = useMemo(() => ['whiteboard', brokerId, isPreviewMode], [brokerId, isPreviewMode]);
   const { data, isLoading, error, refetch } = useQuery<WhiteboardData>({
     queryKey, enabled: !!brokerId, staleTime: 30_000,

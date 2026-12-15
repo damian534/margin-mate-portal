@@ -92,7 +92,10 @@ export function LeadsReport({
   leadSources,
   getReferrerName,
   onLeadUpdated,
+  range: fixed,
 }: {
+  /** Set by the Reports tab: the page's own period, so this report's period picker is hidden. */
+  range?: { from: Date; to: Date; label: string };
   leads: ReportLead[];
   leadSources?: LeadSource[];
   getReferrerName?: (id: string | null) => string | null;
@@ -118,10 +121,11 @@ export function LeadsReport({
     });
   }, []);
 
-  const range = useMemo(() => {
+  const ownRange = useMemo(() => {
     const earliest = leads.reduce((min, lead) => Math.min(min, new Date(lead.created_at).getTime()), Date.now());
     return getLeadReportRange(period, customFrom, customTo, selectedFy, selectedFyMonth, new Date(), new Date(earliest));
   }, [period, customFrom, customTo, selectedFy, selectedFyMonth, leads]);
+  const range = fixed ?? ownRange;
 
   const buckets = useMemo(() => {
     // Build a bucket for every month in range (even empty ones)
@@ -234,6 +238,7 @@ export function LeadsReport({
       {/* Filters */}
       <Card>
         <CardContent className="p-4 flex flex-wrap items-end gap-3">
+          {!fixed && <>
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">Financial Year</Label>
             <Select value={String(selectedFy)} onValueChange={value => { setSelectedFy(Number(value)); if (!['fy', 'q1', 'q2', 'q3', 'q4', 'month'].includes(period)) setPeriod('fy'); }}>
@@ -286,6 +291,7 @@ export function LeadsReport({
               </div>
             </>
           )}
+          </>}
           <div className="ml-auto flex flex-wrap items-center gap-3">
             <span className="text-sm text-muted-foreground">Showing: <span className="font-medium text-foreground">{range.label}</span></span>
             <Button size="sm" onClick={downloadPdf} disabled={exporting || range.from > range.to}>

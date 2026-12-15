@@ -18,7 +18,11 @@ const stageLabel: Record<Stage, string> = { leads: 'Leads', presented: 'Options 
 const money = (n: number) => '$' + Math.round(n).toLocaleString('en-AU');
 const pctFmt = (n: number) => `${n.toFixed(0)}%`;
 
-export function BusinessMetrics({ leads, leadSources }: { leads: MetricsLead[]; leadSources?: { name: string; label: string }[] }) {
+/**
+ * `range` puts the card under the Reports tab's own period (its own period picker and headline tiles are then hidden,
+ * since the page shows them once for everything); `brokerId` keeps the settlement read to one brokerage.
+ */
+export function BusinessMetrics({ leads, leadSources, range: fixed, brokerId }: { leads: MetricsLead[]; leadSources?: { name: string; label: string }[]; range?: { from: Date; to: Date; label: string }; brokerId?: string | null }) {
   const [period, setPeriod] = useState<LeadReportPeriod>('ytd');
   const [fyStart, setFyStart] = useState(currentFYStart());
   const [customFrom, setCustomFrom] = useState('');
@@ -28,15 +32,18 @@ export function BusinessMetrics({ leads, leadSources }: { leads: MetricsLead[]; 
   const [drill, setDrill] = useState<{ title: string; stage: Stage; from: Date; to: Date; source?: string; activity?: boolean } | null>(null);
 
   useEffect(() => {
-    supabase.from('settlements').select('lead_id, settlement_date, status, loan_amount').then(({ data }) => {
+    let query = supabase.from('settlements').select('lead_id, settlement_date, status, loan_amount');
+    if (brokerId) query = query.eq('broker_id', brokerId);
+    query.then(({ data }) => {
       const m: SettlementDates = new Map();
       (data || []).forEach((s: any) => { if (s.lead_id) m.set(s.lead_id, s.settlement_date); });
       setSettlements(m);
       setSettlementRows((data as any) || []);
     });
-  }, []);
+  }, [brokerId]);
 
-  const range = useMemo(() => getLeadReportRange(period, customFrom, customTo, fyStart), [period, customFrom, customTo, fyStart]);
+  const ownRange = useMemo(() => getLeadReportRange(period, customFrom, customTo, fyStart), [period, customFrom, customTo, fyStart]);
+  const range = fixed ?? ownRange;
   const { from, to } = range;
 
   const funnel = useMemo(
@@ -111,7 +118,7 @@ export function BusinessMetrics({ leads, leadSources }: { leads: MetricsLead[]; 
             Leads that came in during the period, followed through to settlement. Options presented counts everything presented in the period, including older leads.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        {!fixed && <div className="flex flex-wrap items-center gap-2">
           <Select value={period} onValueChange={v => setPeriod(v as LeadReportPeriod)}>
             <SelectTrigger className="w-[190px] h-9 text-sm"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -146,10 +153,10 @@ export function BusinessMetrics({ leads, leadSources }: { leads: MetricsLead[]; 
               <Input type="date" className="w-[150px] h-9 text-sm" value={customTo} onChange={e => setCustomTo(e.target.value)} />
             </>
           )}
-        </div>
+        </div>}
       </CardHeader>
       <CardContent className="space-y-6">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {!fixed && <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {steps.map((s, i) => (
             <div
               key={s.name}
@@ -164,7 +171,7 @@ export function BusinessMetrics({ leads, leadSources }: { leads: MetricsLead[]; 
               {i < steps.length - 1 && <ArrowRight className="hidden lg:block absolute -right-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground bg-background rounded-full" />}
             </div>
           ))}
-        </div>
+        </div>}
 
 
         <div>
