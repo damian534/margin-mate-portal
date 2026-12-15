@@ -267,6 +267,13 @@
       "when": 1797313975420,
       "tag": "0037_partner_portal_access_removed",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797314435109,
+      "tag": "0038_staff_only_rule_without_subselects",
+      "breakpoints": true
     }
   ]
 }
