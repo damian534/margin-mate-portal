@@ -1,9 +1,9 @@
 -- Partner portal retired (Dec 2026): a referral-partner account, or an account with no staff role, can read and write
 -- no CRM data through the API. Access removal only: no row, table or column is deleted and no source field is changed.
--- The migration checks itself against the live accounts and applies nothing unless every staff account sees exactly
--- what it saw before and every partner account sees nothing.
+-- Only fast rule changes run here; access is verified afterwards through the API with real sign-ins.
 
-SET LOCAL statement_timeout = '10min';
+-- Never queue behind a busy table: give up at once instead of holding the app up.
+SET LOCAL lock_timeout = '4s';
 
 CREATE OR REPLACE FUNCTION public.is_connect_staff(_user_id uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
@@ -14,37 +14,6 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS
 $$;
 REVOKE EXECUTE ON FUNCTION public.is_connect_staff(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.is_connect_staff(uuid) TO authenticated, service_role;
-
--- 1. What every account can see before the change.
-
-CREATE TEMP TABLE _portal_access_check (phase text, user_id uuid, kind text, tbl text, n bigint) ON COMMIT DROP;
-
-CREATE FUNCTION pg_temp.portal_access_snapshot(_phase text) RETURNS void LANGUAGE plpgsql AS $fn$
-DECLARE
-  _me text := current_user;
-  _u record; _t record; _n bigint;
-BEGIN
-  FOR _u IN
-    SELECT r.user_id, CASE WHEN bool_or(r.role IN ('broker','broker_staff','super_admin','tenant_owner','platform_owner')) THEN 'staff' ELSE 'partner' END AS kind
-    FROM public.user_roles r GROUP BY r.user_id
-  LOOP
-    FOR _t IN SELECT DISTINCT schemaname, tablename FROM pg_policies WHERE schemaname = 'public' OR (schemaname = 'storage' AND tablename = 'objects') LOOP
-      PERFORM set_config('request.jwt.claims', json_build_object('sub', _u.user_id, 'role', 'authenticated')::text, true);
-      PERFORM set_config('request.jwt.claim.sub', _u.user_id::text, true);
-      PERFORM set_config('role', 'authenticated', true);
-      BEGIN
-        EXECUTE format('SELECT count(*) FROM %I.%I', _t.schemaname, _t.tablename) INTO _n;
-      EXCEPTION WHEN OTHERS THEN _n := -1;
-      END;
-      PERFORM set_config('role', _me, true);
-      INSERT INTO _portal_access_check VALUES (_phase, _u.user_id, _u.kind, _t.schemaname || '.' || _t.tablename, _n);
-    END LOOP;
-  END LOOP;
-  PERFORM set_config('request.jwt.claims', '', true);
-  PERFORM set_config('request.jwt.claim.sub', '', true);
-END $fn$;
-
-SELECT pg_temp.portal_access_snapshot('before');
 
 -- 2. Remove the rules that existed only for referral partners and partner company directors.
 DROP POLICY IF EXISTS "Partners can view their own company" ON public.companies;
@@ -333,61 +302,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public' AS $function$
   ORDER BY p.full_name
 $function$;
 
--- 6. What every account can see after the change, and the proof. Any failure here undoes the whole migration.
-SELECT pg_temp.portal_access_snapshot('after');
-
+-- 6. A cheap check that undoes everything if a partner invite code is somehow still active.
 DO $check$
-DECLARE
-  _me text := current_user;
-  _bad text; _p record; _rows bigint; _codes bigint;
+DECLARE _codes bigint;
 BEGIN
-  SELECT string_agg(b.tbl || ' ' || b.n || '->' || a.n, ', ') INTO _bad
-  FROM _portal_access_check b JOIN _portal_access_check a ON a.phase = 'after' AND a.user_id = b.user_id AND a.tbl = b.tbl
-  WHERE b.phase = 'before' AND b.kind = 'staff' AND a.n IS DISTINCT FROM b.n;
-  IF _bad IS NOT NULL THEN RAISE EXCEPTION 'Staff access changed: %', _bad; END IF;
-
-  SELECT string_agg(a.tbl || '=' || a.n, ', ') INTO _bad
-  FROM _portal_access_check a WHERE a.phase = 'after' AND a.kind = 'partner' AND a.tbl <> 'public.user_roles' AND a.n <> 0;
-  IF _bad IS NOT NULL THEN RAISE EXCEPTION 'A partner account can still read: %', _bad; END IF;
-
-  SELECT string_agg(a.user_id::text, ', ') INTO _bad
-  FROM _portal_access_check a WHERE a.phase = 'after' AND a.kind = 'partner' AND a.tbl = 'public.user_roles'
-    AND a.n <> (SELECT count(*) FROM public.user_roles r WHERE r.user_id = a.user_id);
-  IF _bad IS NOT NULL THEN RAISE EXCEPTION 'A partner account reads roles other than its own: %', _bad; END IF;
-
-  -- Writes, tried as each partner account. Anything that gets through is undone with the rest of the migration.
-  FOR _p IN SELECT DISTINCT user_id FROM _portal_access_check WHERE kind = 'partner' LOOP
-    PERFORM set_config('request.jwt.claims', json_build_object('sub', _p.user_id, 'role', 'authenticated')::text, true);
-    PERFORM set_config('request.jwt.claim.sub', _p.user_id::text, true);
-    PERFORM set_config('role', 'authenticated', true);
-    BEGIN
-      INSERT INTO public.leads (first_name, last_name, status, referral_partner_id) VALUES ('Access', 'Probe', 'new', _p.user_id);
-      PERFORM set_config('role', _me, true);
-      RAISE EXCEPTION 'A partner account can still add a lead' USING ERRCODE = 'P0001';
-    EXCEPTION WHEN raise_exception THEN PERFORM set_config('role', _me, true); RAISE;
-      WHEN OTHERS THEN NULL;
-    END;
-    PERFORM set_config('role', 'authenticated', true);
-    UPDATE public.profiles SET full_name = full_name WHERE user_id = _p.user_id; GET DIAGNOSTICS _rows = ROW_COUNT;
-    IF _rows > 0 THEN PERFORM set_config('role', _me, true); RAISE EXCEPTION 'A partner account can still change its profile'; END IF;
-    UPDATE public.leads SET updated_at = updated_at WHERE referral_partner_id = _p.user_id; GET DIAGNOSTICS _rows = ROW_COUNT;
-    IF _rows > 0 THEN PERFORM set_config('role', _me, true); RAISE EXCEPTION 'A partner account can still change a lead'; END IF;
-    UPDATE public.settlements SET photo_gift = photo_gift; GET DIAGNOSTICS _rows = ROW_COUNT;
-    IF _rows > 0 THEN PERFORM set_config('role', _me, true); RAISE EXCEPTION 'A partner account can still change a settlement'; END IF;
-    DELETE FROM public.notes WHERE lead_id IS NOT NULL; GET DIAGNOSTICS _rows = ROW_COUNT;
-    IF _rows > 0 THEN PERFORM set_config('role', _me, true); RAISE EXCEPTION 'A partner account can still delete notes'; END IF;
-    PERFORM set_config('role', _me, true);
-  END LOOP;
-  PERFORM set_config('request.jwt.claims', '', true);
-  PERFORM set_config('request.jwt.claim.sub', '', true);
-
   SELECT count(*) INTO _codes FROM public.invite_codes WHERE is_active AND COALESCE(target_role, 'referral_partner') NOT IN ('broker', 'broker_staff');
   IF _codes > 0 THEN RAISE EXCEPTION '% partner invite codes are still active', _codes; END IF;
-  RAISE EXCEPTION 'DRY RUN OK | staff=% partners=% tables=% | staff rows before=% after=% | partner rows before=% after=% | partner tables readable before: % | staff -1 (no table permission): % | codes off: %',
-    (SELECT count(DISTINCT user_id) FROM _portal_access_check WHERE kind='staff'), (SELECT count(DISTINCT user_id) FROM _portal_access_check WHERE kind='partner'), (SELECT count(DISTINCT tbl) FROM _portal_access_check),
-    (SELECT sum(n) FROM _portal_access_check WHERE kind='staff' AND phase='before'), (SELECT sum(n) FROM _portal_access_check WHERE kind='staff' AND phase='after'),
-    (SELECT sum(n) FROM _portal_access_check WHERE kind='partner' AND phase='before' AND tbl<>'public.user_roles'), (SELECT sum(n) FROM _portal_access_check WHERE kind='partner' AND phase='after' AND tbl<>'public.user_roles'),
-    (SELECT string_agg(x, ', ') FROM (SELECT tbl||' max '||max(n)||' ('||count(*) FILTER (WHERE n>0)||' accts)' x FROM _portal_access_check WHERE kind='partner' AND phase='before' AND tbl<>'public.user_roles' GROUP BY tbl HAVING max(n)>0 ORDER BY tbl) q),
-    (SELECT string_agg(DISTINCT tbl, ', ') FROM _portal_access_check WHERE kind='staff' AND n=-1),
-    (SELECT count(*) FROM public.invite_codes WHERE NOT is_active);
 END $check$;

@@ -260,6 +260,13 @@
       "when": 1797310813836,
       "tag": "0036_settlement_whiteboard_ticks_and_targets",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797313975420,
+      "tag": "0037_partner_portal_access_removed",
+      "breakpoints": true
     }
   ]
 }

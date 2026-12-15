@@ -4410,6 +4410,7 @@ export type Database = {
         Returns: Json
       }
       is_broker_or_staff: { Args: { _user_id: string }; Returns: boolean }
+      is_connect_staff: { Args: { _user_id: string }; Returns: boolean }
       is_conversation_admin: {
         Args: { _conversation_id: string; _user_id: string }
         Returns: boolean
