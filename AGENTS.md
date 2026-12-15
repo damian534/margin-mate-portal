@@ -37,4 +37,3 @@
 - Component tests use happy-dom per file.
 - Rules for the fact-find screens live in src/components/standalone-fact-find/AGENTS.md.
 - Meta stage reporting: one job per lead and event; mapping duplicated in meta-capi-stage/rules.ts.
-- Settlements Whiteboard rules (rows, periods, status, ticks, totals, export) are pure in src/lib/whiteboard.ts; writes go only through src/lib/whiteboardApi.ts, which whitelists checklist columns and limits corrections to settlements with no deal, so the page cannot change a deal.
