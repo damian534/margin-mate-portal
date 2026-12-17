@@ -16,6 +16,7 @@ import { LINK_LABEL, LINK_TOKEN, PLACEHOLDERS, SAMPLE, TEST_LINE, TEST_PREFIX, T
 
 /** Where every fact find email is sent from. Shown as-is so the preview matches what arrives. */
 export const REMINDER_FROM = 'Margin Connect <noreply@connect.margin.com.au>';
+export const REMINDER_SENDER_NOTE = 'Fact-find emails send from Margin Connect <noreply@connect.margin.com.au>. This differs from the Branding default sender (Margin Finance <noreply@margin.com.au>) used for other automated emails.';
 export const REMINDERS_BANNER = 'Disabled reminders do not send. Automatic sending is not switched on yet — turning a reminder on saves your preference but will not email clients until the sending scheduler is separately activated.';
 const same = (a: Reminder, b: Reminder) => a.name === b.name && a.trigger === b.trigger && a.days === b.days && a.enabled === b.enabled && a.subject === b.subject && a.body === b.body;
 
@@ -185,6 +186,7 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
                 </div>
               </div>
               <p className="text-xs text-muted-foreground">Sample values: first name “{SAMPLE.first_name}”, broker “{SAMPLE.broker_name}”. Every email also carries the standard unsubscribe footer.</p>
+              <p className="rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground" data-testid="ffr-sender-note">{REMINDER_SENDER_NOTE}</p>
             </div>
 
             <div className="ff-card p-5 space-y-3" data-testid="ffr-test">

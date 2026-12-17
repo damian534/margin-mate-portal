@@ -40,6 +40,7 @@ export function ReportsTab({ leads, leadSources, getReferrerName, onLeadUpdated 
   const { effectiveBrokerId, isPreviewMode, role, isPlatformOwner } = useAuth();
   const { members } = useTeamMembers();
   const canPick = !isPreviewMode && (role === 'super_admin' || isPlatformOwner);
+  const canEditTargets = role === 'broker' || role === 'super_admin' || isPlatformOwner;
   const brokers = useMemo(() => members.filter(m => m.role !== 'broker_staff'), [members]);
   const asked = params.get('broker');
   const brokerId = canPick && asked && brokers.some(b => b.user_id === asked) ? asked : effectiveBrokerId;
@@ -107,7 +108,7 @@ export function ReportsTab({ leads, leadSources, getReferrerName, onLeadUpdated 
         })}
       </div>
 
-      <ReportTargets leads={shown} rows={wb.rows} settlementTargets={wb.targets} targets={rt.targets} quarters={quartersOf(period)} fyLabel={fy} today={today} loading={wb.isLoading || rt.isLoading}
+      <ReportTargets leads={shown} rows={wb.rows} settlementTargets={wb.targets} targets={rt.targets} quarters={quartersOf(period)} fyLabel={fy} today={today} loading={wb.isLoading || rt.isLoading} editable={canEditTargets}
         settlementsHref={own && !isPreviewMode ? '/admin/settlements?view=targets' : null} onChange={rt.change} onSettlementChange={wb.changeTarget} />
 
       <ReportCharts trend={trend} fyLabel={fy} />

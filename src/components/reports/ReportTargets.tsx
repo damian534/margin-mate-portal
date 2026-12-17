@@ -80,7 +80,7 @@ function TargetMeasure({ m, quarter, big, editable }: { m: Measure; quarter: Qua
 
 export interface ReportTargetsProps {
   leads: ReportLead[]; rows: WbRow[]; settlementTargets: WbTarget[]; targets: ReportTarget[]; quarters: Quarter[]; fyLabel: string; today: string;
-  /** False for someone who may only look (the saves would be refused). */
+  /** False for staff who may read, but not save, lead and lodgement targets. Settlement targets stay editable. */
   editable?: boolean; settlementsHref?: string | null; loading?: boolean;
   onChange: (metric: TargetMetric, quarter: Quarter, amount: number | null) => Promise<boolean>;
   /** The Settlements quarterly-target save itself, so the settlement target here and there is one and the same. */
@@ -109,13 +109,14 @@ export function ReportTargets({ leads, rows, settlementTargets, targets, quarter
       <div><p className="ff-eyebrow">Q{quarters.indexOf(q) + 1} · {fyLabel}</p><p className={`ff-head font-bold leading-tight ${big ? 'text-xl' : 'text-base'}`}>{q.label}</p></div>
       {q.from === now.from && <span className={`${FF.chip} ${FF.red}`} data-testid="rt-current">Current quarter</span>}
     </div>
-    <div className={big ? 'grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4' : 'divide-y divide-border'}>{measures(q).map(m => <TargetMeasure key={m.id} m={m} quarter={q} big={big} editable={editable} />)}</div>
+    <div className={big ? 'grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4' : 'divide-y divide-border'}>{measures(q).map(m => <TargetMeasure key={m.id} m={m} quarter={q} big={big} editable={m.id === 'settlements' || editable} />)}</div>
   </section>;
   return <section className="space-y-3" data-testid="report-targets" aria-label="Targets">
     <div className="flex flex-wrap items-end justify-between gap-2">
       <div>
         <h2 className="ff-head text-lg font-bold">Targets — {fyLabel}</h2>
         <p className={FF.pageLead}>By quarter. Leads and lodgements count what came in and what was lodged in the quarter. The settlement target is the same one as in Settlements: its percentage counts settled plus pipeline, and its pace counts settled only.</p>
+        {!editable && <p className="mt-1 text-xs font-medium text-muted-foreground" data-testid="rt-read-only">Lead and lodgement targets are read-only for staff. Settlement targets can still be edited.</p>}
       </div>
       {settlementsHref && <Button asChild variant="outline" size="sm" className="h-9"><Link to={settlementsHref}>Settlements targets<ArrowRight className="ml-1.5 h-3.5 w-3.5" aria-hidden /></Link></Button>}
     </div>

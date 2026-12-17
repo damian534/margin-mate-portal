@@ -80,8 +80,15 @@ describe('Reports targets', () => {
     await waitFor(() => expect(onSettlementChange).toHaveBeenCalledWith(expect.objectContaining({ year: 2026, startMonth: 10 }), 26_000_000));
     expect(onChange).not.toHaveBeenCalled();
   });
-  it('offers no set or edit buttons to someone who may only look', () => {
-    render(<MemoryRouter><ReportTargets leads={leads} rows={rows} settlementTargets={settlementTargets} targets={[]} quarters={fyQuarters(2027)} fyLabel="FY27" today={TODAY} editable={false} onChange={onChange} onSettlementChange={onSettlementChange} /></MemoryRouter>);
-    expect(screen.queryByTestId('rt-set')).toBeNull(); expect(screen.queryByTestId('rt-edit')).toBeNull();
+  it('gives staff read-only lead and lodgement targets but keeps settlement editing', () => {
+    render(<MemoryRouter><ReportTargets leads={leads} rows={rows} settlementTargets={settlementTargets} targets={[{ metric: 'leads', target_year: 2026, target_month: 10, target_amount: 92 }]} quarters={fyQuarters(2027)} fyLabel="FY27" today={TODAY} editable={false} onChange={onChange} onSettlementChange={onSettlementChange} /></MemoryRouter>);
+    expect(screen.getByTestId('rt-read-only').textContent).toBe('Lead and lodgement targets are read-only for staff. Settlement targets can still be edited.');
+    for (const id of ['leads', 'lodgements', 'lodgement_value']) {
+      expect(measure(id).queryByTestId('rt-set')).toBeNull();
+      expect(measure(id).queryByTestId('rt-edit')).toBeNull();
+      expect(measure(id).queryByTestId('rt-clear')).toBeNull();
+    }
+    expect(measure('settlements').getByTestId('rt-edit')).toBeTruthy();
+    expect(measure('settlements').getByTestId('rt-clear')).toBeTruthy();
   });
 });

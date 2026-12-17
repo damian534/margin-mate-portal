@@ -7,7 +7,7 @@ vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'u1', email: '
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {} }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
-import { FactFindRemindersSettings, REMINDERS_BANNER } from '@/components/FactFindRemindersSettings';
+import { FactFindRemindersSettings, REMINDERS_BANNER, REMINDER_SENDER_NOTE } from '@/components/FactFindRemindersSettings';
 import { defaultReminders, type Reminder } from '@/lib/factFindRemindersApi';
 import { DEFAULT_REMINDERS } from '../../supabase/functions/_shared/factFindReminders';
 
@@ -40,6 +40,8 @@ describe('Fact Find Reminders settings', () => {
   it('previews with sample names and the link as a button, never as an address', async () => {
     show(); await ready();
     expect(screen.getByTestId('ffr-preview-subject').textContent).toBe('A quick nudge to get started, Damian');
+    expect(screen.getByTestId('ffr-sender-note').textContent).toBe(REMINDER_SENDER_NOTE);
+    expect(REMINDER_SENDER_NOTE).toBe('Fact-find emails send from Margin Connect <noreply@connect.margin.com.au>. This differs from the Branding default sender (Margin Finance <noreply@margin.com.au>) used for other automated emails.');
     const body = screen.getByTestId('ffr-preview-body').textContent!;
     expect(body).toContain('Hi Damian,'); expect(body).toContain('Damian Medici'); expect(body).toContain('Continue your fact find');
     expect(body).not.toContain('http'); expect(body).not.toContain('{{');
