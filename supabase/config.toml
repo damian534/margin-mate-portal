@@ -53,3 +53,9 @@ verify_jwt = false
 
 [functions.workflow-builder]
 verify_jwt = false
+
+[functions.verify-phone-start]
+verify_jwt = false
+
+[functions.verify-phone-check]
+verify_jwt = false

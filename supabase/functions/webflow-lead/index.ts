@@ -3,8 +3,9 @@ import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
 import {
   ACQUIRE_SOURCE, authorisedKey, enquiryConsent, escapeLike, isSubmissionDuplicate, leadCapiInput, mapWebflowLead, mergeRepeatSubmission,
-  pickAcquireLead, repeatSubmissionNote, submissionRecorded,
+  phoneVerificationToken, pickAcquireLead, repeatSubmissionNote, submissionRecorded,
 } from "./mapping.ts";
+import { normaliseAuMobile, phoneVerifyEnforced, tokenSecret, verifyVerificationToken } from "../_shared/phoneVerify.ts";
 import { emailOptedOut } from "../_shared/workflowEmail.ts";
 import { sendMetaCapiEvent } from "../_shared/metaCapi.ts";
 
@@ -40,6 +41,22 @@ Deno.serve(async req => {
   const parsed = SubmissionSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return json({ error: "Invalid Webflow form submission" }, 400);
 
+  // SMS code verification of the mobile. Without a token nothing here runs, and a problem never blocks the enquiry unless enforcement is on.
+  const token = phoneVerificationToken(parsed.data.payload.data);
+  let phoneVerified = false;
+  if (token) {
+    try {
+      phoneVerified = await verifyVerificationToken(token, normaliseAuMobile(parsed.data.payload.data.Phone), await tokenSecret(), Date.now());
+    } catch {
+      console.error("Webflow lead phone verification check failed");
+    }
+  }
+  if (!phoneVerified && phoneVerifyEnforced()) {
+    // 200 so Webflow does not retry: no lead, no Meta event.
+    console.log("Webflow submission ignored: phone not verified");
+    return json({ ok: true, ignored: "phone_not_verified" });
+  }
+
   try {
     const url = Deno.env.get("SUPABASE_URL");
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -54,7 +71,7 @@ Deno.serve(async req => {
     if (original.error || merged.error) return json({ error: "Could not check submission" }, 500);
     if (original.data?.length || merged.data?.length) return json({ ok: true });
 
-    const lead = mapWebflowLead(parsed.data, DEFAULT_BROKER_ID);
+    const lead = mapWebflowLead(parsed.data, DEFAULT_BROKER_ID, phoneVerified);
     const reportLead = async () => {
       // Every genuine submission is reported to Meta; a reporting problem never changes the response.
       try {

@@ -29,6 +29,15 @@ export function isTrackingField(name: string): boolean {
   return (UTM_KEYS as readonly string[]).includes(key) || key in META_KEYS;
 }
 
+/** Hidden form field carrying the signed proof that the mobile number passed its SMS code check. */
+export const PHONE_TOKEN_FIELD = "phone_verification_token";
+export const PHONE_VERIFIED = { verified: true, method: "sms_otp" } as const;
+
+export function phoneVerificationToken(data: Record<string, string>): string {
+  for (const [name, value] of Object.entries(data)) if (trackingKey(name) === PHONE_TOKEN_FIELD && value?.trim()) return value.trim();
+  return "";
+}
+
 /** Hidden attribution fields from the form: trimmed, capped, empty ones ignored. */
 export function trackingFields(data: Record<string, string>) {
   const found: Record<string, string> = {};
@@ -44,12 +53,12 @@ export function trackingFields(data: Record<string, string>) {
   return { utm, metaTracking };
 }
 
-export function mapWebflowLead(submission: WebflowSubmission, brokerId: string) {
+export function mapWebflowLead(submission: WebflowSubmission, brokerId: string, phoneVerified = false) {
   const { payload } = submission;
   const field = (name: string) => payload.data[name]?.trim() || "";
   const { utm, metaTracking } = trackingFields(payload.data);
   const answers = Object.entries(payload.data)
-    .filter(([name]) => !["First Name", "Last Name", "Email", "Phone"].includes(name) && !isTrackingField(name))
+    .filter(([name]) => !["First Name", "Last Name", "Email", "Phone"].includes(name) && !isTrackingField(name) && trackingKey(name) !== PHONE_TOKEN_FIELD)
     .map(([question, answer]) => ({ question, answer: answer.trim() }));
   return {
     first_name: field("First Name") || "Unknown",
@@ -74,11 +83,13 @@ export function mapWebflowLead(submission: WebflowSubmission, brokerId: string) 
       form_answers: answers,
       ...(Object.keys(utm).length ? { utm } : {}),
       ...(Object.keys(metaTracking).length ? { meta_tracking: metaTracking } : {}),
+      ...(phoneVerified ? { phone_verification: PHONE_VERIFIED } : {}),
     } as {
       webflow: { form_name: string; submission_id: string; submitted_at: string };
       form_answers: typeof answers;
       utm?: Record<string, string>;
       meta_tracking?: { fbp?: string; fbc?: string; lead_event_id?: string };
+      phone_verification?: typeof PHONE_VERIFIED;
     },
   };
 }
@@ -189,6 +200,9 @@ export function mergeRepeatSubmission(existing: ExistingLead, incoming: ReturnTy
   if (filled(next.utm)) metadata.utm = next.utm;
   if (filled(next.meta_tracking)) metadata.meta_tracking = next.meta_tracking;
   metadata.form_answers = mergeAnswers(base.form_answers, next.form_answers);
+  // The verified flag belongs to the number: a repeat that brings a number replaces it, one without a number keeps it.
+  if (next.phone_verification) metadata.phone_verification = next.phone_verification;
+  else if (incoming.phone) delete metadata.phone_verification;
   metadata.submission_history = [...historyOf(base), {
     submitted_at: next.webflow.submitted_at, submission_id: next.webflow.submission_id, form_name: next.webflow.form_name,
     utm, lead_event_id: next.meta_tracking?.lead_event_id ?? null,
