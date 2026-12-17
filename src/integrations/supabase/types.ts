@@ -1635,6 +1635,58 @@ export type Database = {
           },
         ]
       }
+      fact_find_reminders: {
+        Row: {
+          body: string
+          broker_id: string
+          channel: string
+          created_at: string
+          delay_days: number
+          display_order: number
+          enabled: boolean
+          id: string
+          name: string
+          reminder_key: string
+          subject: string
+          trigger_type: string
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          body: string
+          broker_id: string
+          channel?: string
+          created_at?: string
+          delay_days: number
+          display_order?: number
+          enabled?: boolean
+          id?: string
+          name: string
+          reminder_key: string
+          subject: string
+          trigger_type: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          body?: string
+          broker_id?: string
+          channel?: string
+          created_at?: string
+          delay_days?: number
+          display_order?: number
+          enabled?: boolean
+          id?: string
+          name?: string
+          reminder_key?: string
+          subject?: string
+          trigger_type?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
       fact_find_responses: {
         Row: {
           completed: boolean

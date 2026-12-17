@@ -2,6 +2,7 @@ import type { ComponentType } from 'npm:react@18.3.1'
 import { template as esignCompleted } from './esign-completed.tsx'
 import { template as factFindSigned } from './fact-find-signed.tsx'
 import { template as factFindInvitation } from './fact-find-invitation.tsx'
+import { template as factFindReminder } from './fact-find-reminder.tsx'
 
 export interface TemplateEntry {
   component: ComponentType<any>
@@ -24,4 +25,5 @@ export const TEMPLATES: Record<string, TemplateEntry> = {
   'esign-completed': esignCompleted,
   'fact-find-signed': factFindSigned,
   'fact-find-invitation': factFindInvitation,
+  'fact-find-reminder': factFindReminder,
 }

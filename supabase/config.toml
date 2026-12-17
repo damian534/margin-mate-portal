@@ -59,3 +59,6 @@ verify_jwt = false
 
 [functions.verify-phone-check]
 verify_jwt = false
+
+[functions.fact-find-reminder-test]
+verify_jwt = true

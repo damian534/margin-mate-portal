@@ -10,6 +10,7 @@ import { TaskTemplatesManagement } from '@/components/TaskTemplatesManagement';
 import { LeadSourcesManagement } from '@/components/LeadSourcesManagement';
 import { LendersManagement } from '@/components/LendersManagement';
 import { FactFindToggle } from '@/components/FactFindToggle';
+import { FactFindRemindersSettings } from '@/components/FactFindRemindersSettings';
 import { MilestoneEmailsManagement } from '@/components/MilestoneEmailsManagement';
 import { EmailSignatureSettings } from '@/components/EmailSignatureSettings';
 import { BankStatementsSettings } from '@/components/BankStatementsSettings';
@@ -22,7 +23,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import { useEffect } from 'react';
 import { FF } from '@/lib/ffLook';
-import { KeyRound, UserCog, FileText, ListChecks, Tag, Building2, ClipboardList, Mail, PenLine, Banknote, Palette, Layers, CreditCard, Webhook } from 'lucide-react';
+import { KeyRound, UserCog, FileText, ListChecks, Tag, Building2, ClipboardList, Mail, PenLine, Banknote, Palette, Layers, CreditCard, Webhook, BellRing } from 'lucide-react';
 
 export default function AdminSettings() {
   const { isPreviewMode, role, isPlatformOwner } = useAuth();
@@ -52,6 +53,7 @@ export default function AdminSettings() {
     { value: 'lead-sources', label: 'Lead Sources', icon: Tag },
     { value: 'lenders', label: 'Lenders', icon: Building2 },
     { value: 'fact-find', label: 'Fact Find', icon: ClipboardList },
+    { value: 'fact-find-reminders', label: 'Fact Find Reminders', icon: BellRing },
     ...(role !== 'broker_staff'
       ? [{ value: 'milestone-emails', label: 'Milestone Emails', icon: Mail }]
       : []),
@@ -106,6 +108,7 @@ export default function AdminSettings() {
         {activeSection === 'lead-sources' && <LeadSourcesManagement />}
         {activeSection === 'lenders' && <LendersManagement />}
         {activeSection === 'fact-find' && <FactFindToggle />}
+        {activeSection === 'fact-find-reminders' && <FactFindRemindersSettings />}
         {activeSection === 'milestone-emails' && role !== 'broker_staff' && <MilestoneEmailsManagement />}
         {activeSection === 'signature' && <EmailSignatureSettings />}
         {activeSection === 'bank-statements' && <BankStatementsSettings />}
