@@ -25,15 +25,15 @@ const count = (n: number, one: string) => `${n} working ${one}${n === 1 ? '' : '
 export const closeOffPoints = (p: CloseOffPreview) => [
   `Confirming emails ${p.name} at ${p.to} with the saved “Close-off final” wording shown below.`,
   `It cancels their personal links (fact-find and document portal links): ${count(p.links, 'fact-find link')} and ${count(p.portalLinks, 'document portal link')} stop working.`,
-  `It moves the file${p.stageLabel ? ` from Onboarding (${p.stageLabel})` : ''} to the Lost board with the reason “${CLOSE_OFF_REASON}”, recorded on the timeline with your name and the time.`,
-  'Nothing is deleted: the contact, deal, fact find, documents, notes, tasks and timeline are all kept, and the file can be reopened from the Lost board.',
+  `It moves the file${p.stageLabel ? (p.onboarding === false ? ` from ${p.stageLabel}` : ` from Onboarding (${p.stageLabel})`) : ''} to the Lost board with the reason “${CLOSE_OFF_REASON}”, recorded on the timeline with your name and the time.`,
+  'Nothing is deleted: the contact, deal, fact find, documents, notes, tasks and timeline are all kept, and the file can be reopened from the Lost board.' + (p.onboarding === false ? ` Reopening returns it to Onboarding (Pending Fact Find), not ${p.stageLabel ?? 'the stage it is in now'} — move it back by hand if needed.` : ''),
   'The email is sent first. If it cannot be sent, the file stays open and nothing changes.',
   CLOSE_OFF_SAFEGUARD,
 ];
 /** Sample mode: the default wording with made-up details. Nothing is read or called. */
 export function sampleCloseOffPreview(target: CloseTarget): PreviewResult {
   const email = renderCloseOff(defaultWording(), { first_name: target.name.split(' ')[0] || 'there', broker_name: 'Sample Broker' });
-  return email.ok === false ? { ok: false, error: email.error } : { ok: true, preview: { name: target.name, to: 'sample.client@example.com', ...reminderSender('broker', { name: 'Sample Broker', email: 'sample.broker@margin.com.au' }), subject: email.subject, body: email.body, stageLabel: target.stageLabel ?? null, links: target.links ?? 0, portalLinks: 0 } };
+  return email.ok === false ? { ok: false, error: email.error } : { ok: true, preview: { name: target.name, to: 'sample.client@example.com', ...reminderSender('broker', { name: 'Sample Broker', email: 'sample.broker@margin.com.au' }), subject: email.subject, body: email.body, stageLabel: target.stageLabel ?? null, onboarding: target.onboarding !== false, links: target.links ?? 0, portalLinks: 0 } };
 }
 
 /** "Send close-off email and close file" — emails the client, then closes the file. Sits beside Close file, never looks like delete. */

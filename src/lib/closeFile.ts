@@ -45,6 +45,7 @@ export const withLinksRevoked = (find: FactFindRow, at: string): FactFindRow => 
 
 export interface CloseTarget {
   lead: CloseLead; /** The client's name as the screen shows it. */ name: string; /** The Onboarding stage it sits in now. */ stageLabel?: string | null;
+  /** False when the file is open but not on the Onboarding board (close-off only). */ onboarding?: boolean;
   /** Whether the deal has a fact find; unknown where the screen does not load it. */ hasFactFind?: boolean | null; /** Links that still work; unknown where the screen does not load them. */ links?: number | null;
 }
 export interface ReopenTarget { lead: CloseLead; name: string; stage: StageName & { known: boolean } }
@@ -82,6 +83,11 @@ export function reopenWording(target: ReopenTarget) {
     action: 'Reopen and move to Onboarding',
   };
 }
+
+/** The manual close-off (email, then close) is for any open file. It must not run on one already on the Lost board, or on a settled loan. */
+export const closeOffAllowed = (board: string | null | undefined) => !!board && board !== 'lost' && board !== 'settled';
+/** Why the close-off is not offered, for the boards where it is not. */
+export const closeOffBlockedReason = (board: string | null | undefined) => board === 'lost' ? 'This file is already closed and on the Lost board.' : board === 'settled' ? 'This loan has settled, so the file cannot be closed off.' : null;
 
 export interface CloseApi { close: (leadId: string, reason: string | null) => Promise<CloseEntry>; reopen: (leadId: string) => Promise<CloseEntry> }
 export type CloseOutcome = { ok: true; entry: CloseEntry } | { ok: false; error: string };

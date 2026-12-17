@@ -16,7 +16,7 @@ import { StagePanel, saveStage } from '@/components/standalone-fact-find/FactFin
 import { useDeleteChoice } from '@/components/standalone-fact-find/DeleteChoice';
 import { CloseFileButton, ReopenFileButton, useCloseFile } from '@/components/CloseFile';
 import { CloseOffButton, useCloseOff } from '@/components/CloseOff';
-import { activeLinkCount, applyEntry, entryText, lastClose, prettyStage, reopenStage, withLinksRevoked, type CloseEntry, type CloseLead, type CloseTarget } from '@/lib/closeFile';
+import { activeLinkCount, applyEntry, closeOffAllowed, entryText, lastClose, prettyStage, reopenStage, withLinksRevoked, type CloseEntry, type CloseLead, type CloseTarget } from '@/lib/closeFile';
 import { getDealDashboard, getStatusDashboard, stageDashboard } from '@/lib/crmDashboardGroups';
 import { useLeadStatuses } from '@/hooks/useLeadStatuses';
 import { useWipStatuses } from '@/hooks/useWipStatuses';
@@ -112,7 +112,7 @@ export default function FactFind() {
   const closeFile = useCloseFile({ sample: isPreviewMode, lostStatus, onChanged: onFileChanged });
   // Manual close-off: emails the client the saved Close-off final wording, then closes the file the same way.
   const closeOff = useCloseOff({ sample: isPreviewMode, lostStatus, onChanged: onFileChanged });
-  const closeTarget = (find: FactFindRow): CloseTarget => ({ lead: dealOf(find), name: findName(find), stageLabel: wipStatuses.find(s => s.name === find.leads?.wip_status)?.label ?? (find.leads?.wip_status ? prettyStage(find.leads.wip_status) : null), hasFactFind: true, links: activeLinkCount(find) });
+  const closeTarget = (find: FactFindRow): CloseTarget => ({ lead: dealOf(find), name: findName(find), stageLabel: wipStatuses.find(s => s.name === find.leads?.wip_status)?.label ?? (find.leads?.wip_status ? prettyStage(find.leads.wip_status) : find.leads?.status ? (statuses.find(s => s.name === find.leads!.status)?.label ?? prettyStage(find.leads.status)) : null), hasFactFind: true, links: activeLinkCount(find) });
   const fileBoard = current?.leads?.status ? getDealDashboard(dealOf(current), statuses, wipStatuses) : null; const closed = current ? lastClose(current.leads) : null;
 
   // The merged Onboarding board replaced the separate Fact Finds list.
@@ -151,6 +151,11 @@ export default function FactFind() {
           <CloseFileButton name={findName(current)} disabled={busy || closeFile.busy || closeOff.busy} className="h-11 sm:h-10" onClick={() => closeFile.askClose(closeTarget(current))} />
           <p className="text-sm text-muted-foreground border-t pt-3" data-testid="close-off-help"><span className="font-semibold text-foreground">Or send the close-off email first.</span> Emails the client the saved “Close-off final” wording from Settings › Reminders, then closes the file with the reason “Closed off, no response”. You see the email and confirm before anything is sent, and it works whether that reminder is On or Off.</p>
           <CloseOffButton name={findName(current)} disabled={busy || closeFile.busy || closeOff.busy} className="h-11 sm:h-10" onClick={() => closeOff.ask(closeTarget(current))} />
+        </section>}
+        {fileBoard !== 'onboarding' && closeOffAllowed(fileBoard) && <section className="ff-card p-5 space-y-3" aria-label="Close off file" data-testid="file-section">
+          <h2 className="text-lg font-semibold">Close off file</h2>
+          <p className="text-sm text-muted-foreground" data-testid="close-off-help">Emails the client the saved “Close-off final” wording from Settings › Reminders, then moves the file to the Lost board with the reason “Closed off, no response” and cancels their personal links. Nothing is deleted. You see the email and confirm before anything is sent.</p>
+          <CloseOffButton name={findName(current)} disabled={busy || closeFile.busy || closeOff.busy} className="h-11 sm:h-10" onClick={() => closeOff.ask({ ...closeTarget(current), onboarding: false })} />
         </section>}
         {fileBoard === 'lost' && <section className="ff-card p-5 space-y-3" aria-label="Reopen file" data-testid="file-section">
           <h2 className="text-lg font-semibold">Reopen file</h2>

@@ -7,10 +7,10 @@ import { DEFAULT_REMINDERS, FINAL_KEY, fill, subjectLine, unfilled, type Values 
 export const CLOSE_OFF_REASON = 'Closed off, no response';
 export const CLOSE_OFF_SAFEGUARD = 'This is a manual action for this deal only. It works whether the “Close-off final” reminder in Settings is On or Off — this confirmation is the safeguard.';
 export interface CloseOffDeal { id: string; name: string; firstName: string; email: string | null; brokerId: string | null; /** How many times this file has been closed before. */ closedBefore: number }
-export interface CloseOffCheck { stage_label: string | null; links_active: number; portal_links_active: number }
+export interface CloseOffCheck { stage_label: string | null; links_active: number; portal_links_active: number; /** False when the file is open but not on the Onboarding board. */ onboarding?: boolean }
 export interface CloseOffWording { subject: string; body: string }
 export interface CloseOffEmail { to: string; subject: string; body: string }
-export interface CloseOffPreview extends CloseOffEmail { name: string; stageLabel: string | null; links: number; portalLinks: number; /** Exactly what the client will see as the sender. */ from: string; /** Where the client's reply goes. */ replyTo: string | null }
+export interface CloseOffPreview extends CloseOffEmail { name: string; stageLabel: string | null; links: number; portalLinks: number; /** False when the file is not on the Onboarding board: reopening then returns it to Onboarding, not this stage. */ onboarding?: boolean; /** Exactly what the client will see as the sender. */ from: string; /** Where the client's reply goes. */ replyTo: string | null }
 export interface CloseOffDeps {
   /** The deal as the signed-in person may read it; null when they have no access. */
   deal: (leadId: string) => Promise<CloseOffDeal | null>;
@@ -58,7 +58,7 @@ export async function previewCloseOff(deps: Pick<CloseOffDeps, 'deal' | 'check' 
     const email = renderCloseOff(wording, values);
     if (email.ok === false) return { ok: false, error: email.error };
     const sender = await deps.sender(deal.brokerId);
-    return { ok: true, preview: { name: deal.name, to, from: sender.from, replyTo: sender.replyTo, subject: email.subject, body: email.body, stageLabel: check.stage_label ?? null, links: check.links_active ?? 0, portalLinks: check.portal_links_active ?? 0 } };
+    return { ok: true, preview: { name: deal.name, to, from: sender.from, replyTo: sender.replyTo, subject: email.subject, body: email.body, stageLabel: check.stage_label ?? null, onboarding: check.onboarding !== false, links: check.links_active ?? 0, portalLinks: check.portal_links_active ?? 0 } };
   } catch (error) { return { ok: false, error: reason(error, 'The close-off email could not be prepared. Please try again.') }; }
 }
 

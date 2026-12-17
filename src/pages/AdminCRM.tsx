@@ -10,7 +10,7 @@ import { sampleLeads, sampleLeadTasks, sampleOnboardingLeads, sampleStageLeads, 
 import { OnboardingBoard } from '@/components/OnboardingBoard';
 import { CloseFileButton, ReopenFileButton, useCloseFile } from '@/components/CloseFile';
 import { CloseOffButton, useCloseOff } from '@/components/CloseOff';
-import { activeLinkCount, applyEntry, lastClose, prettyStage, reopenStage, type CloseEntry } from '@/lib/closeFile';
+import { activeLinkCount, applyEntry, closeOffAllowed, lastClose, prettyStage, reopenStage, type CloseEntry } from '@/lib/closeFile';
 import { deleteLeadRecords } from '@/lib/deleteLead';
 import { AppHeader } from '@/components/AppHeader';
 import { AppSideNav } from '@/components/AppSideNav';
@@ -275,7 +275,7 @@ export default function AdminCRM() {
   const closeFile = useCloseFile({ sample: isPreviewMode, lostStatus, onChanged: onFileChanged });
   // Manual close-off: emails the client the saved Close-off final wording, then closes the file the same way.
   const closeOff = useCloseOff({ sample: isPreviewMode, lostStatus, onChanged: onFileChanged });
-  const closeTarget = (l: Lead, find?: Parameters<typeof activeLinkCount>[0] | undefined, known = false) => ({ lead: l, name: fileName(l), stageLabel: wipStatuses.find(s => s.name === l.wip_status)?.label ?? (l.wip_status ? prettyStage(l.wip_status) : null), hasFactFind: known ? !!find : null, links: known ? activeLinkCount(find) : null });
+  const closeTarget = (l: Lead, find?: Parameters<typeof activeLinkCount>[0] | undefined, known = false) => ({ lead: l, name: fileName(l), stageLabel: wipStatuses.find(s => s.name === l.wip_status)?.label ?? (l.wip_status ? prettyStage(l.wip_status) : statuses.find(s => s.name === l.status)?.label ?? prettyStage(l.status)), onboarding: getDealDashboard(l, statuses, wipStatuses) === 'onboarding', hasFactFind: known ? !!find : null, links: known ? activeLinkCount(find) : null });
   const askCloseFile = (l: Lead, find?: Parameters<typeof activeLinkCount>[0] | undefined, known = false) => closeFile.askClose(closeTarget(l, find, known));
   const askReopenFile = (l: Lead) => closeFile.askReopen({ lead: l, name: fileName(l), stage: reopenStage(l, onboardingStages, onOnboarding) });
   const wipOnLeads = wipStatuses.filter(s => getStatusDashboard(s.name, wipStatuses, 'wip') === 'leads');
@@ -1332,15 +1332,21 @@ export default function AdminCRM() {
           setLeadTasks(current => replaceLeadTasks(current, leadId, savedTasks));
         }}
         fileAction={selectedLead ? (() => {
-          const board = getDealDashboard(selectedLead, statuses, wipStatuses); const closed = lastClose(selectedLead);
+          // The stage comes from the saved list, so a stage changed while the file is open is used straight away.
+          const saved = leads.find(l => l.id === selectedLead.id);
+          const fileLead: Lead = saved ? { ...selectedLead, status: saved.status, wip_status: saved.wip_status, close_history: saved.close_history } : selectedLead;
+          const board = getDealDashboard(fileLead, statuses, wipStatuses); const closed = lastClose(fileLead);
           if (board === 'onboarding') return <section className="ff-card p-4 flex flex-wrap items-center justify-between gap-3" aria-label="Close file" data-testid="deal-file-action">
             <p className="text-sm text-muted-foreground min-w-0 flex-1"><span className="font-semibold text-foreground">Close file.</span> Moves this deal to the Lost board and cancels the client’s fact-find link. Nothing is deleted and nothing is sent.</p>
-            <CloseFileButton name={fileName(selectedLead)} disabled={closeFile.busy || closeOff.busy} className="h-10" onClick={() => askCloseFile(selectedLead)} />
+            <CloseFileButton name={fileName(fileLead)} disabled={closeFile.busy || closeOff.busy} className="h-10" onClick={() => askCloseFile(fileLead)} />
             <p className="text-sm text-muted-foreground basis-full border-t pt-3" data-testid="deal-close-off-help"><span className="font-semibold text-foreground">Or send the close-off email first.</span> Emails the client the saved “Close-off final” wording, then closes the file with the reason “Closed off, no response”. You see the email and confirm before anything is sent.</p>
-            <CloseOffButton name={fileName(selectedLead)} disabled={closeFile.busy || closeOff.busy} className="h-10" onClick={() => closeOff.ask(closeTarget(selectedLead))} /></section>;
+            <CloseOffButton name={fileName(fileLead)} disabled={closeFile.busy || closeOff.busy} className="h-10" onClick={() => closeOff.ask(closeTarget(fileLead))} /></section>;
           if (board === 'lost') return <section className="ff-card p-4 flex flex-wrap items-center justify-between gap-3" aria-label="Reopen file" data-testid="deal-file-action">
-            <p className="text-sm text-muted-foreground min-w-0 flex-1"><span className="font-semibold text-foreground">{closed ? 'File closed.' : 'On the Lost board.'}</span> {closed ? `${closed.by_name ? `Closed by ${closed.by_name}` : 'Closed'} on ${new Date(closed.at).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}${closed.reason ? ` — ${closed.reason}` : ' — no reason given'}. ` : ''}Reopening moves it back to Onboarding ({reopenStage(selectedLead, onboardingStages, onOnboarding).label}); nothing is sent.</p>
-            <ReopenFileButton name={fileName(selectedLead)} disabled={closeFile.busy} className="h-10" onClick={() => askReopenFile(selectedLead)} /></section>;
+            <p className="text-sm text-muted-foreground min-w-0 flex-1"><span className="font-semibold text-foreground">{closed ? 'File closed.' : 'On the Lost board.'}</span> {closed ? `${closed.by_name ? `Closed by ${closed.by_name}` : 'Closed'} on ${new Date(closed.at).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}${closed.reason ? ` — ${closed.reason}` : ' — no reason given'}. ` : ''}Reopening moves it back to Onboarding ({reopenStage(fileLead, onboardingStages, onOnboarding).label}); nothing is sent.</p>
+            <ReopenFileButton name={fileName(fileLead)} disabled={closeFile.busy} className="h-10" onClick={() => askReopenFile(fileLead)} /></section>;
+          if (closeOffAllowed(board)) return <section className="ff-card p-4 flex flex-wrap items-center justify-between gap-3" aria-label="Close off file" data-testid="deal-file-action">
+            <p className="text-sm text-muted-foreground min-w-0 flex-1" data-testid="deal-close-off-help"><span className="font-semibold text-foreground">Close off this file.</span> Emails the client the saved “Close-off final” wording, then moves the file to the Lost board with the reason “Closed off, no response” and cancels their personal links. Nothing is deleted. You see the email and confirm before anything is sent.</p>
+            <CloseOffButton name={fileName(fileLead)} disabled={closeFile.busy || closeOff.busy} className="h-10" onClick={() => closeOff.ask(closeTarget(fileLead))} /></section>;
           return null;
         })() : null}
       />

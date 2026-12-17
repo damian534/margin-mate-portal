@@ -2,7 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { CLOSE_OFF_REASON, closeOffKey, defaultWording, previewCloseOff, renderCloseOff, runCloseOff, type CloseOffDeps, type CloseOffEmail } from '../../supabase/functions/_shared/closeOff';
-import { entryText } from '@/lib/closeFile';
+import { closeOffAllowed, closeOffBlockedReason, entryText } from '@/lib/closeFile';
+import { closeOffPoints } from '@/components/CloseOff';
 
 // A made-up file held in memory. `close` does what the database step does: cancel links, move to Lost, write the
 // timeline — and removes nothing.
@@ -124,5 +125,33 @@ describe('manual close-off: wiring', () => {
     expect(sql).toContain('UPDATE public.client_portal_tokens t SET is_active = false'); expect(sql).toContain('SET revoked_at = _now');
     expect(sql).toContain("personal fact-find link(s) cancelled. Everything on the file was kept and nothing was sent to the client.");
     expect(sql).toContain('REVOKE ALL ON FUNCTION public._deal_close_to_lost(uuid, text, jsonb, boolean) FROM PUBLIC, anon, authenticated;');
+  });
+});
+
+describe('manual close-off: which files it is offered on', () => {
+  it('every open file — Leads, Onboarding, WIP, Pre-approved, Parked — and never a closed or settled one', () => {
+    for (const board of ['leads', 'onboarding', 'wip', 'preapproved', 'parked']) { expect(closeOffAllowed(board)).toBe(true); expect(closeOffBlockedReason(board)).toBeNull(); }
+    expect(closeOffAllowed('lost')).toBe(false); expect(closeOffAllowed('settled')).toBe(false); expect(closeOffAllowed(null)).toBe(false);
+    expect(closeOffBlockedReason('lost')).toBe('This file is already closed and on the Lost board.'); expect(closeOffBlockedReason('settled')).toBe('This loan has settled, so the file cannot be closed off.');
+  });
+  it('a file outside Onboarding is previewed with its own stage and told where reopening puts it', async () => {
+    deps.check.mockResolvedValueOnce({ stage_label: 'New', onboarding: false, links_active: 1, portal_links_active: 0 });
+    const result = await previewCloseOff(deps, 'lead-1'); if (result.ok === false) throw new Error(result.error);
+    expect(result.preview).toEqual(expect.objectContaining({ stageLabel: 'New', onboarding: false }));
+    const points = closeOffPoints(result.preview);
+    expect(points[2]).toBe('It moves the file from New to the Lost board with the reason “Closed off, no response”, recorded on the timeline with your name and the time.');
+    expect(points[3]).toContain('Reopening returns it to Onboarding (Pending Fact Find), not New');
+  });
+  it('the saved step allows any open file for the close-off only, and keeps plain Close file Onboarding-only', () => {
+    const sql = readFileSync('drizzle/migrations/0046_close_off_any_open_deal.sql', 'utf8');
+    expect(sql).toContain("_close_off boolean := _email IS NOT NULL;");
+    expect(sql).toContain("RAISE EXCEPTION 'This file is already closed or settled, so a close-off email cannot be sent for it.'");
+    expect(sql).toContain("ELSIF NOT _onboarding"); expect(sql).toContain("RAISE EXCEPTION 'This deal is not on the Onboarding board.'");
+    expect(sql).toContain("SELECT public._deal_close_to_lost(_lead_id, NULL, '{}'::jsonb, true);");
+    expect(sql).toContain('REVOKE ALL ON FUNCTION public._deal_close_to_lost(uuid, text, jsonb, boolean) FROM PUBLIC, anon, authenticated;');
+    expect(sql).not.toMatch(/\bDELETE\b|\bDROP\b|\bTRUNCATE\b|cron\./i);
+    const page = readFileSync('src/pages/AdminCRM.tsx', 'utf8'); const sheet = readFileSync('src/components/LeadDetailSheet.tsx', 'utf8');
+    expect(page).toContain('if (closeOffAllowed(board)) return <section'); // Shown in the short lead panel and at the bottom of the full file.
+    expect(sheet).toMatch(/<SimpleLeadCard[\s\S]{0,4000}fileAction/); expect(sheet).toMatch(/\n\s+\{fileAction\}\n/);
   });
 });
