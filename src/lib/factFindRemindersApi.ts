@@ -1,9 +1,11 @@
 import { supabase } from '@/integrations/supabase/client';
-import { DEFAULT_REMINDERS, type ReminderGroup, type ReminderTrigger } from '../../supabase/functions/_shared/factFindReminders';
+import { DEFAULT_REMINDERS, asSendAs, type ReminderGroup, type ReminderTrigger, type SendAs } from '../../supabase/functions/_shared/factFindReminders';
 
 const db = supabase as any;
 
 export interface Reminder { key: string; group: ReminderGroup; /** Close-off warning only; null for every other reminder. */ graceDays: number | null; name: string; trigger: ReminderTrigger; days: number; enabled: boolean; subject: string; body: string }
+/** The brokerage's saved “Send as” choice and the broker whose name and address the emails use. */
+export interface SenderInfo { sendAs: SendAs; brokerName: string; brokerEmail: string }
 /** The defaults, all off — what a brokerage with nothing saved yet starts from. */
 export const defaultReminders = (): Reminder[] => DEFAULT_REMINDERS.map(d => ({ key: d.key, group: d.group, graceDays: d.graceDays ?? null, name: d.name, trigger: d.trigger, days: d.days, enabled: false, subject: d.subject, body: d.body }));
 
@@ -21,9 +23,24 @@ export const factFindRemindersApi = {
     if (saved.error) throw saved.error;
     if (!saved.data?.length) throw new Error('The reminder could not be saved');
   },
-  /** Sends the given wording to the signed-in person's own address only; the server picks the recipient. */
-  async sendTest(r: Pick<Reminder, 'key' | 'subject' | 'body' | 'graceDays'>): Promise<string> {
-    const { data, error } = await supabase.functions.invoke('fact-find-reminder-test', { body: { key: r.key, subject: r.subject, body: r.body, ...(r.graceDays != null ? { grace_days: r.graceDays } : {}) } });
+  /** Who this brokerage's client emails come from. No saved choice means Broker. */
+  async loadSender(brokerId: string): Promise<SenderInfo> {
+    const [settings, profile] = await Promise.all([
+      db.from('broker_email_settings').select('client_email_send_as').eq('broker_id', brokerId).maybeSingle(),
+      db.from('profiles').select('full_name, email').eq('user_id', brokerId).maybeSingle(),
+    ]);
+    if (settings.error) throw settings.error; if (profile.error) throw profile.error;
+    return { sendAs: asSendAs(settings.data?.client_email_send_as), brokerName: profile.data?.full_name?.trim() || '', brokerEmail: profile.data?.email?.trim() || '' };
+  },
+  /** Saves the choice for the whole brokerage; every other email setting is left as it is. */
+  async saveSendAs(brokerId: string, sendAs: SendAs): Promise<void> {
+    const saved = await db.from('broker_email_settings').upsert({ broker_id: brokerId, client_email_send_as: sendAs }, { onConflict: 'broker_id' }).select('broker_id');
+    if (saved.error) throw saved.error;
+    if (!saved.data?.length) throw new Error('The sender could not be saved');
+  },
+  /** Sends the given wording to the signed-in person's own address only; the server picks the recipient and the sender. */
+  async sendTest(r: Pick<Reminder, 'key' | 'subject' | 'body' | 'graceDays'>, brokerId?: string | null): Promise<string> {
+    const { data, error } = await supabase.functions.invoke('fact-find-reminder-test', { body: { key: r.key, subject: r.subject, body: r.body, ...(r.graceDays != null ? { grace_days: r.graceDays } : {}), ...(brokerId ? { broker_id: brokerId } : {}) } });
     if (error) {
       let message = 'The test email could not be sent. Please try again.';
       try { const detail = await (error as any).context?.json?.(); if (detail?.error) message = detail.error; } catch { /* keep the plain message */ }

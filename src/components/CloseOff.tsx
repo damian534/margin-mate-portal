@@ -5,7 +5,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { sampleCloseEntry, type CloseEntry, type CloseTarget } from '@/lib/closeFile';
-import { REMINDER_FROM } from '@/components/FactFindRemindersSettings';
+import { reminderSender } from '../../supabase/functions/_shared/factFindReminders';
 import { CLOSE_OFF_REASON, CLOSE_OFF_SAFEGUARD, defaultWording, renderCloseOff, type CloseOffEmail, type CloseOffPreview, type CloseOffResult, type PreviewResult } from '../../supabase/functions/_shared/closeOff';
 
 export interface CloseOffApi { preview: (leadId: string) => Promise<PreviewResult>; send: (leadId: string, email: CloseOffEmail) => Promise<CloseOffResult> }
@@ -33,7 +33,7 @@ export const closeOffPoints = (p: CloseOffPreview) => [
 /** Sample mode: the default wording with made-up details. Nothing is read or called. */
 export function sampleCloseOffPreview(target: CloseTarget): PreviewResult {
   const email = renderCloseOff(defaultWording(), { first_name: target.name.split(' ')[0] || 'there', broker_name: 'Sample Broker' });
-  return email.ok === false ? { ok: false, error: email.error } : { ok: true, preview: { name: target.name, to: 'sample.client@example.com', subject: email.subject, body: email.body, stageLabel: target.stageLabel ?? null, links: target.links ?? 0, portalLinks: 0 } };
+  return email.ok === false ? { ok: false, error: email.error } : { ok: true, preview: { name: target.name, to: 'sample.client@example.com', ...reminderSender('broker', { name: 'Sample Broker', email: 'sample.broker@margin.com.au' }), subject: email.subject, body: email.body, stageLabel: target.stageLabel ?? null, links: target.links ?? 0, portalLinks: 0 } };
 }
 
 /** "Send close-off email and close file" — emails the client, then closes the file. Sits beside Close file, never looks like delete. */
@@ -62,7 +62,8 @@ export function CloseOffDialog({ target, preview, busy, failure, spent, sample, 
           <dl className="border-b px-4 py-3 space-y-1">
             <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted-foreground">Client</dt><dd data-testid="close-off-name">{ready.name}</dd></div>
             <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted-foreground">To</dt><dd className="font-semibold break-all" data-testid="close-off-to">{ready.to}</dd></div>
-            <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted-foreground">From</dt><dd>{REMINDER_FROM}</dd></div>
+            <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted-foreground">From</dt><dd className="break-all" data-testid="close-off-from">{ready.from}</dd></div>
+            <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted-foreground">Reply-To</dt><dd className="break-all" data-testid="close-off-reply-to">{ready.replyTo ?? 'Not set — replies go to the From address'}</dd></div>
             <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted-foreground">Subject</dt><dd className="font-semibold break-words min-w-0" data-testid="close-off-subject">{ready.subject}</dd></div>
           </dl>
           <div className="px-4 py-4 leading-6 whitespace-pre-line break-words" data-testid="close-off-body">{ready.body}</div>

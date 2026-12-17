@@ -6,7 +6,8 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
-import { sendTemplateEmail } from '../_shared/transactional-email-templates/send-email.ts';
+import { clientSender, sendAsBroker } from '../_shared/brokerEmail.ts';
+import { emailOptedOut } from '../_shared/workflowEmail.ts';
 import { callerIsStaff, staffOnlyResponse } from '../_shared/staffOnly.ts';
 import { BODY_MAX, FINAL_KEY, SUBJECT_MAX } from '../_shared/factFindReminders.ts';
 import { previewCloseOff, runCloseOff, type CloseOffDeps } from '../_shared/closeOff.ts';
@@ -31,7 +32,7 @@ Deno.serve(async (req) => {
     if (!(await callerIsStaff(caller, user.id))) return staffOnlyResponse(corsHeaders);
     const parsed = Request.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return reply({ error: 'The request was not understood.', fields: parsed.error.flatten().fieldErrors }, 400);
-    // Only the broker's own name and reply address are read with the service key.
+    // Only the broker's own name and address, the brokerage's “Send as” choice and its do-not-email list are read with the service key.
     const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
     const broker = async (brokerId: string) => { const { data } = await admin.from('profiles').select('full_name,email').eq('user_id', brokerId).maybeSingle(); return { name: data?.full_name?.trim() || '', email: data?.email?.trim() || '' }; };
 
@@ -50,13 +51,16 @@ Deno.serve(async (req) => {
         return data ? { subject: data.subject, body: data.body } : null;
       },
       brokerName: async (brokerId) => (await broker(brokerId)).name,
+      sender: async (brokerId) => { const { from, replyTo } = await clientSender(admin, brokerId); return { from, replyTo }; },
+      // Goes out as the deal's broker (or Margin Finance) with replies to the broker — the sender the preview showed.
       send: async (email, deal, key) => {
-        const replyTo = deal.brokerId ? (await broker(deal.brokerId)).email : '';
-        const result = await sendTemplateEmail('fact-find-reminder', email.to, {
+        if (deal.brokerId && await emailOptedOut(admin, deal.brokerId, email.to)) return { sent: false };
+        const result = await sendAsBroker('fact-find-reminder', email.to, {
           templateData: { subject: email.subject, subjectLine: email.subject, body: email.body, firstName: deal.firstName, brokerName: '', test: false },
-          idempotencyKey: key, ...(replyTo ? { replyTo } : {}),
+          sender: await clientSender(admin, deal.brokerId), idempotencyKey: key,
         });
-        return { sent: result.sent };
+        if (result.ok === false) throw new Error(`The email service did not accept it (${result.detail}).`);
+        return { sent: true };
       },
       close: async (leadId, email) => { const { data, error } = await caller.rpc('deal_close_off_after_email', { _lead_id: leadId, _sent_to: email.to, _subject: email.subject }); if (error) throw refusal(error); return data; },
     };

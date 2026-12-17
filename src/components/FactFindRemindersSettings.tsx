@@ -11,12 +11,12 @@ import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { FF } from '@/lib/ffLook';
-import { defaultReminders, factFindRemindersApi, type Reminder } from '@/lib/factFindRemindersApi';
-import { CLOSE_DATE_TOKEN, DOCS_TOKEN, FINAL_KEY, GROUPS, LINK_TOKEN, SAMPLE, SAMPLE_DOCUMENTS, TEST_LINE, TEST_PREFIX, bodyBlocks, bodyWarnings, defaultFor, linkLabelFor, placeholdersFor, reminderProblems, sampleValues, subjectLine, timingLabel, triggerOf, triggersFor, type ReminderGroup, type ReminderTrigger, type Values } from '../../supabase/functions/_shared/factFindReminders';
+import { defaultReminders, factFindRemindersApi, type Reminder, type SenderInfo } from '@/lib/factFindRemindersApi';
+import { CLOSE_DATE_TOKEN, DOCS_TOKEN, FINAL_KEY, GROUPS, LINK_TOKEN, NO_FOOTER_NOTE, SAMPLE, SAMPLE_DOCUMENTS, SEND_AS_OPTIONS, TEST_LINE, TEST_PREFIX, bodyBlocks, bodyWarnings, defaultFor, linkLabelFor, placeholdersFor, reminderProblems, reminderSender, sampleValues, senderNote, subjectLine, timingLabel, triggerOf, triggersFor, type ReminderGroup, type ReminderTrigger, type SendAs, type Values } from '../../supabase/functions/_shared/factFindReminders';
 
-/** Where every fact find email is sent from. Shown as-is so the preview matches what arrives. */
-export const REMINDER_FROM = 'Margin Connect <noreply@connect.margin.com.au>';
-export const REMINDER_SENDER_NOTE = 'Fact-find emails send from Margin Connect <noreply@connect.margin.com.au>. This differs from the Branding default sender (Margin Finance <noreply@margin.com.au>) used for other automated emails.';
+/** Sample mode has no brokerage: a made-up broker so the sender still reads like the real thing. */
+export const SAMPLE_SENDER: SenderInfo = { sendAs: 'broker', brokerName: 'Sample Broker', brokerEmail: 'sample.broker@margin.com.au' };
+export const SEND_AS_HELP = 'Who reminder, documents, close-off and fact-find invitation emails come from. Saved for the whole brokerage as soon as you choose, and used by test sends and the manual close-off email.';
 export const REMINDERS_BANNER = 'Disabled reminders do not send. Automatic sending is not switched on yet — turning a reminder on saves your preference but will not email clients until the sending scheduler is separately activated.';
 const same = (a: Reminder, b: Reminder) => a.name === b.name && a.trigger === b.trigger && a.days === b.days && a.enabled === b.enabled && Object.is(a.graceDays, b.graceDays) && a.subject === b.subject && a.body === b.body;
 
@@ -24,10 +24,15 @@ interface Props { api?: typeof factFindRemindersApi }
 
 /** Settings › Reminders (Fact Find, Documents, Close Off): edit, save, reset and test the wording. Nothing here sends to a client. */
 export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props) {
-  const { user, effectiveBrokerId, isPreviewMode } = useAuth();
+  const { user, effectiveBrokerId, isPreviewMode, role, isPlatformOwner } = useAuth();
   const queryClient = useQueryClient();
   const queryKey = useMemo(() => ['fact-find-reminders', effectiveBrokerId, isPreviewMode], [effectiveBrokerId, isPreviewMode]);
   const { data: saved, isLoading, error } = useQuery<Reminder[]>({ queryKey, enabled: isPreviewMode || !!effectiveBrokerId, queryFn: () => (isPreviewMode ? Promise.resolve(defaultReminders()) : api.load(effectiveBrokerId!)) });
+  const senderKey = useMemo(() => ['reminder-sender', effectiveBrokerId, isPreviewMode], [effectiveBrokerId, isPreviewMode]);
+  const { data: senderInfo, isError: senderFailed } = useQuery<SenderInfo>({ queryKey: senderKey, enabled: isPreviewMode || !!effectiveBrokerId, queryFn: () => (isPreviewMode ? Promise.resolve(SAMPLE_SENDER) : api.loadSender(effectiveBrokerId!)) });
+  const [savingSender, setSavingSender] = useState(false);
+  // The sender is one of the brokerage's email settings, which only the broker (or a super admin) may change.
+  const canEditSender = role === 'broker' || role === 'super_admin' || isPlatformOwner;
   const [drafts, setDrafts] = useState<Record<string, Reminder>>({});
   const [group, setGroup] = useState<ReminderGroup>('fact_find');
   const [active, setActive] = useState<string | null>(null);
@@ -52,6 +57,26 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
   const openGroup = (g: ReminderGroup) => { setGroup(g); setActive(inGroup(saved, g)[0]?.key ?? null); };
   const blocked = Object.keys(problems).length > 0;
   const ownEmail = user?.email ?? '';
+  const broker = { name: senderInfo?.brokerName, email: senderInfo?.brokerEmail };
+  const sender = senderInfo ? reminderSender(senderInfo.sendAs, broker) : null;
+  const fromLine = sender?.from ?? (senderFailed ? 'Could not be loaded — reload the page' : 'Loading…');
+  const replyLine = sender ? (sender.replyTo ?? 'Not set — add the broker’s email to their profile') : (senderFailed ? '—' : 'Loading…');
+
+  const chooseSender = async (sendAs: SendAs) => {
+    if (!senderInfo || senderInfo.sendAs === sendAs || savingSender || !canEditSender) return;
+    // The preview changes at once; a failed save puts the previous choice back.
+    queryClient.setQueryData<SenderInfo>(senderKey, { ...senderInfo, sendAs });
+    if (isPreviewMode) { toast.info('Sample mode — nothing is saved.'); return; }
+    setSavingSender(true);
+    try {
+      await api.saveSendAs(effectiveBrokerId!, sendAs);
+      toast.success(`Sending as ${SEND_AS_OPTIONS.find(o => o.key === sendAs)!.label}`, { description: senderNote(sendAs, broker) });
+    } catch (cause) {
+      console.error(cause);
+      queryClient.setQueryData<SenderInfo>(senderKey, senderInfo);
+      toast.error('Couldn’t save the sender', { description: 'It is unchanged. Please try again.' });
+    } finally { setSavingSender(false); }
+  };
 
   const insert = (token: string, intoSubject: boolean) => {
     if (!r) return;
@@ -83,8 +108,8 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
     if (isPreviewMode) { toast.info('Sample mode — no email is sent.'); return; }
     setBusy('test');
     try {
-      const to = await api.sendTest(r);
-      toast.success(`Test sent to ${to}`, { description: dirty(r.key) ? 'It used the wording on screen, including your unsaved edits.' : 'It used the saved wording.' });
+      const to = await api.sendTest(r, effectiveBrokerId);
+      toast.success(`Test sent to ${to}`, { description: `${sender ? `From ${sender.from}${sender.replyTo ? `, replies to ${sender.replyTo}` : ''}. ` : ''}${dirty(r.key) ? 'It used the wording on screen, including your unsaved edits.' : 'It used the saved wording.'}` });
     } catch (cause) {
       toast.error('The test was not sent', { description: cause instanceof Error ? cause.message : 'Please try again.' });
     } finally { setBusy(null); }
@@ -101,6 +126,22 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
       <div className="ff-card p-5 space-y-4">
         <div className="flex items-center gap-2"><BellRing className="w-5 h-5 text-primary" /><h2 className="text-lg font-semibold">Reminders</h2></div>
         <div role="note" data-testid="ffr-banner" className="flex gap-2 rounded-md border border-warning/50 bg-warning/15 px-3 py-2.5 text-sm"><Info className="w-4 h-4 mt-0.5 shrink-0" /><p>{REMINDERS_BANNER}</p></div>
+        <div className="rounded-md border px-3 py-3 space-y-2.5" data-testid="ffr-sendas">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1 basis-64"><p className="text-sm font-medium">Send as</p><p className="text-xs text-muted-foreground">{SEND_AS_HELP}</p></div>
+            <div role="radiogroup" aria-label="Send as" className="flex gap-2">
+              {SEND_AS_OPTIONS.map(o => { const on = senderInfo?.sendAs === o.key; return (
+                <button key={o.key} type="button" role="radio" aria-checked={on} title={o.hint} data-testid={`ffr-sendas-${o.key}`} disabled={!senderInfo || !canEditSender || savingSender} onClick={() => void chooseSender(o.key)}
+                  className={`rounded-md border px-3.5 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed ${on ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card text-foreground hover:bg-muted disabled:opacity-60'}`}>{o.label}</button>); })}
+            </div>
+          </div>
+          <dl className="text-sm space-y-1">
+            <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted-foreground">From</dt><dd className="break-all" data-testid="ffr-sendas-from">{fromLine}</dd></div>
+            <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted-foreground">Reply-To</dt><dd className="break-all" data-testid="ffr-sendas-reply">{replyLine}</dd></div>
+          </dl>
+          {senderInfo && <p className="text-xs text-muted-foreground" data-testid="ffr-sendas-note">{senderNote(senderInfo.sendAs, broker)}</p>}
+          {!canEditSender && <p className="text-xs text-muted-foreground" data-testid="ffr-sendas-readonly">Only the broker can change who these emails come from.</p>}
+        </div>
         <div role="tablist" aria-label="Reminder groups" className="flex flex-wrap gap-2" data-testid="ffr-groups">
           {GROUPS.map(g => { const rows = inGroup(saved, g.key); const on = rows.filter(x => x.enabled).length; return (
             <button key={g.key} type="button" role="tab" aria-selected={group === g.key} data-testid={`ffr-group-${g.key}`} onClick={() => openGroup(g.key)}
@@ -194,7 +235,8 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
               <div className="flex items-center justify-between"><h3 className="text-base font-semibold">Preview</h3><span className="text-xs text-muted-foreground">Sample details · updates as you type</span></div>
               <div className="rounded-md border bg-background">
                 <dl className="border-b px-4 py-3 text-sm space-y-1">
-                  <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted-foreground">From</dt><dd data-testid="ffr-from">{REMINDER_FROM}</dd></div>
+                  <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted-foreground">From</dt><dd className="break-all" data-testid="ffr-from">{fromLine}</dd></div>
+                  <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted-foreground">Reply-To</dt><dd className="break-all" data-testid="ffr-reply-to">{replyLine}</dd></div>
                   <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted-foreground">Subject</dt><dd className="font-semibold break-words min-w-0" data-testid="ffr-preview-subject">{subjectLine(r.subject, values) || '—'}</dd></div>
                 </dl>
                 <div className="px-4 py-4 text-sm leading-6" data-testid="ffr-preview-body">
@@ -207,8 +249,8 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
                   })}
                 </div>
               </div>
-              <p className="text-xs text-muted-foreground">Sample values: first name “{SAMPLE.first_name}”, broker “{SAMPLE.broker_name}”{group === 'documents' ? `, documents “${SAMPLE_DOCUMENTS.join('; ')}”` : ''}{values.close_date ? `, close date “${values.close_date}” (today plus the grace days)` : ''}. Every email also carries the standard unsubscribe footer.</p>
-              <p className="rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground" data-testid="ffr-sender-note">{REMINDER_SENDER_NOTE}</p>
+              <p className="text-xs text-muted-foreground">Sample values: first name “{SAMPLE.first_name}”, broker “{SAMPLE.broker_name}”{group === 'documents' ? `, documents “${SAMPLE_DOCUMENTS.join('; ')}”` : ''}{values.close_date ? `, close date “${values.close_date}” (today plus the grace days)` : ''}.</p>
+              <p className="rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground" data-testid="ffr-sender-note">{senderInfo ? `${senderNote(senderInfo.sendAs, broker)} ` : ''}{NO_FOOTER_NOTE}</p>
             </div>
 
             <div className="ff-card p-5 space-y-3" data-testid="ffr-test">
@@ -216,7 +258,7 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
               <div className="space-y-1.5"><Label htmlFor="ffr-test-to">Goes to (locked to your sign-in)</Label>
                 <Input id="ffr-test-to" value={ownEmail} readOnly disabled /></div>
               <p className="text-xs text-muted-foreground">
-                A test can only go to your own address — never to a client. The subject starts with {TEST_PREFIX.trim()}, the email says “{TEST_LINE}”, it uses the sample details above{group === 'close_off' ? '' : ', and its button opens the fact find test preview rather than any client’s link'}.
+                A test can only go to your own address — never to a client. It arrives from the same From and Reply-To shown in the preview, so replying to it shows where a client’s reply would land. The subject starts with {TEST_PREFIX.trim()}, the email says “{TEST_LINE}”, it uses the sample details above{group === 'close_off' ? '' : ', and its button opens the fact find test preview rather than any client’s link'}.
                 {' '}<span data-testid="ffr-test-uses" className="font-medium text-foreground">{dirty(r.key) ? 'It will use the wording on screen now, including your unsaved edits.' : 'It will use the saved wording shown here.'}</span>
               </p>
               <Button type="button" variant="outline" onClick={sendTest} disabled={!ownEmail || !!problems.subject || !!problems.body || busy !== null}><Send className="w-4 h-4 mr-2" /> {busy === 'test' ? 'Sending…' : 'Send test to myself'}</Button>

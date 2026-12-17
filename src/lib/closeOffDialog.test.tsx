@@ -11,7 +11,7 @@ import type { CloseTarget } from '@/lib/closeFile';
 import type { CloseOffPreview } from '../../supabase/functions/_shared/closeOff';
 
 const target: CloseTarget = { lead: { id: 'd1', status: 'in_progress', wip_status: 'pending_documents', close_history: [] }, name: 'Dana Dummy', stageLabel: 'Pending Documents', hasFactFind: true, links: 2 };
-const preview: CloseOffPreview = { name: 'Dana Dummy', to: 'dana.dummy@example.com', subject: 'We Are Closing Off Your File', body: 'Hi Dana,\n\nAs I haven\'t heard back, we\'ll be closing your file for now.', stageLabel: 'Pending Documents', links: 2, portalLinks: 1 };
+const preview: CloseOffPreview = { name: 'Dana Dummy', to: 'dana.dummy@example.com', from: 'Damian Medici <damian@margin.com.au>', replyTo: 'damian@margin.com.au', subject: 'We Are Closing Off Your File', body: 'Hi Dana,\n\nAs I haven\'t heard back, we\'ll be closing your file for now.', stageLabel: 'Pending Documents', links: 2, portalLinks: 1 };
 const entry = { kind: 'closed', at: '2026-12-18T00:00:00Z', reason: 'Closed off, no response', lost_status: 'lost', emailed_to: preview.to };
 const api = { preview: vi.fn(), send: vi.fn() }; const onChanged = vi.fn();
 const open = async (sample = false) => {
@@ -34,7 +34,7 @@ describe('Send close-off email and close file', () => {
   it('shows the client, recipient, subject and message, and says exactly what confirming does', async () => {
     await open();
     expect(api.preview).toHaveBeenCalledWith('d1'); expect(api.send).not.toHaveBeenCalled();
-    expect(screen.getByTestId('close-off-name').textContent).toBe('Dana Dummy'); expect(screen.getByTestId('close-off-to').textContent).toBe('dana.dummy@example.com');
+    expect(screen.getByTestId('close-off-name').textContent).toBe('Dana Dummy'); expect(screen.getByTestId('close-off-to').textContent).toBe('dana.dummy@example.com'); expect(screen.getByTestId('close-off-from').textContent).toBe('Damian Medici <damian@margin.com.au>'); expect(screen.getByTestId('close-off-reply-to').textContent).toBe('damian@margin.com.au');
     expect(screen.getByTestId('close-off-subject').textContent).toBe('We Are Closing Off Your File'); expect(screen.getByTestId('close-off-body').textContent).toContain("we'll be closing your file for now");
     const points = screen.getByTestId('close-off-points').textContent!;
     expect(closeOffPoints(preview)).toEqual([

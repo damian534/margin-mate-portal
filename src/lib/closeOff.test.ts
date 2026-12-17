@@ -19,7 +19,7 @@ beforeEach(() => {
   deps = {
     deal: vi.fn(async () => ({ id: file.lead.id, name: file.lead.name, firstName: file.lead.first_name, email: file.lead.email, brokerId: file.lead.broker_id, closedBefore: file.lead.close_history.filter(e => e.kind === 'closed').length })),
     check: vi.fn(async () => { if (file.lead.wip_status !== 'pending_documents') throw new Error('This deal is not on the Onboarding board.'); return { stage_label: 'Pending Documents', links_active: file.links.filter(k => !k.revoked_at).length, portal_links_active: file.portal.filter(p => p.is_active).length }; }),
-    wording: vi.fn(async () => file.saved), brokerName: vi.fn(async () => 'Damian Medici'),
+    wording: vi.fn(async () => file.saved), brokerName: vi.fn(async () => 'Damian Medici'), sender: vi.fn(async () => ({ from: 'Damian Medici <damian@margin.com.au>', replyTo: 'damian@margin.com.au' })),
     send: vi.fn(async (email: CloseOffEmail, _deal: unknown, key: string) => { file.sent.push({ ...email, key }); return { sent: true }; }),
     close: vi.fn(async (_id: string, email: CloseOffEmail) => {
       const links = file.links.filter(k => !k.revoked_at); links.forEach(k => { k.revoked_at = 'now'; }); const portal = file.portal.filter(p => p.is_active); portal.forEach(p => { p.is_active = false; });
@@ -36,7 +36,8 @@ const untouched = () => { expect(file.lead.status).toBe('in_progress'); expect(f
 describe('manual close-off: preview', () => {
   it('shows the client, the deal’s own email and the saved wording with details filled in — and changes nothing', async () => {
     const result = await previewCloseOff(deps, 'lead-1');
-    expect(result).toEqual({ ok: true, preview: expect.objectContaining({ name: 'Dana Dummy', to: 'dana.dummy@example.com', subject: 'We Are Closing Off Your File', stageLabel: 'Pending Documents', links: 2, portalLinks: 1 }) });
+    expect(result).toEqual({ ok: true, preview: expect.objectContaining({ name: 'Dana Dummy', to: 'dana.dummy@example.com', subject: 'We Are Closing Off Your File', stageLabel: 'Pending Documents', links: 2, portalLinks: 1, from: 'Damian Medici <damian@margin.com.au>', replyTo: 'damian@margin.com.au' }) });
+    expect(deps.sender).toHaveBeenCalledWith('broker-1');
     const body = (result as any).preview.body as string;
     expect(body.startsWith('Hi Dana,')).toBe(true); expect(body).toContain("As I haven't heard back, we'll be closing your file for now."); expect(body).toContain('Email sent on behalf of Damian Medici'); expect(body).not.toContain('{{');
     expect(deps.send).not.toHaveBeenCalled(); untouched();
@@ -114,7 +115,7 @@ describe('manual close-off: wiring', () => {
   it('the function sends only on an explicit confirm, to the deal’s own email, for staff', () => {
     expect(fn).toContain("z.object({ mode: z.literal('send'), confirm: z.literal(true)"); expect(fn).toContain('callerIsStaff(caller, user.id)');
     expect(fn).toContain("if (parsed.data.mode === 'preview') return reply(await previewCloseOff(deps, parsed.data.lead_id));");
-    expect(fn.match(/sendTemplateEmail\(/g)).toHaveLength(1); expect(fn).toContain("sendTemplateEmail('fact-find-reminder', email.to,"); expect(fn).toContain('idempotencyKey: key');
+    expect(fn.match(/sendAsBroker\(/g)).toHaveLength(1); expect(fn).toContain("sendAsBroker('fact-find-reminder', email.to,"); expect(fn).toContain('idempotencyKey: key'); expect(fn).not.toContain('sendTemplateEmail');
     expect(fn).toContain("caller.rpc('deal_close_off_after_email'"); expect(fn).toContain("caller.rpc('deal_close_off_check'");
   });
   it('the close reuses the Close file step, deletes nothing and keeps the plain Close file unchanged', () => {

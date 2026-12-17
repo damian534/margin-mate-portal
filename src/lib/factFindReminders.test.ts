@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { DEFAULT_REMINDERS, GROUPS, LINK_TOKEN, SAMPLE, SAMPLE_DOCUMENTS, TEST_LINK, bodyBlocks, bodyWarnings, closeDate, defaultFor, linkLabelFor, placeholdersFor, reminderProblems, sampleValues, subjectLine, testSubject, timingLabel, triggersFor, unfilled } from '../../supabase/functions/_shared/factFindReminders';
+import { DEFAULT_REMINDERS, GROUPS, LINK_TOKEN, SAMPLE, SAMPLE_DOCUMENTS, TEST_LINK, asSendAs, reminderSender, senderNote, bodyBlocks, bodyWarnings, closeDate, defaultFor, linkLabelFor, placeholdersFor, reminderProblems, sampleValues, subjectLine, testSubject, timingLabel, triggersFor, unfilled } from '../../supabase/functions/_shared/factFindReminders';
 import { defaultReminders } from '@/lib/factFindRemindersApi';
 
 const read = (path: string) => readFileSync(path, 'utf8');
@@ -64,11 +64,13 @@ describe('fact find reminder test send', () => {
   const fn = read('supabase/functions/fact-find-reminder-test/index.ts');
   it('sends only to the signed-in staff member, and accepts wording only', () => {
     expect(fn).toContain("const own = (user.email ?? '').trim();");
-    expect(fn).toContain("sendTemplateEmail('fact-find-reminder', own,");
-    expect(fn).toContain('z.object({ key: z.enum(KEYS).default(KEYS[0]), subject: z.string().min(1).max(SUBJECT_MAX), body: z.string().min(1).max(BODY_MAX), grace_days: z.number().int().min(1).max(DAYS_MAX).optional() }).strict()');
+    expect(fn).toContain("sendAsBroker('fact-find-reminder', own,"); expect(fn).not.toContain('sendTemplateEmail');
+    expect(fn).toContain('z.object({ key: z.enum(KEYS).default(KEYS[0]), subject: z.string().min(1).max(SUBJECT_MAX), body: z.string().min(1).max(BODY_MAX), grace_days: z.number().int().min(1).max(DAYS_MAX).optional(), broker_id: z.string().uuid().optional() }).strict()');
     expect(fn).toContain('callerIsStaff(caller, user.id)');
     expect(fn).toContain('link: TEST_LINK, test: true');
-    expect(fn).not.toMatch(/SERVICE_ROLE|\.from\('(leads|fact_find|contacts)/);
+    // The service key reads only the sender (clientSender); another brokerage's sender is refused unless the caller is a super admin.
+    expect(fn).not.toMatch(/\.from\(/); expect(fn.match(/\badmin\./g)).toBeNull(); expect(fn.match(/clientSender\(admin, brokerId\)/g)).toHaveLength(1);
+    expect(fn).toContain("if (brokerId !== mine && brokerId !== user.id && !superAdmin) return reply({ error: 'You cannot send a test for another brokerage.' }, 403);");
   });
   it('no scheduler or other function reads the reminders', () => {
     // Only the manual per-deal close-off reads the saved wording, and it never looks at the On/Off switch.
@@ -139,5 +141,39 @@ describe('documents and close-off reminders', () => {
     expect(bodyWarnings('Closing on {{close_date}}', 'close_off_final')).toHaveLength(1);
     expect(bodyWarnings(by('documents_partial').body, 'documents_partial')).toEqual([]);
     expect(unfilled('By {{close_date}} {{first_name}} {{fact_find_link}}', SAMPLE, false)).toEqual(['{{close_date}}', '{{fact_find_link}}']); expect(unfilled('{{fact_find_link}}', SAMPLE, true)).toEqual([]);
+  });
+});
+
+describe('who reminder, documents, close-off and invitation emails come from', () => {
+  const damian = { name: 'Damian Medici', email: 'damian@margin.com.au' };
+  it('Broker (the default): the broker’s own name and margin.com.au address, replies to the broker', () => {
+    expect(asSendAs(undefined)).toBe('broker'); expect(asSendAs(null)).toBe('broker'); expect(asSendAs('anything')).toBe('broker'); expect(asSendAs('margin_finance')).toBe('margin_finance');
+    expect(reminderSender('broker', damian)).toEqual({ from: 'Damian Medici <damian@margin.com.au>', replyTo: 'damian@margin.com.au' });
+  });
+  it('a broker on another domain keeps their name but never a From address that is not authorised', () => {
+    const adam = { name: 'Adam Sleight', email: 'adam.sleight@loanmarket.com.au' };
+    expect(reminderSender('broker', adam)).toEqual({ from: 'Adam Sleight <notifications@margin.com.au>', replyTo: 'adam.sleight@loanmarket.com.au' });
+    expect(reminderSender('broker', { name: 'Eve', email: 'eve@margin.com.au.evil.com' }).from).toBe('Eve <notifications@margin.com.au>');
+    expect(senderNote('broker', adam)).toContain('only margin.com.au addresses are authorised for sending');
+  });
+  it('Margin Finance: the business address, and replies still go to the broker', () => {
+    expect(reminderSender('margin_finance', damian)).toEqual({ from: 'Margin Finance <notifications@margin.com.au>', replyTo: 'damian@margin.com.au' });
+    expect(reminderSender('margin_finance', {})).toEqual({ from: 'Margin Finance <notifications@margin.com.au>', replyTo: null });
+  });
+  it('a name cannot smuggle another address into the From line', () => {
+    expect(reminderSender('broker', { name: 'Bad <x@y.com>\r\nBcc: z@y.com', email: 'damian@margin.com.au' }).from).toBe('Bad x@y.comBcc: z@y.com <damian@margin.com.au>');
+  });
+  it('the sender is worked out on the server from the saved choice, for the test, the close-off and invitations', () => {
+    const helper = read('supabase/functions/_shared/brokerEmail.ts');
+    expect(helper).toContain("db.from('broker_email_settings').select('client_email_send_as').eq('broker_id', brokerId).maybeSingle()");
+    expect(helper).toContain('from: options.sender.from, replyTo: options.sender.replyTo');
+    const closeOff = read('supabase/functions/deal-close-off/index.ts');
+    expect(closeOff).toContain('sender: await clientSender(admin, deal.brokerId), idempotencyKey: key'); expect(closeOff).toContain('if (deal.brokerId && await emailOptedOut(admin, deal.brokerId, email.to)) return { sent: false };');
+    const invite = read('supabase/functions/fact-find/index.ts');
+    expect(invite).toContain("sendAsBroker('fact-find-invitation', to, { templateData: invitation, sender: await clientSender(db, find.broker_id), idempotencyKey: key })");
+    // An invitation still goes from the Connect address if it cannot go as the broker, with the same link.
+    expect(invite).toContain("result = direct ? { sent: true as const } : await sendTemplateEmail('fact-find-invitation', to, { idempotencyKey: key, replyTo: broker.email || undefined, templateData: invitation });");
+    const migration = read('drizzle/migrations/0045_client_email_send_as.sql');
+    expect(migration).toContain("DEFAULT 'broker'"); expect(migration).not.toMatch(/cron\.|CREATE TRIGGER|\bDELETE\b|\bUPDATE\b/i);
   });
 });

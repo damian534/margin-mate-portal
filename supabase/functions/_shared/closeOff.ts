@@ -10,7 +10,7 @@ export interface CloseOffDeal { id: string; name: string; firstName: string; ema
 export interface CloseOffCheck { stage_label: string | null; links_active: number; portal_links_active: number }
 export interface CloseOffWording { subject: string; body: string }
 export interface CloseOffEmail { to: string; subject: string; body: string }
-export interface CloseOffPreview extends CloseOffEmail { name: string; stageLabel: string | null; links: number; portalLinks: number }
+export interface CloseOffPreview extends CloseOffEmail { name: string; stageLabel: string | null; links: number; portalLinks: number; /** Exactly what the client will see as the sender. */ from: string; /** Where the client's reply goes. */ replyTo: string | null }
 export interface CloseOffDeps {
   /** The deal as the signed-in person may read it; null when they have no access. */
   deal: (leadId: string) => Promise<CloseOffDeal | null>;
@@ -19,6 +19,8 @@ export interface CloseOffDeps {
   /** The brokerage's saved Close-off final wording; null when nothing is saved. */
   wording: (brokerId: string) => Promise<CloseOffWording | null>;
   brokerName: (brokerId: string) => Promise<string>;
+  /** Who the email comes from and where replies go, from the brokerage's saved “Send as” choice. */
+  sender: (brokerId: string | null) => Promise<{ from: string; replyTo: string | null }>;
   /** Hands the email to the sender. sent: false means it was refused for this address. Throws when sending fails. */
   send: (email: CloseOffEmail, deal: CloseOffDeal, key: string) => Promise<{ sent: boolean }>;
   /** The existing Close file step with the close-off reason. Changes everything or nothing. */
@@ -43,7 +45,7 @@ export function renderCloseOff(wording: CloseOffWording, values: Values): { ok: 
 }
 
 /** What confirming would send and do. Reads only: nothing is sent, closed or changed. */
-export async function previewCloseOff(deps: Pick<CloseOffDeps, 'deal' | 'check' | 'wording' | 'brokerName'>, leadId: string): Promise<PreviewResult> {
+export async function previewCloseOff(deps: Pick<CloseOffDeps, 'deal' | 'check' | 'wording' | 'brokerName' | 'sender'>, leadId: string): Promise<PreviewResult> {
   try {
     const deal = await deps.deal(leadId);
     if (!deal) return { ok: false, error: 'You don’t have access to this deal.' };
@@ -55,7 +57,8 @@ export async function previewCloseOff(deps: Pick<CloseOffDeps, 'deal' | 'check' 
     const values: Values = { first_name: deal.firstName.trim() || 'there', broker_name: (deal.brokerId && (await deps.brokerName(deal.brokerId)).trim()) || 'Margin Finance' };
     const email = renderCloseOff(wording, values);
     if (email.ok === false) return { ok: false, error: email.error };
-    return { ok: true, preview: { name: deal.name, to, subject: email.subject, body: email.body, stageLabel: check.stage_label ?? null, links: check.links_active ?? 0, portalLinks: check.portal_links_active ?? 0 } };
+    const sender = await deps.sender(deal.brokerId);
+    return { ok: true, preview: { name: deal.name, to, from: sender.from, replyTo: sender.replyTo, subject: email.subject, body: email.body, stageLabel: check.stage_label ?? null, links: check.links_active ?? 0, portalLinks: check.portal_links_active ?? 0 } };
   } catch (error) { return { ok: false, error: reason(error, 'The close-off email could not be prepared. Please try again.') }; }
 }
 
@@ -73,7 +76,7 @@ export async function runCloseOff(deps: CloseOffDeps, leadId: string, confirmed:
   const email = { to, subject, body };
   try {
     const result = await deps.send(email, deal, closeOffKey(deal));
-    if (!result.sent) return { ok: false, error: `${to} has unsubscribed from or bounced Connect emails, so the close-off email was not sent. The file is still open and nothing was changed.`, emailed: false };
+    if (!result.sent) return { ok: false, error: `${to} is on your do-not-email list (unsubscribed or bounced), so the close-off email was not sent. The file is still open and nothing was changed.`, emailed: false };
   } catch (error) {
     return { ok: false, error: `The close-off email could not be sent, so the file is still open and nothing was changed. ${reason(error, '')}`.trim(), emailed: false };
   }

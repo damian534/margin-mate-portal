@@ -3,16 +3,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'u1', email: 'damian@margin.com.au' }, effectiveBrokerId: 'b1', isPreviewMode: false }) }));
+const auth = vi.hoisted(() => ({ role: 'broker' }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'u1', email: 'damian@margin.com.au' }, effectiveBrokerId: 'b1', isPreviewMode: false, role: auth.role, isPlatformOwner: false }) }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {} }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
-import { FactFindRemindersSettings, REMINDERS_BANNER, REMINDER_SENDER_NOTE } from '@/components/FactFindRemindersSettings';
+import { FactFindRemindersSettings, REMINDERS_BANNER } from '@/components/FactFindRemindersSettings';
 import { defaultReminders, type Reminder } from '@/lib/factFindRemindersApi';
 import { DEFAULT_REMINDERS, closeDate } from '../../supabase/functions/_shared/factFindReminders';
 
 let stored: Reminder[];
-const api = { load: vi.fn(), save: vi.fn(), sendTest: vi.fn() };
+let sendAs: 'broker' | 'margin_finance';
+const api = { load: vi.fn(), save: vi.fn(), sendTest: vi.fn(), loadSender: vi.fn(), saveSendAs: vi.fn() };
 const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><FactFindRemindersSettings api={api as any} /></QueryClientProvider>);
 const ready = () => screen.findByTestId('ffr-editor');
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
@@ -22,6 +24,50 @@ beforeEach(() => {
   api.load.mockReset().mockImplementation(async () => stored.map(r => ({ ...r })));
   api.save.mockReset().mockImplementation(async (_b: string, _u: string, r: Reminder) => { stored = stored.map(x => (x.key === r.key ? { ...r } : x)); });
   api.sendTest.mockReset().mockResolvedValue('damian@margin.com.au');
+  auth.role = 'broker'; sendAs = 'broker';
+  api.loadSender.mockReset().mockImplementation(async () => ({ sendAs, brokerName: 'Damian Medici', brokerEmail: 'damian@margin.com.au' }));
+  api.saveSendAs.mockReset().mockImplementation(async (_b: string, next: 'broker' | 'margin_finance') => { sendAs = next; });
+});
+
+describe('Reminders: who the emails come from', () => {
+  it('defaults to the broker personally, with replies to the broker, in every preview', async () => {
+    show(); await ready();
+    await waitFor(() => expect(screen.getByTestId('ffr-from').textContent).toBe('Damian Medici <damian@margin.com.au>'));
+    expect(screen.getByTestId('ffr-reply-to').textContent).toBe('damian@margin.com.au');
+    expect(screen.getByTestId('ffr-sendas-broker').getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByTestId('ffr-sendas-note').textContent).toBe('The client sees this as coming from Damian Medici <damian@margin.com.au> personally. When the client presses Reply, their answer goes to damian@margin.com.au.');
+    expect(screen.getByTestId('ffr-sender-note').textContent).toContain('These emails carry no unsubscribe footer.');
+    for (const g of ['documents', 'close_off']) {
+      fireEvent.click(screen.getByTestId(`ffr-group-${g}`));
+      expect(screen.getByTestId('ffr-from').textContent).toBe('Damian Medici <damian@margin.com.au>'); expect(screen.getByTestId('ffr-reply-to').textContent).toBe('damian@margin.com.au');
+    }
+  });
+  it('switching to Margin Finance updates the preview at once, saves for the brokerage and keeps replies with the broker', async () => {
+    show(); await ready(); await waitFor(() => expect(screen.getByTestId('ffr-from').textContent).toContain('damian@'));
+    fireEvent.click(screen.getByTestId('ffr-sendas-margin_finance'));
+    expect(screen.getByTestId('ffr-from').textContent).toBe('Margin Finance <notifications@margin.com.au>');
+    expect(screen.getByTestId('ffr-reply-to').textContent).toBe('damian@margin.com.au');
+    await waitFor(() => expect(api.saveSendAs).toHaveBeenCalledWith('b1', 'margin_finance'));
+    expect(api.save).not.toHaveBeenCalled(); expect(api.sendTest).not.toHaveBeenCalled();
+  });
+  it('puts the previous sender back when the save fails', async () => {
+    api.saveSendAs.mockRejectedValueOnce(new Error('offline'));
+    show(); await ready(); await waitFor(() => expect(screen.getByTestId('ffr-from').textContent).toContain('damian@'));
+    fireEvent.click(screen.getByTestId('ffr-sendas-margin_finance'));
+    await waitFor(() => expect(screen.getByTestId('ffr-from').textContent).toBe('Damian Medici <damian@margin.com.au>'));
+  });
+  it('staff see the sender but cannot change it', async () => {
+    auth.role = 'broker_staff';
+    show(); await ready(); await waitFor(() => expect(screen.getByTestId('ffr-from').textContent).toContain('damian@'));
+    expect((screen.getByTestId('ffr-sendas-margin_finance') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('ffr-sendas-readonly')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('ffr-sendas-margin_finance')); expect(api.saveSendAs).not.toHaveBeenCalled();
+  });
+  it('a test send carries the brokerage, so the server uses its saved sender', async () => {
+    show(); await ready(); await waitFor(() => expect(screen.getByTestId('ffr-from').textContent).toContain('damian@'));
+    fireEvent.click(screen.getByRole('button', { name: 'Send test to myself' }));
+    await waitFor(() => expect(api.sendTest).toHaveBeenCalledWith(expect.objectContaining({ key: 'day2_not_started' }), 'b1'));
+  });
 });
 
 describe('Fact Find Reminders settings', () => {
@@ -41,8 +87,6 @@ describe('Fact Find Reminders settings', () => {
   it('previews with sample names and the link as a button, never as an address', async () => {
     show(); await ready();
     expect(screen.getByTestId('ffr-preview-subject').textContent).toBe('A quick nudge to get started, Damian');
-    expect(screen.getByTestId('ffr-sender-note').textContent).toBe(REMINDER_SENDER_NOTE);
-    expect(REMINDER_SENDER_NOTE).toBe('Fact-find emails send from Margin Connect <noreply@connect.margin.com.au>. This differs from the Branding default sender (Margin Finance <noreply@margin.com.au>) used for other automated emails.');
     const body = screen.getByTestId('ffr-preview-body').textContent!;
     expect(body).toContain('Hi Damian,'); expect(body).toContain('Damian Medici'); expect(body).toContain('Continue your fact find');
     expect(body).not.toContain('http'); expect(body).not.toContain('{{');
@@ -104,7 +148,7 @@ describe('Fact Find Reminders settings', () => {
     expect(screen.getByTestId('ffr-test-uses').textContent).toContain('unsaved edits');
     fireEvent.click(screen.getByRole('button', { name: 'Send test to myself' }));
     await waitFor(() => expect(api.sendTest).toHaveBeenCalledTimes(1));
-    expect(api.sendTest.mock.calls[0]).toHaveLength(1); expect(api.sendTest.mock.calls[0][0]).toMatchObject({ key: 'day2_not_started', subject: 'Edited subject', body: DEFAULT_REMINDERS[0].body, graceDays: null });
+    expect(api.sendTest.mock.calls[0]).toHaveLength(2); expect(api.sendTest.mock.calls[0][1]).toBe('b1'); expect(JSON.stringify(api.sendTest.mock.calls[0])).not.toContain('@'); expect(api.sendTest.mock.calls[0][0]).toMatchObject({ key: 'day2_not_started', subject: 'Edited subject', body: DEFAULT_REMINDERS[0].body, graceDays: null });
     expect(api.save).not.toHaveBeenCalled();
   });
   it('inserts a placeholder into the message and offers SMS only as unavailable', async () => {

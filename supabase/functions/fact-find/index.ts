@@ -7,6 +7,7 @@ import { BANKSTATEMENTS_RECEIVED, ID_ITEMS, MAX_FILES_PER_ITEM, SUPERSEDED_SUFFI
 import { factFindPack, sydneyDateTime } from '../_shared/factFindPack.ts';
 import { PENDING_FACT_FIND_STAGE, movesToPendingFactFind } from '../_shared/factFindStage.ts';
 import { sendTemplateEmail } from '../_shared/transactional-email-templates/send-email.ts';
+import { clientSender, sendAsBroker } from '../_shared/brokerEmail.ts';
 import { renderPack } from './pack.ts';
 import { MAX_FILE_BYTES, storeClientDocument } from '../_shared/clientDocumentUpload.ts';
 
@@ -445,10 +446,17 @@ Deno.serve(async req => {
       const broker = await brokerContact(db, find.broker_id);
       let result;
       try {
-        result = await sendTemplateEmail('fact-find-invitation', to, {
-          idempotencyKey: `fact-find-invitation-${link.data.id}`, replyTo: broker.email || undefined,
-          templateData: { firstName: (row.display_order === 0 ? lead?.first_name : '') || row.name.split(' ')[0], business: await businessName(db, find.broker_id), link: `${PUBLIC_URL}/fact-find/${token}`, brokerName: broker.name, brokerEmail: broker.email, brokerPhone: broker.phone },
-        });
+        const invitation = { firstName: (row.display_order === 0 ? lead?.first_name : '') || row.name.split(' ')[0], business: await businessName(db, find.broker_id), link: `${PUBLIC_URL}/fact-find/${token}`, brokerName: broker.name, brokerEmail: broker.email, brokerPhone: broker.phone };
+        const key = `fact-find-invitation-${link.data.id}`;
+        // Sent as the deal's broker (or Margin Finance) per the brokerage's “Send as” choice, replies to the broker.
+        // If that is not accepted for any reason, the invitation still goes from the Connect notification address as before.
+        let direct = false;
+        try {
+          const sent = await sendAsBroker('fact-find-invitation', to, { templateData: invitation, sender: await clientSender(db, find.broker_id), idempotencyKey: key });
+          direct = sent.ok;
+          if (sent.ok === false) console.error('Fact find invitation not accepted as the broker; using the Connect address', sent.detail);
+        } catch (error) { console.error('Fact find invitation sender could not be read; using the Connect address', error instanceof Error ? error.message : 'unknown error'); }
+        result = direct ? { sent: true as const } : await sendTemplateEmail('fact-find-invitation', to, { idempotencyKey: key, replyTo: broker.email || undefined, templateData: invitation });
       } catch (error) {
         console.error('Fact find invitation failed', error);
         await db.from('fact_find_links').delete().eq('id', link.data.id);

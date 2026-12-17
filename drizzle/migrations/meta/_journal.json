@@ -316,6 +316,13 @@
       "when": 1797544557192,
       "tag": "0044_reminders_documents_close_off",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797545462161,
+      "tag": "0045_client_email_send_as",
+      "breakpoints": true
     }
   ]
 }

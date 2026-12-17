@@ -2,6 +2,7 @@
 // Dependency-free, so the Settings preview and the email template render from this one module and what staff review is
 // what gets sent. Nothing here (or anywhere else) sends reminders to clients automatically: there is no scheduler. The
 // only sends are a test to the signed-in staff member's own address, and the manual per-deal close-off (closeOff.ts).
+import { NOTIFICATIONS_ADDRESS, senderFor } from './connectEmail.ts';
 export type ReminderGroup = 'fact_find' | 'documents' | 'close_off';
 export const LINK_TOKEN = '{{fact_find_link}}';
 export const DOCS_TOKEN = '{{documents_outstanding}}';
@@ -159,3 +160,30 @@ export function bodyWarnings(text: string, key: string = DEFAULT_REMINDERS[0].ke
   for (const token of new Set(text.match(/\{\{[^{}\n]*\}\}/g) ?? [])) if (!known.has(token)) warnings.push(`${token} can’t be filled in for this reminder, so it would appear exactly as typed.`);
   return warnings;
 }
+
+// ── Who these emails come from ───────────────────────────────────────────────────────────────────────────────────
+// One rule for the Settings preview, the test send, the manual close-off, fact-find invitations and any future
+// scheduler. Only addresses on margin.com.au are authorised for sending, so a broker on another domain shows their
+// own name with the shared address. Replies always go to the broker.
+export type SendAs = 'broker' | 'margin_finance';
+export const SEND_AS_OPTIONS: { key: SendAs; label: string; hint: string }[] = [
+  { key: 'broker', label: 'Broker', hint: 'From the deal’s broker personally' },
+  { key: 'margin_finance', label: 'Margin Finance', hint: 'From the business, replies still to the broker' },
+];
+/** Anything not saved as Margin Finance is Broker — the default, and what a brokerage with no saved choice gets. */
+export const asSendAs = (value: unknown): SendAs => (value === 'margin_finance' ? 'margin_finance' : 'broker');
+export interface ReminderSender { from: string; replyTo: string | null }
+export function reminderSender(sendAs: SendAs, broker: { name?: string | null; email?: string | null }): ReminderSender {
+  const personal = senderFor(broker.name, broker.email);
+  return sendAs === 'margin_finance' ? { from: `Margin Finance <${NOTIFICATIONS_ADDRESS}>`, replyTo: personal.replyTo } : personal;
+}
+/** Plain words for what the client sees and where their reply goes. */
+export function senderNote(sendAs: SendAs, broker: { name?: string | null; email?: string | null }): string {
+  const sender = reminderSender(sendAs, broker); const name = (broker.name ?? '').trim() || 'the broker';
+  const replies = sender.replyTo ? `When the client presses Reply, their answer goes to ${sender.replyTo}.` : 'No email address is saved for the broker, so replies would go to the From address — add the broker’s email to their profile.';
+  if (sendAs === 'margin_finance') return `The client sees this as coming from ${sender.from}. ${replies}`;
+  if (sender.from.includes(`<${NOTIFICATIONS_ADDRESS}>`)) return `The client sees ${name}’s name on this email, but from ${NOTIFICATIONS_ADDRESS}: only margin.com.au addresses are authorised for sending, and ${name}’s own address is not one. ${replies}`;
+  return `The client sees this as coming from ${sender.from} personally. ${replies}`;
+}
+/** These leave as ordinary emails from the broker or the business, not through the Connect notification service. */
+export const NO_FOOTER_NOTE = 'These emails carry no unsubscribe footer. The manual close-off email is not sent to anyone on your do-not-email list.';
