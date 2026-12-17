@@ -1,14 +1,15 @@
 import * as React from 'npm:react@18.3.1'
 import { Body, Button, Container, Head, Html, Link, Preview, Section, Text } from 'npm:@react-email/components@0.0.22'
 import type { TemplateEntry } from './registry.ts'
-import { DEFAULT_REMINDERS, LINK_LABEL, SAMPLE, TEST_LINE, TEST_LINK, bodyBlocks, subjectLine } from '../factFindReminders.ts'
+import { DEFAULT_REMINDERS, LINK_LABEL, SAMPLE, TEST_LINE, TEST_LINK, bodyBlocks, subjectLine, type Values } from '../factFindReminders.ts'
 
-// A fact find reminder with the wording staff edit in Settings. The link is only ever the href of a button or text
-// link — never visible text. Today this is sent only as a test to the signed-in staff member (test: true).
-interface Props { subject?: string; body?: string; firstName?: string; brokerName?: string; link?: string; test?: boolean }
+// A reminder or close-off email with the wording staff edit in Settings › Reminders. The link is only ever the href
+// of a button or text link — never visible text. It is sent as a test to the signed-in staff member (test: true) and
+// by the manual per-deal close-off; nothing sends it automatically.
+interface Props { subject?: string; body?: string; firstName?: string; brokerName?: string; link?: string; linkLabel?: string; documents?: string[]; closeDate?: string; test?: boolean }
 
-const Email = ({ subject = DEFAULT_REMINDERS[0].subject, body = DEFAULT_REMINDERS[0].body, firstName = SAMPLE.first_name, brokerName = SAMPLE.broker_name, link = TEST_LINK, test = false }: Props) => {
-  const values = { first_name: firstName, broker_name: brokerName }
+const Email = ({ subject = DEFAULT_REMINDERS[0].subject, body = DEFAULT_REMINDERS[0].body, firstName = SAMPLE.first_name, brokerName = SAMPLE.broker_name, link = TEST_LINK, linkLabel = LINK_LABEL, documents, closeDate, test = false }: Props) => {
+  const values: Values = { first_name: firstName, broker_name: brokerName, ...(documents ? { documents_outstanding: documents } : {}), ...(closeDate ? { close_date: closeDate } : {}) }
   return (
     <Html lang="en">
       <Head />
@@ -19,13 +20,14 @@ const Email = ({ subject = DEFAULT_REMINDERS[0].subject, body = DEFAULT_REMINDER
           <Text style={brand}>Margin Finance</Text>
           {bodyBlocks(body, values).map((lines, i) => {
             const first = lines[0]?.[0]
-            if (first && 'link' in first && first.link === 'button') return <Button key={i} href={link} style={button}>{LINK_LABEL}</Button>
+            if (first && 'link' in first && first.link === 'button') return <Button key={i} href={link} style={button}>{linkLabel}</Button>
+            if (first && 'bullet' in first) return <Text key={i} style={paragraph}>{lines.map((parts, j) => <React.Fragment key={j}>{j ? <br /> : null}• {'bullet' in parts[0] ? parts[0].bullet : ''}</React.Fragment>)}</Text>
             return (
               <Text key={i} style={paragraph}>
                 {lines.map((parts, j) => (
                   <React.Fragment key={j}>
                     {j ? <br /> : null}
-                    {parts.map((part, k) => 'text' in part ? <React.Fragment key={k}>{part.text}</React.Fragment> : <Link key={k} href={link} style={anchor}>{LINK_LABEL}</Link>)}
+                    {parts.map((part, k) => 'text' in part ? <React.Fragment key={k}>{part.text}</React.Fragment> : 'link' in part ? <Link key={k} href={link} style={anchor}>{linkLabel}</Link> : null)}
                   </React.Fragment>
                 ))}
               </Text>
@@ -40,7 +42,7 @@ const Email = ({ subject = DEFAULT_REMINDERS[0].subject, body = DEFAULT_REMINDER
 export const template = {
   component: Email,
   subject: (data: Record<string, unknown>) => String(data.subjectLine || 'Your fact find'),
-  displayName: 'Fact find reminder (test only — not sent to clients)',
+  displayName: 'Reminder / close-off email (tests, and the manual close-off on a deal)',
   previewData: { subject: DEFAULT_REMINDERS[0].subject, subjectLine: subjectLine(DEFAULT_REMINDERS[0].subject, SAMPLE), body: DEFAULT_REMINDERS[0].body, firstName: SAMPLE.first_name, brokerName: SAMPLE.broker_name, link: TEST_LINK, test: true },
 } satisfies TemplateEntry
 

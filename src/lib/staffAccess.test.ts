@@ -169,6 +169,7 @@ describe('referral source data stays', () => {
   it('drops no table or column', () => {
     const migrations = readdirSync('drizzle/migrations').filter(f => f.endsWith('.sql')).sort();
     // Nothing after the close-file migration removes a table or column (the Whiteboard migration only adds).
-    for (const file of migrations.filter(f => f > '0035_')) expect(readFileSync(`drizzle/migrations/${file}`, 'utf8'), file).not.toMatch(/DROP\s+(TABLE|COLUMN)|ALTER\s+TABLE[^;]*\bDROP\b/i);
+    // Replacing a check constraint (0044 widens the reminder types) removes no data, so DROP CONSTRAINT is allowed.
+    for (const file of migrations.filter(f => f > '0035_')) expect(readFileSync(`drizzle/migrations/${file}`, 'utf8'), file).not.toMatch(/DROP\s+(TABLE|COLUMN)|ALTER\s+TABLE[^;]*\bDROP\b(?!\s+CONSTRAINT)/i);
   });
 });

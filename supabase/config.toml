@@ -62,3 +62,6 @@ verify_jwt = false
 
 [functions.fact-find-reminder-test]
 verify_jwt = true
+
+[functions.deal-close-off]
+verify_jwt = true

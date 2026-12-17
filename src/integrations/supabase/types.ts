@@ -1644,6 +1644,7 @@ export type Database = {
           delay_days: number
           display_order: number
           enabled: boolean
+          grace_days: number | null
           id: string
           name: string
           reminder_key: string
@@ -1661,6 +1662,7 @@ export type Database = {
           delay_days: number
           display_order?: number
           enabled?: boolean
+          grace_days?: number | null
           id?: string
           name: string
           reminder_key: string
@@ -1677,6 +1679,7 @@ export type Database = {
           delay_days?: number
           display_order?: number
           enabled?: boolean
+          grace_days?: number | null
           id?: string
           name?: string
           reminder_key?: string
@@ -4313,6 +4316,15 @@ export type Database = {
     }
     Functions: {
       _audit_actor: { Args: Record<PropertyKey, never>; Returns: string }
+      _deal_close_to_lost: {
+        Args: {
+          _check_only: boolean
+          _email: Json
+          _lead_id: string
+          _reason: string
+        }
+        Returns: Json
+      }
       accept_lead_referral: {
         Args: { _referral_id: string }
         Returns: undefined
@@ -4393,6 +4405,11 @@ export type Database = {
         }
         Returns: string
       }
+      deal_close_off_after_email: {
+        Args: { _lead_id: string; _sent_to: string; _subject: string }
+        Returns: Json
+      }
+      deal_close_off_check: { Args: { _lead_id: string }; Returns: Json }
       deal_close_to_lost: {
         Args: { _lead_id: string; _reason: string }
         Returns: Json

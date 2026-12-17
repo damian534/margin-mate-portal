@@ -8,6 +8,8 @@ export type CloseEntry = {
   kind: 'closed' | 'reopened'; at: string; by?: string | null; by_name?: string | null;
   /** Closed: the broker's reason (empty when none was given), where the deal was, and the links that stopped working. */
   reason?: string | null; from_status?: string | null; from_wip_status?: string | null; from_label?: string | null; lost_status?: string | null; links_revoked?: number; links_active?: number;
+  /** Closed by the manual close-off: the address the close-off email went to, its subject, and the document portal links switched off. */
+  emailed_to?: string | null; email_subject?: string | null; portal_links_revoked?: number; portal_links_active?: number;
   /** Reopened: where the deal went, and whether that was the stage it had been closed from. */
   to_status?: string | null; to_wip_status?: string | null; to_label?: string | null; known?: boolean;
 };
@@ -130,6 +132,7 @@ export function reopenToast(name: string, outcome: CloseOutcome, sample = false)
 /** One line for an audit trail or banner, from a history entry. */
 export function entryText(entry: CloseEntry): string {
   const by = entry.by_name ? ` by ${entry.by_name}` : '';
+  if (entry.kind === 'closed' && entry.emailed_to) return `Close-off email sent to ${entry.emailed_to}, then file closed and moved to Lost${by}${entry.from_label ? ` — was in ${entry.from_label}` : ''}. Reason: ${entry.reason ?? 'none given'}. ${count(entry.links_revoked ?? 0, 'personal link')} and ${count(entry.portal_links_revoked ?? 0, 'document portal link')} cancelled`;
   if (entry.kind === 'closed') return `File closed and moved to Lost${by}${entry.from_label ? ` — was in ${entry.from_label}` : ''}. ${entry.reason ? `Reason: ${entry.reason}` : 'No reason given'}. ${count(entry.links_revoked ?? 0, 'personal link')} cancelled; nothing was sent`;
   return `File reopened${by} — back in Onboarding${entry.to_label ? ` (${entry.to_label})` : ''}. Cancelled links stay cancelled; nothing was sent`;
 }

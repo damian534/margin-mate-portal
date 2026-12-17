@@ -12,30 +12,32 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { FF } from '@/lib/ffLook';
 import { defaultReminders, factFindRemindersApi, type Reminder } from '@/lib/factFindRemindersApi';
-import { LINK_LABEL, LINK_TOKEN, PLACEHOLDERS, SAMPLE, TEST_LINE, TEST_PREFIX, TRIGGERS, bodyBlocks, bodyWarnings, defaultFor, reminderProblems, subjectLine, timingLabel, triggerOf, type ReminderTrigger } from '../../supabase/functions/_shared/factFindReminders';
+import { CLOSE_DATE_TOKEN, DOCS_TOKEN, FINAL_KEY, GROUPS, LINK_TOKEN, SAMPLE, SAMPLE_DOCUMENTS, TEST_LINE, TEST_PREFIX, bodyBlocks, bodyWarnings, defaultFor, linkLabelFor, placeholdersFor, reminderProblems, sampleValues, subjectLine, timingLabel, triggerOf, triggersFor, type ReminderGroup, type ReminderTrigger, type Values } from '../../supabase/functions/_shared/factFindReminders';
 
 /** Where every fact find email is sent from. Shown as-is so the preview matches what arrives. */
 export const REMINDER_FROM = 'Margin Connect <noreply@connect.margin.com.au>';
 export const REMINDER_SENDER_NOTE = 'Fact-find emails send from Margin Connect <noreply@connect.margin.com.au>. This differs from the Branding default sender (Margin Finance <noreply@margin.com.au>) used for other automated emails.';
 export const REMINDERS_BANNER = 'Disabled reminders do not send. Automatic sending is not switched on yet — turning a reminder on saves your preference but will not email clients until the sending scheduler is separately activated.';
-const same = (a: Reminder, b: Reminder) => a.name === b.name && a.trigger === b.trigger && a.days === b.days && a.enabled === b.enabled && a.subject === b.subject && a.body === b.body;
+const same = (a: Reminder, b: Reminder) => a.name === b.name && a.trigger === b.trigger && a.days === b.days && a.enabled === b.enabled && Object.is(a.graceDays, b.graceDays) && a.subject === b.subject && a.body === b.body;
 
 interface Props { api?: typeof factFindRemindersApi }
 
-/** Settings › Fact Find Reminders: edit, save, reset and test the wording. Nothing here sends to a client. */
+/** Settings › Reminders (Fact Find, Documents, Close Off): edit, save, reset and test the wording. Nothing here sends to a client. */
 export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props) {
   const { user, effectiveBrokerId, isPreviewMode } = useAuth();
   const queryClient = useQueryClient();
   const queryKey = useMemo(() => ['fact-find-reminders', effectiveBrokerId, isPreviewMode], [effectiveBrokerId, isPreviewMode]);
   const { data: saved, isLoading, error } = useQuery<Reminder[]>({ queryKey, enabled: isPreviewMode || !!effectiveBrokerId, queryFn: () => (isPreviewMode ? Promise.resolve(defaultReminders()) : api.load(effectiveBrokerId!)) });
   const [drafts, setDrafts] = useState<Record<string, Reminder>>({});
+  const [group, setGroup] = useState<ReminderGroup>('fact_find');
   const [active, setActive] = useState<string | null>(null);
   const [busy, setBusy] = useState<'save' | 'test' | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const subjectRef = useRef<HTMLInputElement>(null); const bodyRef = useRef<HTMLTextAreaElement>(null);
   const lastField = useRef<'subject' | 'body'>('body');
 
-  useEffect(() => { if (saved && !active) setActive(saved[0]?.key ?? null); }, [saved, active]);
+  const inGroup = (list: Reminder[], g: ReminderGroup) => list.filter(x => x.group === g).sort((a, b) => (defaultFor(a.key)?.sort ?? 0) - (defaultFor(b.key)?.sort ?? 0));
+  useEffect(() => { if (saved && !active) setActive(inGroup(saved, group)[0]?.key ?? null); }, [saved, active, group]);
 
   if (error) return <div className="ff-card p-6 text-sm text-destructive" role="alert">The reminders could not be loaded. Please reload the page.</div>;
   if (isLoading || !saved) return <div className="text-sm text-muted-foreground">Loading…</div>;
@@ -44,7 +46,10 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
   const dirty = (key: string) => !!drafts[key] && !same(drafts[key], saved.find(r => r.key === key)!);
   const r = active ? current(active) : null;
   const edit = (patch: Partial<Reminder>) => { if (r) setDrafts(d => ({ ...d, [r.key]: { ...r, ...patch } })); };
-  const problems = r ? reminderProblems(r) : {};
+  const problems = r ? reminderProblems({ ...r, graceDays: r.graceDays ?? undefined }) : {};
+  const values: Values = r ? sampleValues(r.key, r.graceDays) : SAMPLE;
+  const linkLabel = linkLabelFor(group); const listed = inGroup(saved, group);
+  const openGroup = (g: ReminderGroup) => { setGroup(g); setActive(inGroup(saved, g)[0]?.key ?? null); };
   const blocked = Object.keys(problems).length > 0;
   const ownEmail = user?.email ?? '';
 
@@ -78,7 +83,7 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
     if (isPreviewMode) { toast.info('Sample mode — no email is sent.'); return; }
     setBusy('test');
     try {
-      const to = await api.sendTest(r.subject, r.body);
+      const to = await api.sendTest(r);
       toast.success(`Test sent to ${to}`, { description: dirty(r.key) ? 'It used the wording on screen, including your unsaved edits.' : 'It used the saved wording.' });
     } catch (cause) {
       toast.error('The test was not sent', { description: cause instanceof Error ? cause.message : 'Please try again.' });
@@ -94,11 +99,19 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
   return (
     <div className="space-y-4" data-testid="ffr">
       <div className="ff-card p-5 space-y-4">
-        <div className="flex items-center gap-2"><BellRing className="w-5 h-5 text-primary" /><h2 className="text-lg font-semibold">Fact Find Reminders</h2></div>
+        <div className="flex items-center gap-2"><BellRing className="w-5 h-5 text-primary" /><h2 className="text-lg font-semibold">Reminders</h2></div>
         <div role="note" data-testid="ffr-banner" className="flex gap-2 rounded-md border border-warning/50 bg-warning/15 px-3 py-2.5 text-sm"><Info className="w-4 h-4 mt-0.5 shrink-0" /><p>{REMINDERS_BANNER}</p></div>
+        <div role="tablist" aria-label="Reminder groups" className="flex flex-wrap gap-2" data-testid="ffr-groups">
+          {GROUPS.map(g => { const rows = inGroup(saved, g.key); const on = rows.filter(x => x.enabled).length; return (
+            <button key={g.key} type="button" role="tab" aria-selected={group === g.key} data-testid={`ffr-group-${g.key}`} onClick={() => openGroup(g.key)}
+              className={`rounded-md border px-3.5 py-2 text-sm font-semibold transition-colors ${group === g.key ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card text-foreground hover:bg-muted'}`}>
+              {g.label} <span className="font-normal opacity-80">· {rows.length}{on ? ` · ${on} On` : ''}</span>{rows.some(x => dirty(x.key)) && <span className="ml-1.5" title="Unsaved changes">●</span>}
+            </button>); })}
+        </div>
+        {group === 'close_off' && <p className="text-xs text-muted-foreground" data-testid="ffr-closeoff-note">The “Close-off final” wording is also what the manual “Send close-off email and close file” action on a deal sends. That action is pressed by a person for one deal at a time and works whether this reminder is On or Off.</p>}
         <div className={FF.list} data-testid="ffr-summary">
           <div className="hidden md:grid grid-cols-[1.4fr_1.2fr_1.4fr_0.6fr_0.5fr_auto] gap-3 px-4 py-2 ff-eyebrow"><span>Reminder</span><span>Trigger</span><span>Timing</span><span>Channel</span><span>State</span><span className="w-12" /></div>
-          {saved.map(s => { const x = saved.find(v => v.key === s.key)!; return (
+          {listed.map(s => { const x = s; return (
             <div key={s.key} data-testid={`ffr-row-${s.key}`} className={`grid md:grid-cols-[1.4fr_1.2fr_1.4fr_0.6fr_0.5fr_auto] gap-x-3 gap-y-1 items-center px-4 py-2.5 text-sm ${active === s.key ? 'bg-muted/60' : ''}`}>
               <button type="button" className={`${FF.rowTitle} ${FF.rowTitleButton}`} onClick={() => setActive(s.key)}>{x.name}{dirty(s.key) && <span className="ml-2 text-[11px] font-semibold text-primary" data-testid={`ffr-dirty-${s.key}`}>● unsaved</span>}</button>
               <span className="text-muted-foreground">{triggerOf(x.trigger).label}</span>
@@ -133,12 +146,16 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
               <div className="space-y-1.5"><Label htmlFor="ffr-trigger">Trigger</Label>
                 <Select value={r.trigger} onValueChange={v => edit({ trigger: v as ReminderTrigger })}>
                   <SelectTrigger id="ffr-trigger"><SelectValue /></SelectTrigger>
-                  <SelectContent>{TRIGGERS.map(t => <SelectItem key={t.key} value={t.key}>{t.label}</SelectItem>)}</SelectContent>
+                  <SelectContent>{triggersFor(r.group).map(t => <SelectItem key={t.key} value={t.key}>{t.label}</SelectItem>)}</SelectContent>
                 </Select></div>
               <div className="space-y-1.5"><Label htmlFor="ffr-days">Days</Label>
                 <Input id="ffr-days" type="number" min={1} step={1} value={Number.isFinite(r.days) ? r.days : ''} onChange={e => edit({ days: e.target.value === '' ? NaN : Number(e.target.value) })} aria-invalid={!!problems.days} /></div>
             </div>
             {problems.days ? <p className="text-xs text-destructive -mt-2">{problems.days}</p> : <p className="text-xs text-muted-foreground -mt-2" data-testid="ffr-counts">{timingLabel(r.trigger, r.days)}. {triggerOf(r.trigger).countsFrom}</p>}
+
+            {r.graceDays !== null && <div className="space-y-1.5"><Label htmlFor="ffr-grace">Grace days</Label>
+              <Input id="ffr-grace" type="number" min={1} step={1} className="sm:w-[140px]" value={Number.isFinite(r.graceDays) ? r.graceDays : ''} onChange={e => edit({ graceDays: e.target.value === '' ? NaN : Number(e.target.value) })} aria-invalid={!!problems.graceDays} />
+              {problems.graceDays ? <p className="text-xs text-destructive">{problems.graceDays}</p> : <p className="text-xs text-muted-foreground" data-testid="ffr-grace-note"><code>{CLOSE_DATE_TOKEN}</code> is the day the email is sent plus {r.graceDays} day{r.graceDays === 1 ? '' : 's'}. Sent today, it would read “{values.close_date}”.</p>}</div>}
 
             <div className="space-y-1.5"><Label>Channel</Label>
               <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -154,12 +171,16 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
             <div className="space-y-1.5"><Label htmlFor="ffr-body">Message</Label>
               <Textarea id="ffr-body" ref={bodyRef} rows={14} value={r.body} onFocus={() => { lastField.current = 'body'; }} onChange={e => edit({ body: e.target.value })} aria-invalid={!!problems.body} />
               {problems.body && <p className="text-xs text-destructive">{problems.body}</p>}
-              {!problems.body && bodyWarnings(r.body).map(w => <p key={w} className="text-xs text-foreground rounded border border-warning/50 bg-warning/15 px-2 py-1">{w}</p>)}</div>
+              {!problems.body && bodyWarnings(r.body, r.key).map(w => <p key={w} className="text-xs text-foreground rounded border border-warning/50 bg-warning/15 px-2 py-1">{w}</p>)}</div>
 
             <div className="space-y-1.5">
               <p className="ff-eyebrow">Placeholders — click to insert</p>
-              <div className="flex flex-wrap gap-1.5">{PLACEHOLDERS.map(p => <Button key={p.token} type="button" size="sm" variant="outline" className="h-7 px-2 font-mono text-xs" title={p.meaning} onClick={() => insert(p.token, p.subject)}>{p.token}</Button>)}</div>
-              <p className="text-xs text-muted-foreground">Names go where you last clicked (subject or message). <code>{LINK_TOKEN}</code> goes in the message only and shows as a “{LINK_LABEL}” button in the email and the preview — the client’s link address itself is never shown as text.</p>
+              <div className="flex flex-wrap gap-1.5">{placeholdersFor(r.key).map(p => <Button key={p.token} type="button" size="sm" variant="outline" className="h-7 px-2 font-mono text-xs" title={p.meaning} onClick={() => insert(p.token, p.subject)}>{p.token}</Button>)}</div>
+              <p className="text-xs text-muted-foreground" data-testid="ffr-placeholder-help">Names go where you last clicked (subject or message).
+                {group !== 'close_off' && <> <code>{LINK_TOKEN}</code> goes in the message only and shows as a “{linkLabel}” button in the email and the preview — the client’s link address itself is never shown as text.</>}
+                {group === 'documents' && <> <code>{DOCS_TOKEN}</code> becomes a bulleted list of the documents that client still has to provide; the preview and tests use a sample list.</>}
+                {r.graceDays !== null && <> <code>{CLOSE_DATE_TOKEN}</code> becomes the close date — the day the email is sent plus the grace days.</>}
+                {r.key === FINAL_KEY && <> This email has no link and no close date.</>}</p>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
@@ -174,18 +195,19 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
               <div className="rounded-md border bg-background">
                 <dl className="border-b px-4 py-3 text-sm space-y-1">
                   <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted-foreground">From</dt><dd data-testid="ffr-from">{REMINDER_FROM}</dd></div>
-                  <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted-foreground">Subject</dt><dd className="font-semibold break-words min-w-0" data-testid="ffr-preview-subject">{subjectLine(r.subject, SAMPLE) || '—'}</dd></div>
+                  <div className="flex gap-2"><dt className="w-16 shrink-0 text-muted-foreground">Subject</dt><dd className="font-semibold break-words min-w-0" data-testid="ffr-preview-subject">{subjectLine(r.subject, values) || '—'}</dd></div>
                 </dl>
                 <div className="px-4 py-4 text-sm leading-6" data-testid="ffr-preview-body">
                   <p className="mb-3 font-semibold text-primary">Margin Finance</p>
-                  {bodyBlocks(r.body, SAMPLE).map((lines, i) => {
+                  {bodyBlocks(r.body, values).map((lines, i) => {
                     const first = lines[0]?.[0];
-                    if (first && 'link' in first && first.link === 'button') return <p key={i} className="mb-4"><span className="inline-block rounded-md bg-primary px-5 py-2.5 font-semibold text-primary-foreground">{LINK_LABEL}</span></p>;
-                    return <p key={i} className="mb-3 break-words">{lines.map((parts, j) => <span key={j}>{j > 0 && <br />}{parts.map((part, k) => 'text' in part ? <span key={k}>{part.text}</span> : <span key={k} className="text-primary underline">{LINK_LABEL}</span>)}</span>)}</p>;
+                    if (first && 'link' in first && first.link === 'button') return <p key={i} className="mb-4"><span className="inline-block rounded-md bg-primary px-5 py-2.5 font-semibold text-primary-foreground">{linkLabel}</span></p>;
+                    if (first && 'bullet' in first) return <ul key={i} className="mb-3 list-disc pl-5" data-testid="ffr-preview-documents">{lines.map((parts, j) => <li key={j}>{'bullet' in parts[0] ? parts[0].bullet : ''}</li>)}</ul>;
+                    return <p key={i} className="mb-3 break-words">{lines.map((parts, j) => <span key={j}>{j > 0 && <br />}{parts.map((part, k) => 'text' in part ? <span key={k}>{part.text}</span> : <span key={k} className="text-primary underline">{linkLabel}</span>)}</span>)}</p>;
                   })}
                 </div>
               </div>
-              <p className="text-xs text-muted-foreground">Sample values: first name “{SAMPLE.first_name}”, broker “{SAMPLE.broker_name}”. Every email also carries the standard unsubscribe footer.</p>
+              <p className="text-xs text-muted-foreground">Sample values: first name “{SAMPLE.first_name}”, broker “{SAMPLE.broker_name}”{group === 'documents' ? `, documents “${SAMPLE_DOCUMENTS.join('; ')}”` : ''}{values.close_date ? `, close date “${values.close_date}” (today plus the grace days)` : ''}. Every email also carries the standard unsubscribe footer.</p>
               <p className="rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground" data-testid="ffr-sender-note">{REMINDER_SENDER_NOTE}</p>
             </div>
 
@@ -194,7 +216,7 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
               <div className="space-y-1.5"><Label htmlFor="ffr-test-to">Goes to (locked to your sign-in)</Label>
                 <Input id="ffr-test-to" value={ownEmail} readOnly disabled /></div>
               <p className="text-xs text-muted-foreground">
-                A test can only go to your own address — never to a client. The subject starts with {TEST_PREFIX.trim()}, the email says “{TEST_LINE}”, it uses the sample details above, and its button opens the fact find test preview rather than any client’s link.
+                A test can only go to your own address — never to a client. The subject starts with {TEST_PREFIX.trim()}, the email says “{TEST_LINE}”, it uses the sample details above{group === 'close_off' ? '' : ', and its button opens the fact find test preview rather than any client’s link'}.
                 {' '}<span data-testid="ffr-test-uses" className="font-medium text-foreground">{dirty(r.key) ? 'It will use the wording on screen now, including your unsaved edits.' : 'It will use the saved wording shown here.'}</span>
               </p>
               <Button type="button" variant="outline" onClick={sendTest} disabled={!ownEmail || !!problems.subject || !!problems.body || busy !== null}><Send className="w-4 h-4 mr-2" /> {busy === 'test' ? 'Sending…' : 'Send test to myself'}</Button>
@@ -206,7 +228,7 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
       <AlertDialog open={confirmReset} onOpenChange={setConfirmReset}>
         <AlertDialogContent>
           <AlertDialogHeader><AlertDialogTitle>Reset to default wording?</AlertDialogTitle>
-            <AlertDialogDescription>This puts back the original subject and message for “{r?.name}”. The name, trigger, days and On/Off state are not changed. Nothing is saved until you press Save.</AlertDialogDescription></AlertDialogHeader>
+            <AlertDialogDescription>This puts back the original subject and message for “{r?.name}”. The name, trigger, days{r?.graceDays != null ? ', grace days' : ''} and On/Off state are not changed. Nothing is saved until you press Save.</AlertDialogDescription></AlertDialogHeader>
           <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={reset}>Reset wording</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

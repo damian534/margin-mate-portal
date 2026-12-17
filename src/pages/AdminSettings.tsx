@@ -53,7 +53,7 @@ export default function AdminSettings() {
     { value: 'lead-sources', label: 'Lead Sources', icon: Tag },
     { value: 'lenders', label: 'Lenders', icon: Building2 },
     { value: 'fact-find', label: 'Fact Find', icon: ClipboardList },
-    { value: 'fact-find-reminders', label: 'Fact Find Reminders', icon: BellRing },
+    { value: 'fact-find-reminders', label: 'Reminders', icon: BellRing },
     ...(role !== 'broker_staff'
       ? [{ value: 'milestone-emails', label: 'Milestone Emails', icon: Mail }]
       : []),

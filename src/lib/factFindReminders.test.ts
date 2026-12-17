@@ -1,14 +1,14 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { DEFAULT_REMINDERS, LINK_TOKEN, SAMPLE, TEST_LINK, bodyBlocks, bodyWarnings, reminderProblems, subjectLine, testSubject, timingLabel } from '../../supabase/functions/_shared/factFindReminders';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { DEFAULT_REMINDERS, GROUPS, LINK_TOKEN, SAMPLE, SAMPLE_DOCUMENTS, TEST_LINK, bodyBlocks, bodyWarnings, closeDate, defaultFor, linkLabelFor, placeholdersFor, reminderProblems, sampleValues, subjectLine, testSubject, timingLabel, triggersFor, unfilled } from '../../supabase/functions/_shared/factFindReminders';
 import { defaultReminders } from '@/lib/factFindRemindersApi';
 
 const read = (path: string) => readFileSync(path, 'utf8');
 
 describe('fact find reminder wording', () => {
   it('seeds the five reminders with the agreed triggers, days and subjects', () => {
-    expect(DEFAULT_REMINDERS.map(d => [d.name, d.trigger, d.days, d.subject])).toEqual([
+    expect(DEFAULT_REMINDERS.slice(0, 5).map(d => [d.name, d.trigger, d.days, d.subject])).toEqual([
       ['Day 2 — not started', 'not_started', 2, 'A quick nudge to get started, {{first_name}}'],
       ['Day 5 — not started', 'not_started', 5, 'Your fact find is still waiting, {{first_name}}'],
       ['Day 10 — not started', 'not_started', 10, 'Shall we keep your file open, {{first_name}}?'],
@@ -18,14 +18,16 @@ describe('fact find reminder wording', () => {
     expect(DEFAULT_REMINDERS[0].body).toBe('Hi {{first_name}},\n\nJust a friendly nudge — your fact find is ready and waiting whenever you are. It only takes a few minutes, and you can save and come back to it at any time.\n\n{{fact_find_link}}\n\nIf you have any questions, just reply to this email or give us a call.\n\nKind regards,\n{{broker_name}}\nMargin Finance');
   });
   it('starts every reminder off', () => {
-    expect(defaultReminders().map(r => r.enabled)).toEqual([false, false, false, false, false]);
+    expect(defaultReminders()).toHaveLength(9); expect(defaultReminders().every(r => r.enabled === false)).toBe(true);
+    const seed = read('supabase/seeds/reminders_documents_close_off.sql');
+    expect(seed).toMatch(/d\.grace_days, false, d\.subject/); expect(seed).toMatch(/ON CONFLICT \(broker_id, reminder_key\) DO NOTHING/); expect(seed).not.toMatch(/\btrue\b|\bUPDATE\b|\bDELETE\b/i);
     const sql = read('drizzle/migrations/0043_fact_find_reminders.sql');
     expect(sql).toMatch(/enabled boolean NOT NULL DEFAULT false/);
     expect(sql).toMatch(/ON CONFLICT \(broker_id, reminder_key\) DO NOTHING/);
     expect(sql).not.toMatch(/\btrue\b/i);
   });
   it('the database starting wording is the same as the reset wording', () => {
-    const sql = read('drizzle/migrations/0043_fact_find_reminders.sql').replace(/''/g, "'").replace(/\\n/g, '\n');
+    const sql = (read('drizzle/migrations/0043_fact_find_reminders.sql') + read('supabase/seeds/reminders_documents_close_off.sql')).replace(/''/g, "'").replace(/\\n/g, '\n');
     for (const d of DEFAULT_REMINDERS) { expect(sql).toContain(d.subject); expect(sql).toContain(d.body); }
   });
   it('fills names and never shows the link as text', () => {
@@ -63,12 +65,79 @@ describe('fact find reminder test send', () => {
   it('sends only to the signed-in staff member, and accepts wording only', () => {
     expect(fn).toContain("const own = (user.email ?? '').trim();");
     expect(fn).toContain("sendTemplateEmail('fact-find-reminder', own,");
-    expect(fn).toContain('z.object({ subject: z.string().min(1).max(SUBJECT_MAX), body: z.string().min(1).max(BODY_MAX) }).strict()');
+    expect(fn).toContain('z.object({ key: z.enum(KEYS).default(KEYS[0]), subject: z.string().min(1).max(SUBJECT_MAX), body: z.string().min(1).max(BODY_MAX), grace_days: z.number().int().min(1).max(DAYS_MAX).optional() }).strict()');
     expect(fn).toContain('callerIsStaff(caller, user.id)');
     expect(fn).toContain('link: TEST_LINK, test: true');
     expect(fn).not.toMatch(/SERVICE_ROLE|\.from\('(leads|fact_find|contacts)/);
   });
   it('no scheduler or other function reads the reminders', () => {
-    for (const name of ['process-workflows', 'send-document-reminders', 'fact-find', 'send-fact-find']) expect(read(`supabase/functions/${name}/index.ts`)).not.toContain('fact_find_reminders');
+    // Only the manual per-deal close-off reads the saved wording, and it never looks at the On/Off switch.
+    const readers = readdirSync('supabase/functions').filter(name => existsSync(`supabase/functions/${name}/index.ts`) && read(`supabase/functions/${name}/index.ts`).includes('fact_find_reminders'));
+    expect(readers).toEqual(['deal-close-off']);
+    const closeOff = read('supabase/functions/deal-close-off/index.ts');
+    expect(closeOff).toContain(".from('fact_find_reminders').select('subject,body')"); expect(closeOff).not.toMatch(/enabled|cron|schedule\(/i);
+    expect(read('supabase/functions/_shared/closeOff.ts')).not.toMatch(/enabled/);
+    const migration = read('drizzle/migrations/0044_reminders_documents_close_off.sql');
+    expect(migration).not.toMatch(/cron\.|net\.http_post|CREATE TRIGGER|\bDELETE\b/i);
+  });
+});
+
+describe('documents and close-off reminders', () => {
+  const by = (key: string) => defaultFor(key)!;
+  it('groups the nine reminders: four fact find, three documents, two close off', () => {
+    const inGroup = (g: string) => DEFAULT_REMINDERS.filter(d => d.group === g).sort((a, b) => a.sort - b.sort).map(d => [d.name, d.trigger, d.days]);
+    expect(GROUPS.map(g => g.label)).toEqual(['Fact Find', 'Documents', 'Close Off']);
+    expect(inGroup('fact_find').map(r => r[0])).toEqual(['Day 2 — not started', 'Day 5 — not started', 'Day 10 — not started', 'Started but not signed']);
+    expect(inGroup('documents')).toEqual([['Documents requested — none uploaded yet', 'documents_none_uploaded', 3], ['Documents outstanding', 'documents_outstanding', 5], ['Documents partially uploaded', 'documents_partial', 7]]);
+    expect(inGroup('close_off')).toEqual([['Close-off warning', 'close_off_warning', 14], ['Close-off final — closes the file', 'close_off_final', 7]]);
+    expect(by('close_off_warning').graceDays).toBe(7); expect(by('close_off_final').graceDays).toBeUndefined();
+    expect(triggersFor('documents').map(t => t.label)).toEqual(['Documents requested, none uploaded', 'Documents outstanding', 'Documents partially uploaded, still outstanding']);
+    expect(triggersFor('close_off').map(t => t.label)).toEqual(['No client activity / documents outstanding', 'No response after close-off warning']);
+    expect(timingLabel('documents_none_uploaded', 3)).toBe('3 days after documents requested'); expect(timingLabel('close_off_final', 7)).toBe('7 days after warning');
+  });
+  it('uses the agreed wording', () => {
+    expect(by('documents_none_uploaded').subject).toBe('A quick reminder about your documents, {{first_name}}');
+    expect(by('documents_none_uploaded').body).toBe("Hi {{first_name}},\n\nJust a friendly reminder about the documents we requested for your finance application — we haven't received any just yet.\n\nWe still need:\n{{documents_outstanding}}\n\nYou can upload them securely here:\n\n{{fact_find_link}}\n\nIf you're having trouble finding anything, just reply to this email or give us a call and we'll help you work through it.\n\nKind regards,\n{{broker_name}}\nMargin Finance");
+    expect(by('documents_partial').subject).toBe('Thanks for uploading — a few documents still to go, {{first_name}}');
+    expect(by('documents_partial').body).toBe("Hi {{first_name}},\n\nThanks for the documents you've uploaded so far. There are still a few outstanding before we can keep your application moving:\n\n{{documents_outstanding}}\n\nYou can upload the rest securely here:\n\n{{fact_find_link}}\n\nIf anything on the list is tricky to get hold of, let us know and we'll help you work through it.\n\nKind regards,\n{{broker_name}}\nMargin Finance");
+    expect(by('close_off_warning').subject).toBe("We Haven't Heard From You");
+    expect(by('close_off_warning').body).toBe("Hi {{first_name}},\n\nI've reached out via phone and email a few times to check in on your progress with providing us with the documentation required to assist you with your finance application.\n\nIf I don't hear back from you by {{close_date}}, I will be closing off your file.\n\nIf you'd like to continue, please let me know, and I'll gladly reopen it and assist with the next steps.\n\nThank you\n\nKind regards,\nCorina Spiteri\nExecutive Assistant\nEmail sent on behalf of {{broker_name}}\nMargin Finance");
+    expect(by('close_off_final').subject).toBe('We Are Closing Off Your File');
+    expect(by('close_off_final').body).toBe("Hi {{first_name}},\n\nI've reached out via phone and email a few times to check in on your progress with providing us with the documentation required to assist you with your finance application.\n\nAs I haven't heard back, we'll be closing your file for now.\n\nIf you'd like to continue, please let me know, and I'll gladly reopen it and assist with the next steps.\n\nThank you\n\nKind regards,\nCorina Spiteri\nExecutive Assistant\nEmail sent on behalf of {{broker_name}}\nMargin Finance");
+  });
+  it('lists each group’s placeholders and button label', () => {
+    const tokens = (key: string) => placeholdersFor(key).map(p => p.token);
+    expect(tokens('day2_not_started')).toEqual(['{{first_name}}', '{{broker_name}}', '{{fact_find_link}}']);
+    expect(tokens('documents_outstanding')).toEqual(['{{first_name}}', '{{broker_name}}', '{{documents_outstanding}}', '{{fact_find_link}}']);
+    expect(tokens('close_off_warning')).toEqual(['{{first_name}}', '{{broker_name}}', '{{close_date}}']);
+    expect(tokens('close_off_final')).toEqual(['{{first_name}}', '{{broker_name}}']);
+    expect(linkLabelFor('fact_find')).toBe('Continue your fact find'); expect(linkLabelFor('documents')).toBe('Upload your documents');
+  });
+  it('shows outstanding documents as a bulleted list and the link as a button', () => {
+    const values = sampleValues('documents_none_uploaded');
+    expect(values.documents_outstanding).toEqual(['Photo ID', 'Most recent payslip', 'Three months of bank statements']);
+    const blocks = bodyBlocks(by('documents_none_uploaded').body, values);
+    expect(blocks[2]).toEqual([[{ text: 'We still need:' }]]);
+    expect(blocks[3]).toEqual(SAMPLE_DOCUMENTS.map(item => [{ bullet: item }]));
+    expect(blocks[5]).toEqual([[{ link: 'button' }]]);
+    expect(JSON.stringify(blocks)).not.toMatch(/http|\{\{/);
+  });
+  it('works out the close date as the Melbourne send day plus the grace days', () => {
+    const now = new Date('2026-12-17T21:51:00Z'); // 08:51 Friday 18 December 2026 in Melbourne
+    expect(closeDate(7, now)).toBe('Friday, 25 December 2026'); expect(closeDate(1, now)).toBe('Saturday, 19 December 2026'); expect(closeDate(14, now)).toBe('Friday, 1 January 2027');
+    expect(closeDate(7, new Date('2026-12-18T12:59:00Z'))).toBe('Friday, 25 December 2026'); expect(closeDate(7, new Date('2026-12-18T13:01:00Z'))).toBe('Saturday, 26 December 2026');
+    expect(sampleValues('close_off_warning', 7, now).close_date).toBe('Friday, 25 December 2026'); expect(sampleValues('close_off_warning', 10, now).close_date).toBe('Monday, 28 December 2026');
+    expect(sampleValues('close_off_final', 7, now).close_date).toBeUndefined();
+    const text = JSON.stringify(bodyBlocks(by('close_off_warning').body, sampleValues('close_off_warning', 7, now)));
+    expect(text).toContain("If I don't hear back from you by Friday, 25 December 2026, I will be closing off your file."); expect(text).not.toContain('{{');
+  });
+  it('checks grace days only where a reminder has them, and warns about placeholders that cannot be filled', () => {
+    const ok = { name: 'Close-off warning', days: 14, subject: 'S', body: 'B' };
+    expect(reminderProblems(ok)).toEqual({}); expect(reminderProblems({ ...ok, graceDays: 7 })).toEqual({});
+    expect(reminderProblems({ ...ok, graceDays: 0 }).graceDays).toBeTruthy(); expect(reminderProblems({ ...ok, graceDays: NaN }).graceDays).toBeTruthy(); expect(reminderProblems({ ...ok, graceDays: 2.5 }).graceDays).toBeTruthy();
+    expect(bodyWarnings(by('close_off_final').body, 'close_off_final')).toEqual([]); expect(bodyWarnings(by('close_off_warning').body, 'close_off_warning')).toEqual([]);
+    expect(bodyWarnings('Closing on {{close_date}}', 'close_off_final')).toHaveLength(1);
+    expect(bodyWarnings(by('documents_partial').body, 'documents_partial')).toEqual([]);
+    expect(unfilled('By {{close_date}} {{first_name}} {{fact_find_link}}', SAMPLE, false)).toEqual(['{{close_date}}', '{{fact_find_link}}']); expect(unfilled('{{fact_find_link}}', SAMPLE, true)).toEqual([]);
   });
 });

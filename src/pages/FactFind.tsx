@@ -15,7 +15,8 @@ import { FactFindStateBadge } from '@/components/standalone-fact-find/DealFactFi
 import { StagePanel, saveStage } from '@/components/standalone-fact-find/FactFindStage';
 import { useDeleteChoice } from '@/components/standalone-fact-find/DeleteChoice';
 import { CloseFileButton, ReopenFileButton, useCloseFile } from '@/components/CloseFile';
-import { activeLinkCount, applyEntry, entryText, lastClose, prettyStage, reopenStage, withLinksRevoked, type CloseLead } from '@/lib/closeFile';
+import { CloseOffButton, useCloseOff } from '@/components/CloseOff';
+import { activeLinkCount, applyEntry, entryText, lastClose, prettyStage, reopenStage, withLinksRevoked, type CloseEntry, type CloseLead, type CloseTarget } from '@/lib/closeFile';
 import { getDealDashboard, getStatusDashboard, stageDashboard } from '@/lib/crmDashboardGroups';
 import { useLeadStatuses } from '@/hooks/useLeadStatuses';
 import { useWipStatuses } from '@/hooks/useWipStatuses';
@@ -103,11 +104,15 @@ export default function FactFind() {
   const onboardingStages = wipStatuses.filter(s => getStatusDashboard(s.name, wipStatuses, 'wip') === 'onboarding');
   const onOnboarding = (name: string) => getStatusDashboard(name, wipStatuses, 'wip') === 'onboarding';
   const dealOf = (find: FactFindRow): CloseLead => ({ id: find.deal_id, status: find.leads?.status ?? '', wip_status: find.leads?.wip_status ?? null, close_history: find.leads?.close_history ?? [] });
-  const closeFile = useCloseFile({ sample: isPreviewMode, lostStatus, onChanged: async (leadId, entry) => {
+  const onFileChanged = async (leadId: string, entry: CloseEntry) => {
     // Sample mode saves nothing: show the move, and the cancelled links, on this screen only.
     if (isPreviewMode) { setItems(list => list.map(item => { if (item.deal_id !== leadId) return item; const deal = applyEntry(dealOf(item), entry, lostStatus); const next = { ...item, leads: { ...item.leads!, status: deal.status, wip_status: deal.wip_status, close_history: deal.close_history } }; return entry.kind === 'closed' ? withLinksRevoked(next, entry.at) : next; })); return; }
     refreshDeals(); await load(true);
-  } });
+  };
+  const closeFile = useCloseFile({ sample: isPreviewMode, lostStatus, onChanged: onFileChanged });
+  // Manual close-off: emails the client the saved Close-off final wording, then closes the file the same way.
+  const closeOff = useCloseOff({ sample: isPreviewMode, lostStatus, onChanged: onFileChanged });
+  const closeTarget = (find: FactFindRow): CloseTarget => ({ lead: dealOf(find), name: findName(find), stageLabel: wipStatuses.find(s => s.name === find.leads?.wip_status)?.label ?? (find.leads?.wip_status ? prettyStage(find.leads.wip_status) : null), hasFactFind: true, links: activeLinkCount(find) });
   const fileBoard = current?.leads?.status ? getDealDashboard(dealOf(current), statuses, wipStatuses) : null; const closed = current ? lastClose(current.leads) : null;
 
   // The merged Onboarding board replaced the separate Fact Finds list.
@@ -143,7 +148,9 @@ export default function FactFind() {
         {fileBoard === 'onboarding' && <section className="ff-card p-5 space-y-3" aria-label="Close file" data-testid="file-section">
           <h2 className="text-lg font-semibold">Close file</h2>
           <p className="text-sm text-muted-foreground">Moves this deal to the Lost board and cancels the client’s personal fact-find link. Nothing is deleted: the fact find, answers, documents, notes, tasks and timeline are all kept, and nothing is sent to the client. It can be reopened from the Lost board.</p>
-          <CloseFileButton name={findName(current)} disabled={busy || closeFile.busy} className="h-11 sm:h-10" onClick={() => closeFile.askClose({ lead: dealOf(current), name: findName(current), stageLabel: wipStatuses.find(s => s.name === current.leads?.wip_status)?.label ?? (current.leads?.wip_status ? prettyStage(current.leads.wip_status) : null), hasFactFind: true, links: activeLinkCount(current) })} />
+          <CloseFileButton name={findName(current)} disabled={busy || closeFile.busy || closeOff.busy} className="h-11 sm:h-10" onClick={() => closeFile.askClose(closeTarget(current))} />
+          <p className="text-sm text-muted-foreground border-t pt-3" data-testid="close-off-help"><span className="font-semibold text-foreground">Or send the close-off email first.</span> Emails the client the saved “Close-off final” wording from Settings › Reminders, then closes the file with the reason “Closed off, no response”. You see the email and confirm before anything is sent, and it works whether that reminder is On or Off.</p>
+          <CloseOffButton name={findName(current)} disabled={busy || closeFile.busy || closeOff.busy} className="h-11 sm:h-10" onClick={() => closeOff.ask(closeTarget(current))} />
         </section>}
         {fileBoard === 'lost' && <section className="ff-card p-5 space-y-3" aria-label="Reopen file" data-testid="file-section">
           <h2 className="text-lg font-semibold">Reopen file</h2>
@@ -157,6 +164,6 @@ export default function FactFind() {
         </section>
       </>}
     </div>
-    {deletion.dialog}{closeFile.dialog}
+    {deletion.dialog}{closeFile.dialog}{closeOff.dialog}
   </main></div></div>;
 }

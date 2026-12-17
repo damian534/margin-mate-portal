@@ -9,7 +9,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.f
 
 import { FactFindRemindersSettings, REMINDERS_BANNER, REMINDER_SENDER_NOTE } from '@/components/FactFindRemindersSettings';
 import { defaultReminders, type Reminder } from '@/lib/factFindRemindersApi';
-import { DEFAULT_REMINDERS } from '../../supabase/functions/_shared/factFindReminders';
+import { DEFAULT_REMINDERS, closeDate } from '../../supabase/functions/_shared/factFindReminders';
 
 let stored: Reminder[];
 const api = { load: vi.fn(), save: vi.fn(), sendTest: vi.fn() };
@@ -25,11 +25,12 @@ beforeEach(() => {
 });
 
 describe('Fact Find Reminders settings', () => {
-  it('shows the banner and all five reminders, every one Off, by email', async () => {
+  it('shows the banner and the fact find reminders, every one Off, by email', async () => {
     show(); await ready();
     expect(screen.getByTestId('ffr-banner').textContent).toBe(REMINDERS_BANNER);
     expect(REMINDERS_BANNER).toBe('Disabled reminders do not send. Automatic sending is not switched on yet — turning a reminder on saves your preference but will not email clients until the sending scheduler is separately activated.');
-    for (const d of DEFAULT_REMINDERS) {
+    expect(screen.getByRole('heading', { name: 'Reminders' })).toBeTruthy();
+    for (const d of DEFAULT_REMINDERS.filter(x => x.group === 'fact_find')) {
       const row = within(screen.getByTestId(`ffr-row-${d.key}`));
       expect(row.getByRole("button", { name: d.name })).toBeTruthy(); expect(row.getByText('Email')).toBeTruthy();
       expect(screen.getByTestId(`ffr-state-${d.key}`).textContent).toBe('Off');
@@ -103,7 +104,7 @@ describe('Fact Find Reminders settings', () => {
     expect(screen.getByTestId('ffr-test-uses').textContent).toContain('unsaved edits');
     fireEvent.click(screen.getByRole('button', { name: 'Send test to myself' }));
     await waitFor(() => expect(api.sendTest).toHaveBeenCalledTimes(1));
-    expect(api.sendTest.mock.calls[0]).toEqual(['Edited subject', DEFAULT_REMINDERS[0].body]);
+    expect(api.sendTest.mock.calls[0]).toHaveLength(1); expect(api.sendTest.mock.calls[0][0]).toMatchObject({ key: 'day2_not_started', subject: 'Edited subject', body: DEFAULT_REMINDERS[0].body, graceDays: null });
     expect(api.save).not.toHaveBeenCalled();
   });
   it('inserts a placeholder into the message and offers SMS only as unavailable', async () => {
@@ -113,5 +114,58 @@ describe('Fact Find Reminders settings', () => {
     expect(field('Message').value).toContain('{{first_name}}');
     expect(screen.getByText(/SMS — not available/)).toBeTruthy();
     expect(screen.queryByRole('option', { name: /SMS/ })).toBeNull();
+  });
+
+  it('has three groups, each listing its own reminders, all Off', async () => {
+    show(); await ready();
+    expect(screen.getAllByRole('tab').map(t => t.textContent)).toEqual(['Fact Find · 4', 'Documents · 3', 'Close Off · 2']);
+    expect(screen.queryByTestId('ffr-row-documents_outstanding')).toBeNull();
+    fireEvent.click(screen.getByTestId('ffr-group-documents'));
+    const rows = within(screen.getByTestId('ffr-summary')).getAllByTestId(/^ffr-row-/).map(r => r.getAttribute('data-testid'));
+    expect(rows).toEqual(['ffr-row-documents_none_uploaded', 'ffr-row-documents_outstanding', 'ffr-row-documents_partial']);
+    for (const key of ['documents_none_uploaded', 'documents_outstanding', 'documents_partial']) expect(screen.getByTestId(`ffr-state-${key}`).textContent).toBe('Off');
+    expect(within(screen.getByTestId('ffr-row-documents_none_uploaded')).getByText('3 days after documents requested')).toBeTruthy();
+    expect(within(screen.getByTestId('ffr-row-documents_partial')).getByText('7 days after documents requested / last activity')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('ffr-group-close_off'));
+    expect(within(screen.getByTestId('ffr-row-close_off_warning')).getByText('14 days of no client activity')).toBeTruthy();
+    expect(within(screen.getByTestId('ffr-row-close_off_final')).getByText('7 days after warning')).toBeTruthy();
+    for (const key of ['close_off_warning', 'close_off_final']) expect(screen.getByTestId(`ffr-state-${key}`).textContent).toBe('Off');
+    expect(screen.getByTestId('ffr-closeoff-note').textContent).toContain('works whether this reminder is On or Off');
+  });
+  it('previews documents as a sample bulleted list with an “Upload your documents” button', async () => {
+    show(); await ready();
+    fireEvent.click(screen.getByTestId('ffr-group-documents'));
+    expect(field('Subject').value).toBe('A quick reminder about your documents, {{first_name}}');
+    expect(within(screen.getByTestId('ffr-preview-documents')).getAllByRole('listitem').map(li => li.textContent)).toEqual(['Photo ID', 'Most recent payslip', 'Three months of bank statements']);
+    const body = screen.getByTestId('ffr-preview-body').textContent!;
+    expect(body).toContain('Upload your documents'); expect(body).not.toContain('Continue your fact find'); expect(body).not.toContain('http'); expect(body).not.toContain('{{');
+    for (const token of ['{{first_name}}', '{{broker_name}}', '{{documents_outstanding}}', '{{fact_find_link}}']) expect(screen.getByRole('button', { name: token })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '{{close_date}}' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Send test to myself' }));
+    await waitFor(() => expect(api.sendTest).toHaveBeenCalledTimes(1));
+    expect(api.sendTest.mock.calls[0][0]).toMatchObject({ key: 'documents_none_uploaded', graceDays: null });
+  });
+  it('close-off warning shows the computed close date, follows grace days and saves them', async () => {
+    show(); await ready();
+    fireEvent.click(screen.getByTestId('ffr-group-close_off'));
+    expect(field('Grace days').value).toBe('7'); expect(field('Days').value).toBe('14');
+    expect(screen.getByRole('button', { name: '{{close_date}}' })).toBeTruthy(); expect(screen.queryByRole('button', { name: '{{fact_find_link}}' })).toBeNull();
+    const seven = closeDate(7); const ten = closeDate(10);
+    expect(screen.getByTestId('ffr-preview-body').textContent).toContain(`If I don't hear back from you by ${seven}, I will be closing off your file.`);
+    expect(screen.getByTestId('ffr-preview-body').textContent).toContain('Email sent on behalf of Damian Medici');
+    fireEvent.change(field('Grace days'), { target: { value: '10' } });
+    expect(screen.getByTestId('ffr-preview-body').textContent).toContain(`by ${ten},`); expect(screen.getByTestId('ffr-grace-note').textContent).toContain(ten);
+    fireEvent.change(field('Grace days'), { target: { value: '0' } });
+    expect(screen.getByText('Enter a whole number of grace days, at least 1.')).toBeTruthy(); expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(field('Grace days'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+    expect(api.save.mock.calls[0][2]).toMatchObject({ key: 'close_off_warning', graceDays: 10, days: 14, enabled: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Send test to myself' }));
+    await waitFor(() => expect(api.sendTest).toHaveBeenCalledTimes(1));
+    expect(api.sendTest.mock.calls[0][0]).toMatchObject({ key: 'close_off_warning', graceDays: 10 });
+    fireEvent.click(within(screen.getByTestId('ffr-row-close_off_final')).getByRole('button', { name: 'Edit' }));
+    expect(screen.queryByLabelText('Grace days')).toBeNull(); expect(field('Subject').value).toBe('We Are Closing Off Your File');
+    expect(screen.getByTestId('ffr-preview-body').textContent).not.toContain('{{');
   });
 });
