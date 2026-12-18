@@ -11,13 +11,25 @@ import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { FF } from '@/lib/ffLook';
-import { defaultReminders, factFindRemindersApi, type Reminder, type SenderInfo } from '@/lib/factFindRemindersApi';
-import { CLOSE_DATE_TOKEN, DOCS_TOKEN, FINAL_KEY, GROUPS, LINK_TOKEN, NO_FOOTER_NOTE, SAMPLE, SAMPLE_DOCUMENTS, SEND_AS_OPTIONS, TEST_LINE, TEST_PREFIX, bodyBlocks, bodyWarnings, defaultFor, linkLabelFor, placeholdersFor, reminderProblems, reminderSender, sampleValues, senderNote, subjectLine, timingLabel, triggerOf, triggersFor, type ReminderGroup, type ReminderTrigger, type SendAs, type Values } from '../../supabase/functions/_shared/factFindReminders';
+import { defaultReminders, factFindRemindersApi, type AutomationInfo, type Reminder, type SenderInfo } from '@/lib/factFindRemindersApi';
+import { CLOSE_DATE_TOKEN, DOCS_TOKEN, FINAL_KEY, WARNING_KEY, linkAllowed, GROUPS, LINK_TOKEN, NO_FOOTER_NOTE, SAMPLE, SAMPLE_DOCUMENTS, SEND_AS_OPTIONS, TEST_LINE, TEST_PREFIX, bodyBlocks, bodyWarnings, defaultFor, linkLabelFor, placeholdersFor, reminderProblems, reminderSender, sampleValues, senderNote, subjectLine, timingLabel, triggerOf, triggersFor, type ReminderGroup, type ReminderTrigger, type SendAs, type Values } from '../../supabase/functions/_shared/factFindReminders';
 
 /** Sample mode has no brokerage: a made-up broker so the sender still reads like the real thing. */
 export const SAMPLE_SENDER: SenderInfo = { sendAs: 'broker', brokerName: 'Sample Broker', brokerEmail: 'sample.broker@margin.com.au' };
 export const SEND_AS_HELP = 'Who reminder, documents, close-off and fact-find invitation emails come from. Saved for the whole brokerage as soon as you choose, and used by test sends and the manual close-off email.';
-export const REMINDERS_BANNER = 'Disabled reminders do not send. Automatic sending is not switched on yet — turning a reminder on saves your preference but will not email clients until the sending scheduler is separately activated.';
+export const REMINDERS_BANNER = 'Automatic sending is OFF. Nothing is emailed to clients by itself: turning a reminder On only saves your preference. Reminders that are Off never send.';
+export const REMINDERS_BANNER_ON = 'Automatic sending is ON. Fact Find and Close Off reminders that are On are emailed to clients by themselves, and the Day 12 close-off closes the file. Reminders that are Off do not send. Documents reminders are never sent automatically.';
+export const AUTOMATION_HELP = 'When On, the Fact Find timeline runs by itself for this brokerage: the reminders that are On go at 9:00 am Melbourne time on their day after the invitation, the close-off warning gives the client the exact deadline, and the file is closed only after that deadline has passed. Documents reminders are not part of it.';
+/** What switching on will do, said before it is done. */
+export function automationPoints(onNames: string[]): string[] {
+  return [
+    onNames.length ? `These reminders are On and will start sending to clients: ${onNames.join(', ')}.` : 'No Fact Find or Close Off reminder is On, so nothing will send until you turn one On.',
+    'No catch-up: only reminders that fall due after you switch this on are sent. Anything already past its day is skipped, and no file is closed without first getting the warning and its full deadline.',
+    'Invitations already sent are included from now on: each client gets whatever falls due after this moment, counted from the day their invitation was sent.',
+    'A completed fact find, a Lost, Settled or Parked file, a reopened file and a paused or extended file are left alone. A client on your do-not-email list, or with no valid email, is never emailed and never closed — a task is created instead.',
+    'You can switch this off again here at any time, and pause or extend a single file from its fact find page.',
+  ];
+}
 const same = (a: Reminder, b: Reminder) => a.name === b.name && a.trigger === b.trigger && a.days === b.days && a.enabled === b.enabled && Object.is(a.graceDays, b.graceDays) && a.subject === b.subject && a.body === b.body;
 
 interface Props { api?: typeof factFindRemindersApi }
@@ -31,6 +43,9 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
   const senderKey = useMemo(() => ['reminder-sender', effectiveBrokerId, isPreviewMode], [effectiveBrokerId, isPreviewMode]);
   const { data: senderInfo, isError: senderFailed } = useQuery<SenderInfo>({ queryKey: senderKey, enabled: isPreviewMode || !!effectiveBrokerId, queryFn: () => (isPreviewMode ? Promise.resolve(SAMPLE_SENDER) : api.loadSender(effectiveBrokerId!)) });
   const [savingSender, setSavingSender] = useState(false);
+  const autoKey = useMemo(() => ['reminder-automation', effectiveBrokerId, isPreviewMode], [effectiveBrokerId, isPreviewMode]);
+  const { data: automation } = useQuery<AutomationInfo>({ queryKey: autoKey, enabled: isPreviewMode || !!effectiveBrokerId, queryFn: () => (isPreviewMode ? Promise.resolve({ on: false, since: null }) : api.loadAutomation(effectiveBrokerId!)) });
+  const [confirmAuto, setConfirmAuto] = useState(false); const [savingAuto, setSavingAuto] = useState(false);
   // The sender is one of the brokerage's email settings, which only the broker (or a super admin) may change.
   const canEditSender = role === 'broker' || role === 'super_admin' || isPlatformOwner;
   const [drafts, setDrafts] = useState<Record<string, Reminder>>({});
@@ -61,6 +76,24 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
   const sender = senderInfo ? reminderSender(senderInfo.sendAs, broker) : null;
   const fromLine = sender?.from ?? (senderFailed ? 'Could not be loaded — reload the page' : 'Loading…');
   const replyLine = sender ? (sender.replyTo ?? 'Not set — add the broker’s email to their profile') : (senderFailed ? '—' : 'Loading…');
+
+  const autoOn = !!automation?.on;
+  /** Whether a reminder marked On actually sends: only Fact Find and Close Off reminders, and only while automatic sending is On. */
+  const sendsNow = (x: Reminder) => x.enabled && autoOn && x.group !== 'documents';
+  const stateNote = (x: Reminder) => !x.enabled ? 'Off reminders do not send.' : x.group === 'documents' ? 'Saved as your preference only — Documents reminders are not sent automatically.' : autoOn ? 'On and sending: clients are emailed this automatically.' : 'On, but nothing is emailed until Automatic sending is switched on above.';
+  const autoNames = saved.filter(x => x.enabled && x.group !== 'documents').map(x => x.name);
+  const closeOffOn = saved.filter(x => x.group === 'close_off' && x.enabled).length;
+  const setAuto = async (on: boolean) => {
+    setConfirmAuto(false);
+    if (isPreviewMode) { toast.info('Sample mode — nothing is saved.'); return; }
+    setSavingAuto(true);
+    try {
+      const next = await api.setAutomation(effectiveBrokerId!, on);
+      queryClient.setQueryData<AutomationInfo>(autoKey, next);
+      toast.success(next.on ? 'Automatic sending is ON' : 'Automatic sending is OFF', { description: next.on ? 'Reminders that are On now send by themselves. Nothing that was already due is sent.' : 'Nothing is emailed to clients by itself any more.' });
+    } catch (cause) { toast.error('Automatic sending was not changed', { description: cause instanceof Error ? cause.message : 'Please try again.' }); }
+    finally { setSavingAuto(false); }
+  };
 
   const chooseSender = async (sendAs: SendAs) => {
     if (!senderInfo || senderInfo.sendAs === sendAs || savingSender || !canEditSender) return;
@@ -96,7 +129,8 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
       const clean: Reminder = { ...r, name: r.name.trim(), subject: r.subject.trim() };
       queryClient.setQueryData<Reminder[]>(queryKey, old => (old ?? []).map(x => (x.key === r.key ? clean : x)));
       setDrafts(d => { const next = { ...d }; delete next[r.key]; return next; });
-      toast.success(`“${clean.name}” saved`, { description: clean.enabled ? 'Marked On. It still will not email clients — automatic sending is not switched on.' : 'It is Off and does not send.' });
+      if (r.key === WARNING_KEY && r.graceDays != null) queryClient.setQueryData<Reminder[]>(queryKey, old => (old ?? []).map(x => (x.key === FINAL_KEY ? { ...x, days: r.graceDays! } : x)));
+      toast.success(`“${clean.name}” saved`, { description: stateNote(clean) });
     } catch (cause) {
       console.error(cause);
       toast.error(`Couldn’t save “${r.name}”`, { description: 'Your edits are still here. Please try again.' });
@@ -125,7 +159,15 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
     <div className="space-y-4" data-testid="ffr">
       <div className="ff-card p-5 space-y-4">
         <div className="flex items-center gap-2"><BellRing className="w-5 h-5 text-primary" /><h2 className="text-lg font-semibold">Reminders</h2></div>
-        <div role="note" data-testid="ffr-banner" className="flex gap-2 rounded-md border border-warning/50 bg-warning/15 px-3 py-2.5 text-sm"><Info className="w-4 h-4 mt-0.5 shrink-0" /><p>{REMINDERS_BANNER}</p></div>
+        <div role="note" data-testid="ffr-banner" className="flex gap-2 rounded-md border border-warning/50 bg-warning/15 px-3 py-2.5 text-sm"><Info className="w-4 h-4 mt-0.5 shrink-0" /><p>{autoOn ? REMINDERS_BANNER_ON : REMINDERS_BANNER}</p></div>
+        <div className="rounded-md border px-3 py-3 space-y-2" data-testid="ffr-auto" data-on={autoOn}>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1 basis-64"><Label htmlFor="ffr-auto-switch" className="text-sm font-medium">Automatic sending is {autoOn ? 'On' : 'Off'}</Label><p className="text-xs text-muted-foreground">{AUTOMATION_HELP}</p></div>
+            <Switch id="ffr-auto-switch" checked={autoOn} disabled={!automation || !canEditSender || savingAuto} onCheckedChange={v => { if (v) setConfirmAuto(true); else void setAuto(false); }} />
+          </div>
+          {autoOn && automation?.since && <p className="text-xs text-muted-foreground" data-testid="ffr-auto-since">On since {new Date(automation.since).toLocaleString('en-AU', { timeZone: 'Australia/Melbourne', dateStyle: 'medium', timeStyle: 'short' })} (Melbourne time). Nothing that fell due before then is sent.</p>}
+          {!canEditSender && <p className="text-xs text-muted-foreground" data-testid="ffr-auto-readonly">Only the broker can switch automatic sending on or off.</p>}
+        </div>
         <div className="rounded-md border px-3 py-3 space-y-2.5" data-testid="ffr-sendas">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1 basis-64"><p className="text-sm font-medium">Send as</p><p className="text-xs text-muted-foreground">{SEND_AS_HELP}</p></div>
@@ -149,7 +191,8 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
               {g.label} <span className="font-normal opacity-80">· {rows.length}{on ? ` · ${on} On` : ''}</span>{rows.some(x => dirty(x.key)) && <span className="ml-1.5" title="Unsaved changes">●</span>}
             </button>); })}
         </div>
-        {group === 'close_off' && <p className="text-xs text-muted-foreground" data-testid="ffr-closeoff-note">The “Close-off final” wording is also what the manual “Send close-off email and close file” action on a deal sends. That action is pressed by a person for one deal at a time and works whether this reminder is On or Off.</p>}
+        {group === 'close_off' && <p className="text-xs text-muted-foreground" data-testid="ffr-closeoff-note">Fact-find timeline: the warning goes on its day after the invitation if the fact find is still not finished (started or not) and tells the client the exact deadline; the file is closed at that deadline if it is still not finished. The “file closed” wording is also what the manual “Send close-off email and close file” action on a deal sends — that is pressed by a person for one deal and works whether this reminder is On or Off.</p>}
+        {group === 'close_off' && closeOffOn === 1 && <p className="text-xs rounded border border-warning/50 bg-warning/15 px-2 py-1" data-testid="ffr-closeoff-pair">Only one of the two close-off steps is On. With the warning On and the close Off, clients are told the file will close but it is not closed automatically. With the warning Off, no file is ever closed automatically.</p>}
         <div className={FF.list} data-testid="ffr-summary">
           <div className="hidden md:grid grid-cols-[1.4fr_1.2fr_1.4fr_0.6fr_0.5fr_auto] gap-3 px-4 py-2 ff-eyebrow"><span>Reminder</span><span>Trigger</span><span>Timing</span><span>Channel</span><span>State</span><span className="w-12" /></div>
           {listed.map(s => { const x = s; return (
@@ -175,7 +218,7 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
 
             <div className="flex items-center justify-between rounded-md border px-3 py-2.5">
               <div><Label htmlFor="ffr-enabled" className="text-sm font-medium">This reminder is {r.enabled ? 'On' : 'Off'}</Label>
-                <p className="text-xs text-muted-foreground">{r.enabled ? 'Saved as your preference only — it will not email clients until automatic sending is switched on.' : 'Off reminders do not send.'}</p></div>
+                <p className="text-xs text-muted-foreground" data-testid="ffr-state-note" data-sends={sendsNow(r)}>{stateNote(r)}</p></div>
               <Switch id="ffr-enabled" checked={r.enabled} onCheckedChange={v => edit({ enabled: v })} />
             </div>
 
@@ -190,13 +233,13 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
                   <SelectContent>{triggersFor(r.group).map(t => <SelectItem key={t.key} value={t.key}>{t.label}</SelectItem>)}</SelectContent>
                 </Select></div>
               <div className="space-y-1.5"><Label htmlFor="ffr-days">Days</Label>
-                <Input id="ffr-days" type="number" min={1} step={1} value={Number.isFinite(r.days) ? r.days : ''} onChange={e => edit({ days: e.target.value === '' ? NaN : Number(e.target.value) })} aria-invalid={!!problems.days} /></div>
+                <Input id="ffr-days" type="number" min={1} step={1} disabled={r.key === FINAL_KEY} value={Number.isFinite(r.days) ? r.days : ''} onChange={e => edit({ days: e.target.value === '' ? NaN : Number(e.target.value) })} aria-invalid={!!problems.days} /></div>
             </div>
-            {problems.days ? <p className="text-xs text-destructive -mt-2">{problems.days}</p> : <p className="text-xs text-muted-foreground -mt-2" data-testid="ffr-counts">{timingLabel(r.trigger, r.days)}. {triggerOf(r.trigger).countsFrom}</p>}
+            {problems.days ? <p className="text-xs text-destructive -mt-2">{problems.days}</p> : <p className="text-xs text-muted-foreground -mt-2" data-testid="ffr-counts">{timingLabel(r.trigger, r.days)}. {triggerOf(r.trigger).countsFrom}{r.key === FINAL_KEY ? ' Change it by editing the grace days on the warning.' : ''}</p>}
 
             {r.graceDays !== null && <div className="space-y-1.5"><Label htmlFor="ffr-grace">Grace days</Label>
               <Input id="ffr-grace" type="number" min={1} step={1} className="sm:w-[140px]" value={Number.isFinite(r.graceDays) ? r.graceDays : ''} onChange={e => edit({ graceDays: e.target.value === '' ? NaN : Number(e.target.value) })} aria-invalid={!!problems.graceDays} />
-              {problems.graceDays ? <p className="text-xs text-destructive">{problems.graceDays}</p> : <p className="text-xs text-muted-foreground" data-testid="ffr-grace-note"><code>{CLOSE_DATE_TOKEN}</code> is the day the email is sent plus {r.graceDays} day{r.graceDays === 1 ? '' : 's'}. Sent today, it would read “{values.close_date}”.</p>}</div>}
+              {problems.graceDays ? <p className="text-xs text-destructive">{problems.graceDays}</p> : <p className="text-xs text-muted-foreground" data-testid="ffr-grace-note"><code>{CLOSE_DATE_TOKEN}</code> is the exact deadline: 5:00 pm Melbourne time, {r.graceDays} calendar day{r.graceDays === 1 ? '' : 's'} (not business days) after the email is sent. Sent now, it would read “{values.close_date}”. The file is closed at that time if the fact find is still not finished.</p>}</div>}
 
             <div className="space-y-1.5"><Label>Channel</Label>
               <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -218,9 +261,9 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
               <p className="ff-eyebrow">Placeholders — click to insert</p>
               <div className="flex flex-wrap gap-1.5">{placeholdersFor(r.key).map(p => <Button key={p.token} type="button" size="sm" variant="outline" className="h-7 px-2 font-mono text-xs" title={p.meaning} onClick={() => insert(p.token, p.subject)}>{p.token}</Button>)}</div>
               <p className="text-xs text-muted-foreground" data-testid="ffr-placeholder-help">Names go where you last clicked (subject or message).
-                {group !== 'close_off' && <> <code>{LINK_TOKEN}</code> goes in the message only and shows as a “{linkLabel}” button in the email and the preview — the client’s link address itself is never shown as text.</>}
+                {linkAllowed(r.key) && <> <code>{LINK_TOKEN}</code> goes in the message only and shows as a “{linkLabel}” button in the email and the preview — the client’s link address itself is never shown as text.</>}
                 {group === 'documents' && <> <code>{DOCS_TOKEN}</code> becomes a bulleted list of the documents that client still has to provide; the preview and tests use a sample list.</>}
-                {r.graceDays !== null && <> <code>{CLOSE_DATE_TOKEN}</code> becomes the close date — the day the email is sent plus the grace days.</>}
+                {r.graceDays !== null && <> <code>{CLOSE_DATE_TOKEN}</code> becomes the exact deadline, date and time — the grace days after the email is sent.</>}
                 {r.key === FINAL_KEY && <> This email has no link and no close date.</>}</p>
             </div>
 
@@ -249,7 +292,7 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
                   })}
                 </div>
               </div>
-              <p className="text-xs text-muted-foreground">Sample values: first name “{SAMPLE.first_name}”, broker “{SAMPLE.broker_name}”{group === 'documents' ? `, documents “${SAMPLE_DOCUMENTS.join('; ')}”` : ''}{values.close_date ? `, close date “${values.close_date}” (today plus the grace days)` : ''}.</p>
+              <p className="text-xs text-muted-foreground">Sample values: first name “{SAMPLE.first_name}”, broker “{SAMPLE.broker_name}”{group === 'documents' ? `, documents “${SAMPLE_DOCUMENTS.join('; ')}”` : ''}{values.close_date ? `, deadline “${values.close_date}” (the grace days from now)` : ''}.</p>
               <p className="rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground" data-testid="ffr-sender-note">{senderInfo ? `${senderNote(senderInfo.sendAs, broker)} ` : ''}{NO_FOOTER_NOTE}</p>
             </div>
 
@@ -258,7 +301,7 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
               <div className="space-y-1.5"><Label htmlFor="ffr-test-to">Goes to (locked to your sign-in)</Label>
                 <Input id="ffr-test-to" value={ownEmail} readOnly disabled /></div>
               <p className="text-xs text-muted-foreground">
-                A test can only go to your own address — never to a client. It arrives from the same From and Reply-To shown in the preview, so replying to it shows where a client’s reply would land. The subject starts with {TEST_PREFIX.trim()}, the email says “{TEST_LINE}”, it uses the sample details above{group === 'close_off' ? '' : ', and its button opens the fact find test preview rather than any client’s link'}.
+                A test can only go to your own address — never to a client. It arrives from the same From and Reply-To shown in the preview, so replying to it shows where a client’s reply would land. The subject starts with {TEST_PREFIX.trim()}, the email says “{TEST_LINE}”, it uses the sample details above{linkAllowed(r.key) ? ', and its button opens the fact find test preview rather than any client’s link' : ''}.
                 {' '}<span data-testid="ffr-test-uses" className="font-medium text-foreground">{dirty(r.key) ? 'It will use the wording on screen now, including your unsaved edits.' : 'It will use the saved wording shown here.'}</span>
               </p>
               <Button type="button" variant="outline" onClick={sendTest} disabled={!ownEmail || !!problems.subject || !!problems.body || busy !== null}><Send className="w-4 h-4 mr-2" /> {busy === 'test' ? 'Sending…' : 'Send test to myself'}</Button>
@@ -266,6 +309,14 @@ export function FactFindRemindersSettings({ api = factFindRemindersApi }: Props)
           </div>
         </div>
       )}
+
+      <AlertDialog open={confirmAuto} onOpenChange={setConfirmAuto}>
+        <AlertDialogContent data-testid="ffr-auto-confirm">
+          <AlertDialogHeader><AlertDialogTitle>Switch automatic sending on?</AlertDialogTitle>
+            <AlertDialogDescription asChild><div className="space-y-2 text-sm text-muted-foreground"><p>From now on Connect emails clients by itself and closes files at the close-off deadline.</p><ul className="list-disc pl-5 space-y-1.5">{automationPoints(autoNames).map(point => <li key={point}>{point}</li>)}</ul></div></AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction data-testid="ffr-auto-go" onClick={() => void setAuto(true)}>Switch automatic sending on</AlertDialogAction></AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={confirmReset} onOpenChange={setConfirmReset}>
         <AlertDialogContent>

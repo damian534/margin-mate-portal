@@ -47,8 +47,9 @@ export type FactFindAnswers = {
 };
 
 export const LAST_STEP = 6;
-export const STEP_TITLES = ['Privacy', 'About you', 'Address history', 'Employment & income', 'Dependants', 'Assets & liabilities', 'Review & sign'];
+export const STEP_TITLES = ['Privacy', 'About you', 'Address history', 'Employment & income', 'Dependants', 'Assets & liabilities', 'Review & submit'];
 export const HISTORY_MONTHS = 36;
+/** The declaration clients ticked while the fact find still ended with a signature (before 18 Dec 2026). New fact finds are submitted without one. */
 export const DECLARATION = 'I declare that the information I have provided in this fact find is true and correct to the best of my knowledge, and I understand my broker will rely on it.';
 
 export const MARITAL = [['single', 'Single'], ['married', 'Married'], ['de_facto', 'De facto'], ['separated', 'Separated'], ['divorced', 'Divorced'], ['widowed', 'Widowed']] as const;
@@ -83,7 +84,7 @@ export function bankAccounts(a: FactFindAnswers): FactFindAccount[] {
   return a.accounts ?? ((a.savings ?? null) !== null ? [{ id: 'savings', institution: '', balance: a.savings ?? null }] : []);
 }
 export const JOINT = [['none', 'No, just me'], ['link', 'Send them their own link'], ['enter', 'I’ll enter their details for them']] as const;
-export const PARTNER_FLAG = 'Entered by partner — must personally review and sign';
+export const PARTNER_FLAG = 'Entered by partner — must personally review and submit';
 /** The only answers one applicant may enter on behalf of another. Assets, the declaration and the signature are never included. */
 export const PARTNER_FIELDS = ['first_name', 'last_name', 'dob', 'email', 'phone', 'marital_status', 'addresses', 'jobs', 'dependants', 'dependant_ages'] as const;
 export function partnerFields(a: FactFindAnswers): FactFindAnswers {
@@ -175,8 +176,10 @@ function periodIssues(label: string, prefix: string, periods: { id: string; from
 /** Plain-English list of what is still missing on a screen (empty = complete). */
 export const jointProblems = (a: FactFindAnswers) => JOINT.some(option => option[0] === a.joint) ? [] : ['Tell us whether anyone is applying with you.'];
 
+/** `signature`: also require the declaration tick and typed name the earlier version ended with. */
+type Who = { primary?: boolean; signature?: boolean };
 /** What is still missing on a saved step, each with the control it belongs to (empty = complete). */
-export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday(), who: { primary?: boolean } = {}): FactFindIssue[] {
+export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday(), who: Who = {}): FactFindIssue[] {
   const out: FactFindIssue[] = []; const add = (field: string, text: string) => { out.push({ field, text }); };
   if (step === 1) {
     if (!filled(a.first_name) || !filled(a.last_name)) add(filled(a.first_name) ? 'last_name' : 'first_name', 'Enter your first and last name.');
@@ -252,16 +255,17 @@ export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday
       else if (kind === 'loan' && l.balance === null) add(`debt-balance-${l.id}`, `Enter the balance owing for your ${name}, or remove it.`);
     });
   }
-  if (step === 6) {
+  // The last step is a review. Only a fact find that is still signed (a client on the earlier version) needs these.
+  if (step === 6 && who.signature) {
     if (a.declaration !== true) add('declaration', 'Please tick the declaration box.');
     if (!filled(a.signature_name, 2)) add('signature_name', 'Please type your full name to sign.');
   }
   return out;
 }
-export const stepProblems = (step: number, a: FactFindAnswers, today = sydneyToday(), who: { primary?: boolean } = {}): string[] => stepIssues(step, a, today, who).map(issue => issue.text);
+export const stepProblems = (step: number, a: FactFindAnswers, today = sydneyToday(), who: Who = {}): string[] => stepIssues(step, a, today, who).map(issue => issue.text);
 
-/** First screen that still has something missing, or null when ready to sign. */
-export function firstIncompleteStep(a: FactFindAnswers, today = sydneyToday(), who: { primary?: boolean } = {}) {
+/** First screen that still has something missing, or null when ready to submit. */
+export function firstIncompleteStep(a: FactFindAnswers, today = sydneyToday(), who: Who = {}) {
   for (let step = 1; step <= LAST_STEP; step++) if (stepProblems(step, a, today, who).length) return step;
   return null;
 }
@@ -270,17 +274,17 @@ export type FactFindStatus = 'not_started' | 'in_progress' | 'awaiting_review' |
 type StatusInput = { signed_at?: string | null; current_step?: number; revision?: number; consented?: boolean; entered_by_applicant_id?: string | null; partner_entered_at?: string | null };
 export function applicantStatus(applicant: StatusInput): FactFindStatus {
   if (applicant.signed_at) return 'signed';
-  // Details a partner entered never count as the person's own until they personally sign.
+  // Details a partner entered never count as the person's own until they personally review and submit them.
   if (applicant.entered_by_applicant_id && applicant.partner_entered_at) return 'awaiting_review';
   return applicant.consented || (applicant.current_step ?? 0) > 0 || (applicant.revision ?? 0) > 0 ? 'in_progress' : 'not_started';
 }
-export const STATUS_LABEL: Record<string, string> = { not_started: 'Not started', in_progress: 'In progress', awaiting_review: 'Entered by partner — awaiting review', signed: 'Signed', submitted: 'Signed' };
+export const STATUS_LABEL: Record<string, string> = { not_started: 'Not started', in_progress: 'In progress', awaiting_review: 'Entered by partner — awaiting review', signed: 'Completed', submitted: 'Completed' };
 
-/** A deal's fact find is Signed only when every applicant has personally signed. */
+/** A deal's fact find is completed only when every applicant has personally submitted theirs. The stored word is still 'signed'. */
 export function dealProgress(applicants: StatusInput[]) {
   const statuses = applicants.map(applicantStatus); const signed = statuses.filter(status => status === 'signed').length;
   const status: FactFindStatus = applicants.length > 0 && signed === applicants.length ? 'signed' : statuses.some(value => value !== 'not_started') ? 'in_progress' : 'not_started';
-  return { signed, total: applicants.length, status, label: applicants.length > 1 ? `${signed} of ${applicants.length} applicants signed` : '' };
+  return { signed, total: applicants.length, status, label: applicants.length > 1 ? `${signed} of ${applicants.length} applicants completed` : '' };
 }
 
 /** Combined statement of position: each applicant lists only what the others have not, so nothing is counted twice. */

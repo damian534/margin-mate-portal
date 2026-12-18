@@ -36,4 +36,5 @@
 - Fact-find create/invite moves Leads-board deals to the Pending Fact Find stage via one shared pure rule in the fact-find function; the deal's pending/complete flag is derived live, never stored.
 - Component tests use happy-dom per file.
 - Rules for the fact-find screens live in src/components/standalone-fact-find/AGENTS.md.
+- Automatic client emails run from one hourly managed schedule per kind (fact-find-reminders-run for the fact-find timeline) and do nothing unless the brokerage's own switch is On; the rules are a pure shared module the screens also read, every send is claimed in a log row first, and a file is closed only by a service-only database step that re-checks everything itself.
 - Meta stage reporting: one job per lead and event; mapping duplicated in meta-capi-stage/rules.ts.

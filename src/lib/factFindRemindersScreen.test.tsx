@@ -74,7 +74,7 @@ describe('Fact Find Reminders settings', () => {
   it('shows the banner and the fact find reminders, every one Off, by email', async () => {
     show(); await ready();
     expect(screen.getByTestId('ffr-banner').textContent).toBe(REMINDERS_BANNER);
-    expect(REMINDERS_BANNER).toBe('Disabled reminders do not send. Automatic sending is not switched on yet — turning a reminder on saves your preference but will not email clients until the sending scheduler is separately activated.');
+    expect(REMINDERS_BANNER).toBe('Automatic sending is OFF. Nothing is emailed to clients by itself: turning a reminder On only saves your preference. Reminders that are Off never send.');
     expect(screen.getByRole('heading', { name: 'Reminders' })).toBeTruthy();
     for (const d of DEFAULT_REMINDERS.filter(x => x.group === 'fact_find')) {
       const row = within(screen.getByTestId(`ffr-row-${d.key}`));
@@ -171,8 +171,8 @@ describe('Fact Find Reminders settings', () => {
     expect(within(screen.getByTestId('ffr-row-documents_none_uploaded')).getByText('3 days after documents requested')).toBeTruthy();
     expect(within(screen.getByTestId('ffr-row-documents_partial')).getByText('7 days after documents requested / last activity')).toBeTruthy();
     fireEvent.click(screen.getByTestId('ffr-group-close_off'));
-    expect(within(screen.getByTestId('ffr-row-close_off_warning')).getByText('14 days of no client activity')).toBeTruthy();
-    expect(within(screen.getByTestId('ffr-row-close_off_final')).getByText('7 days after warning')).toBeTruthy();
+    expect(within(screen.getByTestId('ffr-row-close_off_warning')).getByText('10 days after invitation')).toBeTruthy();
+    expect(within(screen.getByTestId('ffr-row-close_off_final')).getByText('2 days after the warning')).toBeTruthy();
     for (const key of ['close_off_warning', 'close_off_final']) expect(screen.getByTestId(`ffr-state-${key}`).textContent).toBe('Off');
     expect(screen.getByTestId('ffr-closeoff-note').textContent).toContain('works whether this reminder is On or Off');
   });
@@ -192,24 +192,24 @@ describe('Fact Find Reminders settings', () => {
   it('close-off warning shows the computed close date, follows grace days and saves them', async () => {
     show(); await ready();
     fireEvent.click(screen.getByTestId('ffr-group-close_off'));
-    expect(field('Grace days').value).toBe('7'); expect(field('Days').value).toBe('14');
-    expect(screen.getByRole('button', { name: '{{close_date}}' })).toBeTruthy(); expect(screen.queryByRole('button', { name: '{{fact_find_link}}' })).toBeNull();
-    const seven = closeDate(7); const ten = closeDate(10);
-    expect(screen.getByTestId('ffr-preview-body').textContent).toContain(`If I don't hear back from you by ${seven}, I will be closing off your file.`);
+    expect(field('Grace days').value).toBe('2'); expect(field('Days').value).toBe('10');
+    expect(screen.getByRole('button', { name: '{{close_date}}' })).toBeTruthy(); expect(screen.getByRole('button', { name: '{{fact_find_link}}' })).toBeTruthy();
+    const two = closeDate(2); const ten = closeDate(10);
+    expect(screen.getByTestId('ffr-preview-body').textContent).toContain(`Please complete and submit it by ${two}. If it is not finished by then, I will be closing off your file.`);
     expect(screen.getByTestId('ffr-preview-body').textContent).toContain('Email sent on behalf of Damian Medici');
     fireEvent.change(field('Grace days'), { target: { value: '10' } });
-    expect(screen.getByTestId('ffr-preview-body').textContent).toContain(`by ${ten},`); expect(screen.getByTestId('ffr-grace-note').textContent).toContain(ten);
+    expect(screen.getByTestId('ffr-preview-body').textContent).toContain(`by ${ten}.`); expect(screen.getByTestId('ffr-grace-note').textContent).toContain(ten);
     fireEvent.change(field('Grace days'), { target: { value: '0' } });
     expect(screen.getByText('Enter a whole number of grace days, at least 1.')).toBeTruthy(); expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(field('Grace days'), { target: { value: '10' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
-    expect(api.save.mock.calls[0][2]).toMatchObject({ key: 'close_off_warning', graceDays: 10, days: 14, enabled: false });
+    expect(api.save.mock.calls[0][2]).toMatchObject({ key: 'close_off_warning', graceDays: 10, days: 10, enabled: false });
     fireEvent.click(screen.getByRole('button', { name: 'Send test to myself' }));
     await waitFor(() => expect(api.sendTest).toHaveBeenCalledTimes(1));
     expect(api.sendTest.mock.calls[0][0]).toMatchObject({ key: 'close_off_warning', graceDays: 10 });
     fireEvent.click(within(screen.getByTestId('ffr-row-close_off_final')).getByRole('button', { name: 'Edit' }));
-    expect(screen.queryByLabelText('Grace days')).toBeNull(); expect(field('Subject').value).toBe('We Are Closing Off Your File');
+    expect(screen.queryByLabelText('Grace days')).toBeNull(); expect(field('Subject').value).toBe('Your File Has Been Closed');
     expect(screen.getByTestId('ffr-preview-body').textContent).not.toContain('{{');
   });
 });

@@ -7,16 +7,16 @@ interface Props { brokerName?: string; clientName?: string; dealName?: string; s
 const Email = ({ brokerName, clientName = 'Your client', dealName, signedAt, progress, url = 'https://connect.margin.com.au/fact-find' }: Props) => (
   <Html lang="en">
     <Head />
-    <Preview>{clientName} has signed their fact find.</Preview>
+    <Preview>{clientName} has completed their fact find.</Preview>
     <Body style={main}>
       <Container style={container}>
         <Text style={brand}>Margin Connect</Text>
-        <Heading style={heading}>Fact find signed</Heading>
+        <Heading style={heading}>Fact find completed — awaiting review</Heading>
         <Text>Hi {brokerName || 'there'},</Text>
-        <Text><strong>{clientName}</strong> has signed their fact find{dealName && dealName !== clientName ? <> on the <strong>{dealName}</strong> deal</> : null}.</Text>
-        {signedAt ? <Text>Signed: {signedAt}</Text> : null}
+        <Text><strong>{clientName}</strong> has completed and submitted their fact find{dealName && dealName !== clientName ? <> on the <strong>{dealName}</strong> deal</> : null}.</Text>
+        {signedAt ? <Text>Submitted: {signedAt}</Text> : null}
         {progress ? <Text>{progress}</Text> : null}
-        <Text>Their answers are locked and a PDF pack of them is ready to download in Connect. They can now upload their ID and documents with the same link.</Text>
+        <Text>Their answers are locked and a PDF pack of them is ready to download in Connect. Next: review it and follow the Next steps checklist on the fact find. The client is not asked for any documents until you send a request.</Text>
         <Button href={url} style={button}>Open Fact Find in Connect</Button>
       </Container>
     </Body>
@@ -25,9 +25,9 @@ const Email = ({ brokerName, clientName = 'Your client', dealName, signedAt, pro
 
 export const template = {
   component: Email,
-  subject: (data: Record<string, unknown>) => `Fact find signed — ${data.clientName || 'your client'}`,
-  displayName: 'Fact find signed (broker alert)',
-  previewData: { brokerName: 'Damian', clientName: 'Alex Smith', dealName: 'Alex Smith', signedAt: '11 Dec 2026, 10:30 am (Sydney time)', progress: '1 of 2 applicants signed.' },
+  subject: (data: Record<string, unknown>) => `Fact find completed — ${data.clientName || 'your client'}`,
+  displayName: 'Fact find completed (broker alert)',
+  previewData: { brokerName: 'Damian', clientName: 'Alex Smith', dealName: 'Alex Smith', signedAt: '11 Dec 2026, 10:30 am (Sydney time)', progress: '1 of 2 applicants completed.' },
 } satisfies TemplateEntry
 
 const main = { backgroundColor: '#ffffff', color: '#1a1a1a', fontFamily: 'Poppins, Arial, sans-serif' }

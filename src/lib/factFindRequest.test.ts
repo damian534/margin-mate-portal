@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { PHOTO_ID, REQUEST_KEYS, awaitingRequest, checklistFor, dealChecklistKeys, documentCatalogue, documentChecklist, isBankStatementItem } from '../../supabase/functions/_shared/factFindDocuments';
-import { applicantDocuments, auditTrail, awaitingReview, dealFactFindState, derivedStage, documentCount, groupByStage, journeyStage, type FactFindApplicantRow, type FactFindRow } from './factFindBroker';
+import { applicantDocuments, auditTrail, awaitingReview, dealFactFindState, stateText, derivedStage, documentCount, groupByStage, journeyStage, type FactFindApplicantRow, type FactFindRow } from './factFindBroker';
 import { applyRequest, basicPreset, fullPreset, lockedKeys, normalise, requestMessage, requestOptions, requestStatus, requestable, sampleDemoRequest, startingSelection } from './factFindRequest';
 import { sampleFactFinds } from './factFindSamples';
 
@@ -22,14 +22,15 @@ describe('signing under the manual flow', () => {
   it('lands at Fact find completed, awaiting review, with no checklist requested', () => {
     const signed = find([person()]);
     expect(derivedStage(signed)).toBe('fact_find_completed'); expect(journeyStage({ ...signed, ...atSigning })).toBe('fact_find_completed'); expect(awaitingReview(signed)).toBe(true);
-    expect(keys(person())).toEqual(['passport', 'medicare']);
-    expect(dealFactFindState(signed).detail).toBe('Signed — awaiting review'); expect(dealFactFindState(signed).label).toBe('Fact find completed');
+    // Nothing is asked of the client — not even ID — until a broker requests documents after the review.
+    expect(keys(person())).toEqual([]);
+    expect(dealFactFindState(signed).detail).toBe('awaiting review'); expect(dealFactFindState(signed).label).toBe('Fact find completed'); expect(stateText(dealFactFindState(signed))).toBe('Fact find completed — awaiting review');
   });
   it('stays there even when the ID step is finished: nothing is complete until a broker has requested documents', () => expect(derivedStage(find([person({ document_requests: [file('passport'), file('medicare')] })]))).toBe('fact_find_completed'));
   it('is still Pending fact find while a co-applicant has not signed', () => expect(derivedStage(find([person(), person({ id: 'a2', display_order: 1, signed_at: null, doc_mode: null })]))).toBe('pending_fact_find'));
-  it('the client is told documents follow the review, and sees only the ID step', () => {
+  it('the client is told the fact find is complete and is asked for nothing until a request', () => {
     expect(awaitingRequest({ mode: 'manual', request: null })).toBe(true);
-    expect(checklistFor({ purpose: 'buying', idType: null, answers: wage, mode: 'manual', request: null })!.map(item => item.key)).toEqual([PHOTO_ID, 'medicare']);
+    expect(checklistFor({ purpose: 'buying', idType: null, answers: wage, mode: 'manual', request: null })!.map(item => item.key)).toEqual([]);
     expect(awaitingRequest({ mode: 'manual', request: { items: [] } })).toBe(false);
   });
   it('records signed before the manual flow keep their automatic checklist and stage', () => {
@@ -74,7 +75,7 @@ describe('what a broker can request', () => {
   });
   it('a record still on the automatic checklist opens with exactly that checklist ticked', () => expect(startingSelection(person({ doc_mode: null }), 'buying').items).toEqual(fullPreset(person(), 'buying')));
   it('only signed applicants can be asked', () => { const pair = find([person(), person({ id: 'a2', name: 'Co', display_order: 1, signed_at: null })]); expect(requestable(pair).map(a => a.id)).toEqual(['a1']); expect(requestStatus(pair.fact_find_applicants[1]).state).toBe('unsigned'); });
-  it('unknown keys are dropped and an unticked extra item is not kept', () => expect(normalise(person(), { items: ['medicare', 'nonsense'], custom: [{ key: 'custom_abc123', name: 'Gift letter' }] }, 'buying')).toEqual({ items: ['medicare'], custom: [] }));
+  it('unknown keys are dropped and an unticked extra item is not kept', () => expect(normalise(person(), { items: ['medicare', 'nonsense'], custom: [{ key: 'custom_abc123', name: 'Gift letter' }] }, 'buying')).toMatchObject({ items: ['medicare'], custom: [] }));
 });
 
 describe('confirming a request', () => {
@@ -87,7 +88,7 @@ describe('confirming a request', () => {
   it('moves the stage to Documents requested and records who asked for what', () => {
     const { find: after } = applyRequest({ ...find([person()]), ...atSigning }, BASIC, 'Damian Medici', '2026-12-14T04:00:00Z');
     expect(journeyStage(after)).toBe('documents_requested'); expect(after.stage_basis).toBe('documents_requested');
-    expect(auditTrail(after).find(event => event.kind === 'request')?.text).toBe('Documents requested — added Photo ID — driver licence (front and back) or passport, Medicare card, Most recent payslip, Previous payslip, Everyday account statements — last 3 months — by Damian Medici · stage: Fact find completed → Documents requested');
+    expect(auditTrail(after).find(event => event.kind === 'request')?.text).toBe('Documents requested — added Photo ID — driver licence (front and back) or passport, Medicare card, Most recent payslip, Previous payslip, Everyday account statements — last 3 months — by Damian Medici · stage: Fact find completed — awaiting review → Documents requested');
   });
   it('then reaches Documents complete by itself once every requested item is in', () => {
     const { find: after } = applyRequest({ ...find([person()]), ...atSigning }, BASIC, 'x');
@@ -141,7 +142,7 @@ describe('confirming a request', () => {
 describe('the database request function', () => {
   const sql = readFileSync('drizzle/migrations/0031_fact_find_manual_document_request.sql', 'utf8'); const body = sql.slice(sql.indexOf('FUNCTION public.fact_find_request_documents'));
   it('checks the caller can manage the deal and is not callable without signing in', () => { expect(body).toMatch(/NOT public\.can_manage_lead\(_find\.deal_id\)/); expect(body).toMatch(/REVOKE ALL ON FUNCTION public\.fact_find_request_documents\(uuid, text, text, jsonb\) FROM PUBLIC, anon/); });
-  it('only asks signed applicants and keeps anything already received', () => { expect(body).toMatch(/has not signed their fact find yet/); expect(body).toMatch(/r\.fact_find_item IS NOT NULL AND r\.superseded_at IS NULL/); });
+  it('only asks signed applicants and keeps anything already received', () => { expect(body).toMatch(/has not signed their fact find yet/); expect(readFileSync('drizzle/migrations/0047_fact_find_process_dec18.sql', 'utf8')).toMatch(/has not completed their fact find yet/); expect(body).toMatch(/r\.fact_find_item IS NOT NULL AND r\.superseded_at IS NULL/); });
   it('records nothing when nothing changed', () => expect(body).toMatch(/IF NOT _changed THEN RETURN jsonb_build_object\('changed', false\); END IF;/));
   it('moves the deal only through the forward-only helper, deletes nothing and sends nothing', () => { expect(body).toMatch(/public\.fact_find_deal_to_pending_documents\(_find\.deal_id\)/); expect(body).not.toMatch(/UPDATE public\.leads|DELETE FROM|net\.http|pg_net/i); });
 });
@@ -158,7 +159,7 @@ describe('sample mode', () => {
 });
 
 describe('client test preview', () => {
-  it('before a request shows only the ID step', () => expect(checklistFor({ purpose: 'buying', idType: 'passport', answers: wage, mode: 'manual', request: null })!.map(item => item.key)).toEqual(['passport', 'medicare']));
+  it('before a request asks for nothing', () => expect(checklistFor({ purpose: 'buying', idType: 'passport', answers: wage, mode: 'manual', request: null })!.map(item => item.key)).toEqual([]));
   it('the sample "after broker request" state shows only the chosen items, with a bank statement item for the BankStatements button', () => {
     const items = checklistFor({ purpose: 'buying', idType: 'passport', answers: wage, mode: 'manual', request: sampleDemoRequest(wage) })!;
     expect(items.map(item => item.key)).toEqual(['passport', 'medicare', 'payslip_recent', 'payslip_previous', 'bank_statements']);

@@ -33,7 +33,7 @@ const deal = (id: string, wip_status: string | null, status = 'in_progress'): Bo
 
 describe('merged Onboarding columns', () => {
   it('keeps every Onboarding stage, in its configured order, with the two fact-find-only stages slotted in', () => {
-    expect(columns.map(column => column.label)).toEqual(['Pending Fact Find', 'Fact find completed', 'Pending Documents', 'Documents complete', 'Pending Additional Documents', 'Sent for Onboarding', 'Maintenance']);
+    expect(columns.map(column => column.label)).toEqual(['Pending Fact Find', 'Fact find completed — awaiting review', 'Pending Documents', 'Documents complete', 'Pending Additional Documents', 'Sent for Onboarding', 'Maintenance']);
   });
   it('makes one column of the two "pending fact find" stages and one of Pending Documents / Documents requested', () => {
     expect(col('deal:pending_fact_find').ffStage).toBe('pending_fact_find');
@@ -47,7 +47,7 @@ describe('merged Onboarding columns', () => {
   });
   it('still has the two journey columns when a brokerage has not set them up, and gives a column to any stage found on a deal', () => {
     const bare = boardColumns([{ name: 'onboarding', label: 'Onboarding', display_order: 1, dashboard: 'onboarding' }], [deal('x', 'old_stage')]);
-    expect(bare.map(column => column.label)).toEqual(['Pending Fact Find', 'Fact find completed', 'Pending Documents', 'Documents complete', 'Onboarding', 'Old stage']);
+    expect(bare.map(column => column.label)).toEqual(['Pending Fact Find', 'Fact find completed — awaiting review', 'Pending Documents', 'Documents complete', 'Onboarding', 'Old stage']);
   });
 });
 

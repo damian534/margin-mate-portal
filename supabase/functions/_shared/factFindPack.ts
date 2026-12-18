@@ -56,6 +56,9 @@ export function factFindPack(a: FactFindAnswers, meta: PackMeta): PackSection[] 
     },
     { title: 'Position', rows: [row('Total assets', money(totals.assets)), row('Total liabilities', money(totals.liabilities)), row('Net position', money(totals.net)), row('Monthly repayments', money(totals.repayments))] },
     { title: 'Consent', rows: meta.consent ? [row('Consent given by', meta.consent.typed_name), row('Accepted', sydneyDateTime(meta.consent.accepted_at)), row('Wording', meta.consent.privacy_text), row('Version', meta.consent.privacy_version)] : [row('Consent', 'Not recorded')] },
-    { title: 'Declaration and signature', rows: [row('Signed name', meta.signature.name), row('Signed', sydneyDateTime(meta.signature.at)), row('Declaration', meta.signature.declaration)] },
+    // Fact finds completed since 18 Dec 2026 are submitted without a signature; earlier ones keep their signature record.
+    meta.signature.name
+      ? { title: 'Declaration and signature', rows: [row('Signed name', meta.signature.name), row('Signed', sydneyDateTime(meta.signature.at)), row('Declaration', meta.signature.declaration)] }
+      : { title: 'Submission', rows: [row('Submitted by the client', sydneyDateTime(meta.signature.at))] },
   ].filter(section => section.rows.length > 0);
 }

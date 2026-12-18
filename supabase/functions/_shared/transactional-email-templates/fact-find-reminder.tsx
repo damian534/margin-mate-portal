@@ -4,11 +4,11 @@ import type { TemplateEntry } from './registry.ts'
 import { DEFAULT_REMINDERS, LINK_LABEL, SAMPLE, TEST_LINE, TEST_LINK, bodyBlocks, subjectLine, type Values } from '../factFindReminders.ts'
 
 // A reminder or close-off email with the wording staff edit in Settings › Reminders. The link is only ever the href
-// of a button or text link — never visible text. It is sent as a test to the signed-in staff member (test: true) and
-// by the manual per-deal close-off; nothing sends it automatically.
-interface Props { subject?: string; body?: string; firstName?: string; brokerName?: string; link?: string; linkLabel?: string; documents?: string[]; closeDate?: string; test?: boolean }
+// of a button or text link — never visible text. It is sent as a test to the signed-in staff member (test: true), by
+// the manual per-deal close-off, and by the automatic fact-find timeline for a brokerage that has switched it on.
+interface Props { subject?: string; body?: string; firstName?: string; brokerName?: string; link?: string; linkLabel?: string; documents?: string[]; closeDate?: string; test?: boolean; /** Replaces the usual test line (the automatic close-off test says what it is). */ testLine?: string }
 
-const Email = ({ subject = DEFAULT_REMINDERS[0].subject, body = DEFAULT_REMINDERS[0].body, firstName = SAMPLE.first_name, brokerName = SAMPLE.broker_name, link = TEST_LINK, linkLabel = LINK_LABEL, documents, closeDate, test = false }: Props) => {
+const Email = ({ subject = DEFAULT_REMINDERS[0].subject, body = DEFAULT_REMINDERS[0].body, firstName = SAMPLE.first_name, brokerName = SAMPLE.broker_name, link = TEST_LINK, linkLabel = LINK_LABEL, documents, closeDate, test = false, testLine }: Props) => {
   const values: Values = { first_name: firstName, broker_name: brokerName, ...(documents ? { documents_outstanding: documents } : {}), ...(closeDate ? { close_date: closeDate } : {}) }
   return (
     <Html lang="en">
@@ -16,7 +16,7 @@ const Email = ({ subject = DEFAULT_REMINDERS[0].subject, body = DEFAULT_REMINDER
       <Preview>{subjectLine(subject, values)}</Preview>
       <Body style={main}>
         <Container style={container}>
-          {test ? <Section style={testBox}><Text style={testText}>{TEST_LINE}</Text></Section> : null}
+          {test ? <Section style={testBox}><Text style={testText}>{testLine || TEST_LINE}</Text></Section> : null}
           <Text style={brand}>Margin Finance</Text>
           {bodyBlocks(body, values).map((lines, i) => {
             const first = lines[0]?.[0]
@@ -42,7 +42,7 @@ const Email = ({ subject = DEFAULT_REMINDERS[0].subject, body = DEFAULT_REMINDER
 export const template = {
   component: Email,
   subject: (data: Record<string, unknown>) => String(data.subjectLine || 'Your fact find'),
-  displayName: 'Reminder / close-off email (tests, and the manual close-off on a deal)',
+  displayName: 'Reminder / close-off email (tests, the manual close-off, and automatic fact-find reminders)',
   previewData: { subject: DEFAULT_REMINDERS[0].subject, subjectLine: subjectLine(DEFAULT_REMINDERS[0].subject, SAMPLE), body: DEFAULT_REMINDERS[0].body, firstName: SAMPLE.first_name, brokerName: SAMPLE.broker_name, link: TEST_LINK, test: true },
 } satisfies TemplateEntry
 

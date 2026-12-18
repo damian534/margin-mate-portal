@@ -6,10 +6,12 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
 import { Plus, Trash2, FileText, Save, ArrowUp, ArrowDown, RotateCcw } from 'lucide-react';
+import { YEAR_MAX, docLabel, withYear, yearParts } from '../../supabase/functions/_shared/factFindDocuments';
 
 const SECTIONS = ['Identity', 'Income', 'Bank Statements', 'Tax Returns', 'Additional', 'Other'];
 
-interface TemplateItem { section: string; name: string; description?: string }
+/** `name` is always the full wording the client sees. A document that belongs to a year also keeps its name without the year (`label`) and the year or period (`year`), so the year can be changed on its own. */
+interface TemplateItem { section: string; name: string; description?: string; label?: string; year?: string }
 interface Template { id: string; name: string; items: TemplateItem[]; display_order: number }
 
 const DEFAULT_TEMPLATES = (bankUrl: string): { name: string; items: TemplateItem[] }[] => ([
@@ -204,8 +206,9 @@ export function DocumentTemplatesManagement() {
                     {SECTIONS.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
                   </SelectContent>
                 </Select>
-                <Input className="col-span-4 h-9" placeholder="Document name" value={item.name} onChange={e => updateItem(tpl.id, idx, { name: e.target.value })} />
-                <Input className="col-span-4 h-9" placeholder="Description (optional)" value={item.description || ''} onChange={e => updateItem(tpl.id, idx, { description: e.target.value })} />
+                <Input className="col-span-3 h-9" placeholder="Document name" aria-label="Document name" value={yearParts(item).label} onChange={e => updateItem(tpl.id, idx, withYear(item, e.target.value, yearParts(item).year))} />
+                <Input className="col-span-2 h-9" placeholder="Year / period" aria-label="Year or period (optional)" title="Optional. For documents that belong to a year, e.g. 2026 or FY2026 Q1" data-testid={`tpl-year-${tpl.id}-${idx}`} maxLength={YEAR_MAX} value={yearParts(item).year} onChange={e => updateItem(tpl.id, idx, withYear(item, yearParts(item).label, e.target.value))} />
+                <Input className="col-span-3 h-9" placeholder="Description (optional)" value={item.description || ''} onChange={e => updateItem(tpl.id, idx, { description: e.target.value })} />
                 <div className="col-span-2 flex items-center gap-1 justify-end">
                   <Button variant="ghost" size="sm" className="h-9 w-9 p-0" disabled={idx === 0} onClick={() => moveItem(tpl.id, idx, -1)} title="Move up">
                     <ArrowUp className="w-3.5 h-3.5" />
@@ -217,8 +220,10 @@ export function DocumentTemplatesManagement() {
                     <Trash2 className="w-3.5 h-3.5" />
                   </Button>
                 </div>
+                {yearParts(item).year.trim() && <p className="col-span-12 -mt-1 text-xs text-muted-foreground" data-testid={`tpl-year-preview-${tpl.id}-${idx}`}>Client sees: <span className="font-medium text-foreground">{docLabel(yearParts(item).label, yearParts(item).year)}</span></p>}
               </div>
             ))}
+            <p className="text-xs text-muted-foreground">Year / period is optional: use it for documents that belong to a year (income statement, tax return, NOA, BAS), e.g. 2026 or FY2026 Q1. The client sees the year in front of the document name. You can change the year again when you add the checklist to a deal; a request already made keeps the year it was made with.</p>
             <Button variant="outline" size="sm" onClick={() => addItem(tpl.id)}>
               <Plus className="w-3.5 h-3.5 mr-1" /> Add document
             </Button>

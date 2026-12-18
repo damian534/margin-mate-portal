@@ -28,14 +28,14 @@ export function WaitingOn({ applicant, purpose, review = false, limit, dense = f
   if (dense) {
     const waiting = documents?.waiting ?? []; const first = limit ? waiting.slice(0, limit) : waiting; const rest = waiting.length - first.length;
     return <div className="contents" data-testid="waiting-on">
-      <span className="font-medium" data-testid="documents-count">{documents ? `Docs ${documents.complete} of ${documents.total}` : applicant.signed_at ? 'Docs not started' : 'Docs after signing'}</span>
+      <span className="font-medium" data-testid="documents-count">{documents ? `Docs ${documents.complete} of ${documents.total}` : applicant.signed_at ? 'Docs not requested yet' : 'Docs after fact find'}</span>
       {documents && (waiting.length ? <><span className="text-muted-foreground">Waiting on:</span><ul className="contents" data-testid="waiting-items">{first.map(line => <li key={line.item.key} className="inline-flex items-center gap-1 min-w-0 list-none"><span className="break-words">{line.item.name}</span><StateChip state={line.state} /></li>)}{rest > 0 && <li className="list-none text-muted-foreground">+{rest} more</li>}</ul></>
         : <span className="inline-flex items-center gap-1 text-success font-medium"><CircleCheck className="w-3.5 h-3.5" />Nothing outstanding</span>)}
     </div>;
   }
   if (!documents) return <div className="space-y-1.5 text-sm" data-testid="waiting-on">
     <div className="flex flex-wrap items-center gap-2"><span className="font-medium">Documents</span><IdIndicator received={false} /></div>
-    <p className="text-muted-foreground">{applicant.signed_at ? 'Waiting on the client to choose what they’re looking to do and their ID type — their checklist appears then.' : 'The document checklist starts once this applicant has signed.'}</p>
+    <p className="text-muted-foreground">{applicant.signed_at ? 'Waiting on the client to choose what they’re looking to do and their ID type — their checklist appears then.' : 'Documents are requested after this applicant has completed their fact find and you have reviewed it.'}</p>
   </div>;
   const mark = async (line: DocLine, state: 'received' | 'checked' | 'flagged' | 'waived' | 'clear', reason?: string) => {
     setBusy(line.item.key);

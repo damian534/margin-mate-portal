@@ -1,8 +1,10 @@
 // Reminder wording (Fact Find, Documents and Close Off): the defaults, the placeholders and how a message is laid out.
 // Dependency-free, so the Settings preview and the email template render from this one module and what staff review is
-// what gets sent. Nothing here (or anywhere else) sends reminders to clients automatically: there is no scheduler. The
-// only sends are a test to the signed-in staff member's own address, and the manual per-deal close-off (closeOff.ts).
+// what gets sent. Nothing in this module sends. The sends are: a test to the signed-in staff member's own address, the
+// manual per-deal close-off (closeOff.ts), and — only for a brokerage that has switched automatic sending on — the
+// Fact Find and Close Off timeline in reminderSchedule.ts. Documents reminders are never sent automatically.
 import { NOTIFICATIONS_ADDRESS, senderFor } from './connectEmail.ts';
+import { deadlineAt, formatDeadline } from './melbourneTime.ts';
 export type ReminderGroup = 'fact_find' | 'documents' | 'close_off';
 export const LINK_TOKEN = '{{fact_find_link}}';
 export const DOCS_TOKEN = '{{documents_outstanding}}';
@@ -18,13 +20,13 @@ export const linkLabelFor = (group: ReminderGroup) => GROUPS.find(g => g.key ===
 
 export type ReminderTrigger = 'not_started' | 'started_not_signed' | 'documents_none_uploaded' | 'documents_outstanding' | 'documents_partial' | 'close_off_warning' | 'close_off_final';
 export const TRIGGERS: { key: ReminderTrigger; group: ReminderGroup; label: string; after: string; countsFrom: string }[] = [
-  { key: 'not_started', group: 'fact_find', label: 'Fact find not started', after: 'after invitation', countsFrom: 'Days are counted from when the fact find invitation was sent.' },
-  { key: 'started_not_signed', group: 'fact_find', label: 'Started but not signed', after: 'after last activity', countsFrom: 'Days are counted from the client’s last activity on their fact find.' },
+  { key: 'not_started', group: 'fact_find', label: 'Fact find not started', after: 'after invitation', countsFrom: 'Days are Melbourne calendar days, counted from the day the fact find invitation was sent. It goes at 9:00 am.' },
+  { key: 'started_not_signed', group: 'fact_find', label: 'Started but not finished', after: 'after last activity', countsFrom: 'Days are Melbourne calendar days, counted from the client’s last activity on their fact find.' },
   { key: 'documents_none_uploaded', group: 'documents', label: 'Documents requested, none uploaded', after: 'after documents requested', countsFrom: 'Days are counted from when documents were requested.' },
   { key: 'documents_outstanding', group: 'documents', label: 'Documents outstanding', after: 'after documents requested / last activity', countsFrom: 'Days are counted from when documents were requested, or the client’s last activity if that is later.' },
   { key: 'documents_partial', group: 'documents', label: 'Documents partially uploaded, still outstanding', after: 'after documents requested / last activity', countsFrom: 'Days are counted from when documents were requested, or the client’s last activity if that is later.' },
-  { key: 'close_off_warning', group: 'close_off', label: 'No client activity / documents outstanding', after: 'of no client activity', countsFrom: 'Days are counted from the client’s last activity while documents are still outstanding.' },
-  { key: 'close_off_final', group: 'close_off', label: 'No response after close-off warning', after: 'after warning', countsFrom: 'Days are counted from when the close-off warning was sent.' },
+  { key: 'close_off_warning', group: 'close_off', label: 'Fact find not finished — warning', after: 'after invitation', countsFrom: 'Days are Melbourne calendar days, counted from the day the fact find invitation was sent, whether the client has started or not. It goes at 9:00 am.' },
+  { key: 'close_off_final', group: 'close_off', label: 'Still not finished at the deadline', after: 'after the warning', countsFrom: 'The file closes at the deadline the warning names — its grace days — so this number always follows the warning’s grace days.' },
 ];
 export const triggerOf = (key: string) => TRIGGERS.find(t => t.key === key) ?? TRIGGERS[0];
 export const triggersFor = (group: ReminderGroup) => TRIGGERS.filter(t => t.group === group);
@@ -42,7 +44,9 @@ export const WARNING_KEY = 'close_off_warning'; export const FINAL_KEY = 'close_
 export interface ReminderDefault { key: string; group: ReminderGroup; /** Position inside its group. */ sort: number; name: string; trigger: ReminderTrigger; days: number; /** Only the close-off warning: days from sending to the close date it names. */ graceDays?: number; subject: string; body: string }
 const body = (...paragraphs: string[]) => ['Hi {{first_name}},', ...paragraphs, 'Kind regards,\n{{broker_name}}\nMargin Finance'].join('\n\n');
 const CORINA = 'Kind regards,\nCorina Spiteri\nExecutive Assistant\nEmail sent on behalf of {{broker_name}}\nMargin Finance';
-const REACHED_OUT = "I've reached out via phone and email a few times to check in on your progress with providing us with the documentation required to assist you with your finance application.";
+const REACHED_OUT = "I've reached out via phone and email a few times to check in on your progress with providing us with the information required to assist you with your finance application.";
+/** The warning's first paragraph before 18 Dec 2026, kept so a saved row with the old wording can be recognised. */
+export const OLD_REACHED_OUT = "I've reached out via phone and email a few times to check in on your progress with providing us with the documentation required to assist you with your finance application.";
 const REOPEN = "If you'd like to continue, please let me know, and I'll gladly reopen it and assist with the next steps.";
 /** The seeded wording. "Reset to default wording" returns a reminder's subject and body to these. New entries go at the end. */
 export const DEFAULT_REMINDERS: ReminderDefault[] = [
@@ -50,43 +54,42 @@ export const DEFAULT_REMINDERS: ReminderDefault[] = [
     body: body('Just a friendly nudge — your fact find is ready and waiting whenever you are. It only takes a few minutes, and you can save and come back to it at any time.', LINK_TOKEN, 'If you have any questions, just reply to this email or give us a call.') },
   { key: 'day5_not_started', group: 'fact_find', sort: 2, name: 'Day 5 — not started', trigger: 'not_started', days: 5, subject: 'Your fact find is still waiting, {{first_name}}',
     body: body("We noticed you haven't had a chance to start your fact find yet. Completing it helps us understand your situation properly so we can look at the right options for you.", LINK_TOKEN, 'It only takes a few minutes, and your progress saves as you go.') },
-  { key: 'day10_not_started', group: 'fact_find', sort: 3, name: 'Day 10 — not started', trigger: 'not_started', days: 10, subject: 'Shall we keep your file open, {{first_name}}?',
+  { key: 'day10_not_started', group: 'fact_find', sort: 3, name: 'Day 7 — not started', trigger: 'not_started', days: 7, subject: 'Shall we keep your file open, {{first_name}}?',
     body: body("It's been a little while since we sent your fact find, and we don't want your file to go stale. If you'd still like us to help, completing it is the best next step.", LINK_TOKEN, 'If your plans have changed, just let us know — no problem at all.') },
-  { key: 'started_not_signed', group: 'fact_find', sort: 4, name: 'Started but not signed', trigger: 'started_not_signed', days: 3, subject: "You're nearly there, {{first_name}} — just your signature to go",
-    body: body('Thanks for making a start on your fact find. It looks like it just needs your review and signature to finish it off.', LINK_TOKEN, "Once it's signed, we can get moving on the next steps for you.") },
+  { key: 'started_not_signed', group: 'fact_find', sort: 4, name: 'Started but not finished', trigger: 'started_not_signed', days: 3, subject: "You're nearly there, {{first_name}} — just a few details to go",
+    body: body('Thanks for making a start on your fact find. It looks like there are just a few details left before you can submit it.', LINK_TOKEN, "Once it's submitted, we can get moving on the next steps for you.") },
   { key: 'documents_outstanding', group: 'documents', sort: 2, name: 'Documents outstanding', trigger: 'documents_outstanding', days: 5, subject: 'A few documents still outstanding, {{first_name}}',
     body: body("We're still waiting on a few documents to keep your application moving. You can upload them securely here:", LINK_TOKEN, "If you're having trouble finding anything, let us know and we'll help you work through it.") },
   { key: 'documents_none_uploaded', group: 'documents', sort: 1, name: 'Documents requested — none uploaded yet', trigger: 'documents_none_uploaded', days: 3, subject: 'A quick reminder about your documents, {{first_name}}',
     body: body("Just a friendly reminder about the documents we requested for your finance application — we haven't received any just yet.", `We still need:\n${DOCS_TOKEN}`, 'You can upload them securely here:', LINK_TOKEN, "If you're having trouble finding anything, just reply to this email or give us a call and we'll help you work through it.") },
   { key: 'documents_partial', group: 'documents', sort: 3, name: 'Documents partially uploaded', trigger: 'documents_partial', days: 7, subject: 'Thanks for uploading — a few documents still to go, {{first_name}}',
     body: body("Thanks for the documents you've uploaded so far. There are still a few outstanding before we can keep your application moving:", DOCS_TOKEN, 'You can upload the rest securely here:', LINK_TOKEN, "If anything on the list is tricky to get hold of, let us know and we'll help you work through it.") },
-  { key: WARNING_KEY, group: 'close_off', sort: 1, name: 'Close-off warning', trigger: 'close_off_warning', days: 14, graceDays: 7, subject: "We Haven't Heard From You",
-    body: ['Hi {{first_name}},', REACHED_OUT, `If I don't hear back from you by ${CLOSE_DATE_TOKEN}, I will be closing off your file.`, REOPEN, 'Thank you', CORINA].join('\n\n') },
-  { key: FINAL_KEY, group: 'close_off', sort: 2, name: 'Close-off final — closes the file', trigger: 'close_off_final', days: 7, subject: 'We Are Closing Off Your File',
-    body: ['Hi {{first_name}},', REACHED_OUT, "As I haven't heard back, we'll be closing your file for now.", REOPEN, 'Thank you', CORINA].join('\n\n') },
+  { key: WARNING_KEY, group: 'close_off', sort: 1, name: 'Day 10 — close-off warning', trigger: 'close_off_warning', days: 10, graceDays: 2, subject: "We Haven't Heard From You",
+    body: ['Hi {{first_name}},', REACHED_OUT, `Your fact find has not been finished yet. Please complete and submit it by ${CLOSE_DATE_TOKEN}. If it is not finished by then, I will be closing off your file.`, LINK_TOKEN, 'If you need more time or would like a hand with it, please let me know before then.', 'Thank you', CORINA].join('\n\n') },
+  { key: FINAL_KEY, group: 'close_off', sort: 2, name: 'Day 12 — file closed', trigger: 'close_off_final', days: 2, subject: 'Your File Has Been Closed',
+    body: ['Hi {{first_name}},', REACHED_OUT, "As I haven't heard back and the deadline has now passed, your file has been closed.", REOPEN, 'Thank you', CORINA].join('\n\n') },
 ];
 export const defaultFor = (key: string) => DEFAULT_REMINDERS.find(d => d.key === key) ?? null;
 export const groupOf = (key: string): ReminderGroup => defaultFor(key)?.group ?? 'fact_find';
 
+/** The link button belongs to Fact Find and Documents reminders, and to the close-off warning (the client can still finish). The final close-off email has none: the links are cancelled. */
+export const linkAllowed = (key: string) => groupOf(key) !== 'close_off' || key === WARNING_KEY;
 export interface Placeholder { token: string; meaning: string; subject: boolean }
 /** The placeholders a reminder can use, by its group. The close date belongs to the close-off warning only. */
 export function placeholdersFor(key: string): Placeholder[] {
   const group = groupOf(key);
   const list: Placeholder[] = [{ token: '{{first_name}}', meaning: 'The client’s first name', subject: true }, { token: '{{broker_name}}', meaning: 'The broker’s name', subject: true }];
   if (group === 'documents') list.push({ token: DOCS_TOKEN, meaning: 'A bulleted list of the documents the client still has to provide', subject: false });
-  if (group !== 'close_off') list.push({ token: LINK_TOKEN, meaning: `A “${linkLabelFor(group)}” button — the link itself is never shown as text`, subject: false });
-  if (key === WARNING_KEY) list.push({ token: CLOSE_DATE_TOKEN, meaning: 'The date the file will be closed: the day the email is sent plus the grace days', subject: true });
+  if (linkAllowed(key)) list.push({ token: LINK_TOKEN, meaning: `A “${linkLabelFor(group)}” button — the link itself is never shown as text`, subject: false });
+  if (key === WARNING_KEY) list.push({ token: CLOSE_DATE_TOKEN, meaning: 'The exact deadline — date and time, Melbourne time — after which the file is closed: the grace days after the email is sent', subject: true });
   return list;
 }
 
-/** The date a close-off warning names: the Melbourne day it is sent plus the grace days, as "Friday, 25 December 2026". */
-export function closeDate(graceDays: number, from: Date = new Date()): string {
-  const part = (parts: Intl.DateTimeFormatPart[], type: string) => parts.find(p => p.type === type)?.value ?? '';
-  const today = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Melbourne', year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(from);
-  const date = new Date(Date.UTC(Number(part(today, 'year')), Number(part(today, 'month')) - 1, Number(part(today, 'day')) + graceDays));
-  const out = new Intl.DateTimeFormat('en-AU', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).formatToParts(date);
-  return `${part(out, 'weekday')}, ${part(out, 'day')} ${part(out, 'month')} ${part(out, 'year')}`;
-}
+/**
+ * The deadline a close-off warning names, as the client reads it: "5:00 pm on Friday, 25 December 2026 (Melbourne time)".
+ * It is 5:00 pm Melbourne time, the grace days (calendar days, not business days) after the day the warning is sent.
+ */
+export function closeDate(graceDays: number, from: Date = new Date()): string { return formatDeadline(deadlineAt(from, graceDays)); }
 
 export type Values = { first_name: string; broker_name: string; /** Documents still to provide; shown as a bulleted list. */ documents_outstanding?: string[]; /** Already formatted, see closeDate. */ close_date?: string };
 /** The sample details a preview or a test uses for a reminder. */
@@ -156,6 +159,8 @@ export function reminderProblems(input: { name: unknown; days: unknown; subject:
 export function bodyWarnings(text: string, key: string = DEFAULT_REMINDERS[0].key): string[] {
   const group = groupOf(key); const known = new Set(placeholdersFor(key).map(p => p.token)); const warnings: string[] = [];
   if (group === 'fact_find' && !text.includes(LINK_TOKEN)) warnings.push(`This message has no ${LINK_TOKEN}, so the client won’t get a button to open their fact find.`);
+  if (key === WARNING_KEY && !text.includes(CLOSE_DATE_TOKEN)) warnings.push(`This message has no ${CLOSE_DATE_TOKEN}, so the client is not told the exact deadline.`);
+  if (key === WARNING_KEY && !text.includes(LINK_TOKEN)) warnings.push(`This message has no ${LINK_TOKEN}, so the client won’t get a button to finish their fact find.`);
   if (group === 'documents' && !text.includes(LINK_TOKEN)) warnings.push(`This message has no ${LINK_TOKEN}, so the client won’t get a button to upload their documents.`);
   for (const token of new Set(text.match(/\{\{[^{}\n]*\}\}/g) ?? [])) if (!known.has(token)) warnings.push(`${token} can’t be filled in for this reminder, so it would appear exactly as typed.`);
   return warnings;
@@ -186,4 +191,4 @@ export function senderNote(sendAs: SendAs, broker: { name?: string | null; email
   return `The client sees this as coming from ${sender.from} personally. ${replies}`;
 }
 /** These leave as ordinary emails from the broker or the business, not through the Connect notification service. */
-export const NO_FOOTER_NOTE = 'These emails carry no unsubscribe footer. The manual close-off email is not sent to anyone on your do-not-email list.';
+export const NO_FOOTER_NOTE = 'These emails carry no unsubscribe footer. Automatic reminders and close-off emails are never sent to anyone on your do-not-email list.';

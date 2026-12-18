@@ -40,6 +40,7 @@ const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('load'), token: z.string().regex(LINK_TOKEN) }),
   z.object({ action: z.literal('save'), token: z.string().regex(LINK_TOKEN), revision: z.number().int().nonnegative(), step: z.number().int().min(0).max(LAST_STEP), answers: answerSchema }),
   z.object({ action: z.literal('sign'), token: z.string().regex(LINK_TOKEN), revision: z.number().int().nonnegative(), answers: answerSchema }),
+  z.object({ action: z.literal('submit'), token: z.string().regex(LINK_TOKEN), revision: z.number().int().nonnegative(), answers: answerSchema }),
   z.object({ action: z.literal('consent'), token: z.string().regex(LINK_TOKEN), answers: answerSchema, version: z.string().min(1).max(100) }),
   z.object({ action: z.literal('doc_setup'), token: z.string().regex(LINK_TOKEN), purpose: z.enum(['buying', 'refinancing', 'building', 'investing', 'other']).optional(), id_type: z.enum(['licence', 'passport']).optional() }),
   z.object({ action: z.literal('doc_remove'), token: z.string().regex(LINK_TOKEN), file_id: z.string().uuid() }),
@@ -77,7 +78,7 @@ async function documentsState(db: Db, applicantId: string, purpose: string | nul
   const { data } = await db.from('document_requests').select('fact_find_item,status,rejection_reason,file_name,document_request_files(id,file_name,uploaded_at)').eq('fact_find_applicant_id', applicantId);
   // deno-lint-ignore no-explicit-any
   const uploads = (data ?? []).map((row: any) => ({ item: row.fact_find_item, status: row.status, rejection_reason: row.rejection_reason, external: row.file_name === BANKSTATEMENTS_RECEIVED, files: [...(row.document_request_files ?? [])].sort((x, y) => String(x.uploaded_at).localeCompare(String(y.uploaded_at))) }));
-  return { purpose, id_type: idType, mode: who?.doc_mode ?? null, request: who?.doc_request ? { items: who.doc_request.items ?? [], custom: who.doc_request.custom ?? [] } : null, bank_link: bankStatementsHref(broker?.bankstatements_url), uploads, waived: Object.keys(who?.doc_waived ?? {}) };
+  return { purpose, id_type: idType, mode: who?.doc_mode ?? null, request: who?.doc_request ? { items: who.doc_request.items ?? [], custom: who.doc_request.custom ?? [], years: who.doc_request.years ?? {} } : null, bank_link: bankStatementsHref(broker?.bankstatements_url), uploads, waived: Object.keys(who?.doc_waived ?? {}) };
 }
 /**
  * The item a file or review may be saved against. Automatic records: their tailored checklist. Manual records: any
@@ -147,7 +148,7 @@ async function brokerContact(db: Db, brokerId: string) {
 async function generatePack(db: Db, applicantId: string): Promise<string> {
   const { data: row } = await db.from('fact_find_applicants').select('id,name,display_order,answers,signed_at,signature_name,declaration_text,fact_finds(id,deal_id,broker_id),fact_find_consents(typed_name,accepted_at,privacy_version,privacy_text)').eq('id', applicantId).single();
   const find = one(row?.fact_finds);
-  if (!row?.signed_at || !find) throw new Error('The answer pack is available once this applicant has signed.');
+  if (!row?.signed_at || !find) throw new Error('The answer pack is available once this applicant has completed their fact find.');
   const { data: lead } = await db.from('leads').select('first_name,last_name,opportunity_name').eq('id', find.deal_id).maybeSingle();
   const dealName = lead?.opportunity_name?.trim() || `${lead?.first_name ?? ''} ${lead?.last_name ?? ''}`.trim();
   const sections = factFindPack(row.answers ?? {}, { consent: one(row.fact_find_consents), signature: { name: row.signature_name, at: row.signed_at, declaration: row.declaration_text } });
@@ -169,7 +170,7 @@ async function afterSigning(db: Db, applicant: { id: string; name: string }, fin
     const { data: lead } = await db.from('leads').select('first_name,last_name,opportunity_name').eq('id', find.deal_id).maybeSingle();
     await sendTemplateEmail('fact-find-signed', broker.email, {
       idempotencyKey: `fact-find-signed-${applicant.id}`,
-      templateData: { brokerName: broker.name.split(' ')[0], clientName: applicant.name, dealName: lead?.opportunity_name?.trim() || `${lead?.first_name ?? ''} ${lead?.last_name ?? ''}`.trim(), signedAt: sydneyDateTime(signedAt), progress: total > 1 ? (signed === total ? `All ${total} applicants have now signed.` : `${signed} of ${total} applicants signed.`) : '', url: `${PUBLIC_URL}/fact-find` },
+      templateData: { brokerName: broker.name.split(' ')[0], clientName: applicant.name, dealName: lead?.opportunity_name?.trim() || `${lead?.first_name ?? ''} ${lead?.last_name ?? ''}`.trim(), signedAt: sydneyDateTime(signedAt), progress: total > 1 ? (signed === total ? `All ${total} applicants have now completed their fact find.` : `${signed} of ${total} applicants completed.`) : '', url: `${PUBLIC_URL}/fact-find` },
     });
   } catch (error) { console.error('Fact find signed alert failed', error); }
 }
@@ -262,7 +263,7 @@ Deno.serve(async req => {
       const opened = await openLink(db, token);
       if (!opened) return reply({ error: BAD_LINK }, 403);
       const { applicant, find } = opened;
-      if (!applicant.signed_at) return reply({ error: 'Please sign your fact find before uploading documents.' }, 409);
+      if (!applicant.signed_at) return reply({ error: 'Please complete your fact find before uploading documents.' }, 409);
       const item = checklistItem(find, applicant, itemKey);
       if (!item) return reply({ error: 'This document is not on your checklist.' }, 400);
       const request = await ensureRequest(db, find, applicant, item);
@@ -287,7 +288,7 @@ Deno.serve(async req => {
       const isPrimary = applicant.display_order === 0;
       if (body.action === 'load') return reply({ ...(await teamState(db, find.id, applicant)).view, applicant: { id: applicant.id, name: applicant.name, answers: applicant.answers, current_step: applicant.current_step, revision: applicant.revision }, business, consent_version: CONSENT_VERSION, consent, status: find.status, signed: applicant.signed_at ? { name: applicant.signature_name, at: applicant.signed_at } : null, documents: applicant.signed_at ? await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) : null });
       if (body.action === 'doc_setup' || body.action === 'doc_remove') {
-        if (!applicant.signed_at) return reply({ error: 'Please sign your fact find before adding documents.' }, 409);
+        if (!applicant.signed_at) return reply({ error: 'Please complete your fact find before adding documents.' }, 409);
         let purpose = find.doc_purpose; let idType = applicant.doc_id_type;
         if (body.action === 'doc_setup') {
           if (body.purpose) { check(await db.from('fact_finds').update({ doc_purpose: body.purpose }).eq('id', find.id)); purpose = body.purpose; }
@@ -305,10 +306,10 @@ Deno.serve(async req => {
         const { co } = await teamState(db, find.id, applicant);
         if (body.action === 'partner_link') {
           if (!co) return reply({ error: 'Add your co-applicant first.' }, 404);
-          if (co.signed_at) return reply({ error: `${co.name} has already signed.` }, 409);
+          if (co.signed_at) return reply({ error: `${co.name} has already completed their fact find.` }, 409);
           return reply({ ok: true, link: await mintLink(db, co.id) });
         }
-        if (applicant.signed_at) return reply({ error: 'This fact find has been signed and can no longer be changed.' }, 409);
+        if (applicant.signed_at) return reply({ error: 'This fact find has been submitted and can no longer be changed.' }, 409);
         if (!consent) return reply({ error: 'Consent is required before continuing.' }, 400);
         if (body.action === 'partner_save') {
           // Only while the other person has not taken over with their own link.
@@ -338,7 +339,7 @@ Deno.serve(async req => {
         }
         return reply({ ok: true, link, ...(await teamState(db, find.id, applicant)).view });
       }
-      if (applicant.signed_at || find.status === 'submitted') return reply({ error: 'This fact find has been signed and can no longer be changed.' }, 409);
+      if (applicant.signed_at || find.status === 'submitted') return reply({ error: 'This fact find has been submitted and can no longer be changed.' }, 409);
       if (body.action === 'consent') {
         if (!validConsent(body.answers)) return reply({ error: 'Tick the box and enter your full name.' }, 400);
         if (body.version !== CONSENT_VERSION) return reply({ error: 'The consent wording changed. Please reload and read it again.' }, 409);
@@ -351,7 +352,8 @@ Deno.serve(async req => {
       }
       if (body.action === 'sign') {
         if (!consent) return reply({ error: 'Consent is required before signing.' }, 400);
-        const missing = firstIncompleteStep(body.answers, sydneyToday(), { primary: isPrimary });
+        // A client still on the earlier version of the page, which ended with a declaration and a typed name.
+        const missing = firstIncompleteStep(body.answers, sydneyToday(), { primary: isPrimary, signature: true });
         if (missing !== null) return reply({ error: 'Some answers are still missing. Please review each section before signing.', step: missing }, 400);
         const { data: signed, error } = await db.rpc('fact_find_sign', { _applicant_id: applicant.id, _revision: body.revision, _answers: body.answers, _name: body.answers.signature_name!.trim(), _declaration: DECLARATION, _ip: req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('cf-connecting-ip') || null, _user_agent: (req.headers.get('user-agent') ?? '').slice(0, 2000) });
         check({ error });
@@ -363,6 +365,22 @@ Deno.serve(async req => {
         const runtime = (globalThis as any).EdgeRuntime;
         if (runtime?.waitUntil) runtime.waitUntil(followUp); else await followUp;
         return reply({ ok: true, team: (await teamState(db, find.id, applicant)).view.team, signed: { name: done?.signature_name, at: done?.signed_at }, documents: await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) });
+      }
+      if (body.action === 'submit') {
+        // The fact find ends with a review and a Submit button: no declaration tick and no typed signature.
+        if (!consent) return reply({ error: 'Consent is required before submitting.' }, 400);
+        const missing = firstIncompleteStep(body.answers, sydneyToday(), { primary: isPrimary });
+        if (missing !== null) return reply({ error: 'Some answers are still missing. Please review each section before submitting.', step: missing }, 400);
+        const { data: done, error } = await db.rpc('fact_find_submit', { _applicant_id: applicant.id, _revision: body.revision, _answers: body.answers, _ip: req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('cf-connecting-ip') || null, _user_agent: (req.headers.get('user-agent') ?? '').slice(0, 2000) });
+        check({ error });
+        if (!done) return reply({ error: 'This link was edited on another device. Reload to get the latest answers.' }, 409);
+        const { data: row } = await db.from('fact_find_applicants').select('signed_at').eq('id', applicant.id).single();
+        // The answer pack and the broker alert run after the reply, so they can never hold up or fail the submission.
+        const followUp = afterSigning(db, applicant, find, row?.signed_at ?? null);
+        // deno-lint-ignore no-explicit-any
+        const runtime = (globalThis as any).EdgeRuntime;
+        if (runtime?.waitUntil) runtime.waitUntil(followUp); else await followUp;
+        return reply({ ok: true, team: (await teamState(db, find.id, applicant)).view.team, signed: { name: null, at: row?.signed_at }, documents: await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) });
       }
       if (body.step > 0 && !consent) return reply({ error: 'Consent is required before continuing.' }, 400);
       // Accepted evidence is immutable; draft checkbox changes cannot change it.
@@ -389,7 +407,7 @@ Deno.serve(async req => {
     if (body.action === 'remove_applicant') {
       const { data: target } = await caller.from('fact_find_applicants').select('id,fact_find_id,display_order,signed_at,source_applicant_id,fact_find_consents(accepted_at)').eq('id', body.applicant_id).maybeSingle();
       if (!target) return reply({ error: 'You cannot access this applicant.' }, 403);
-      if (!(await removeCoApplicant(db, target.fact_find_id, target))) return reply({ error: 'This applicant has already started, signed or uploaded documents, so they can’t be removed here.' }, 409);
+      if (!(await removeCoApplicant(db, target.fact_find_id, target))) return reply({ error: 'This applicant has already started, completed their fact find or uploaded documents, so they can’t be removed here.' }, 409);
       return reply({ ok: true });
     }
     if (body.action === 'doc_review') {
@@ -430,7 +448,7 @@ Deno.serve(async req => {
       const find = one(row?.fact_finds);
       if (!row || !find) return reply({ error: 'You cannot access this applicant.' }, 403);
       if (body.action === 'pack') {
-        if (!row.signed_at) return reply({ error: 'The answer pack is available once this applicant has signed.' }, 409);
+        if (!row.signed_at) return reply({ error: 'The answer pack is available once this applicant has completed their fact find.' }, 409);
         const path = row.pack_path || await generatePack(db, row.id);
         const { data: signedUrl, error } = await db.storage.from('client-documents').createSignedUrl(path, 120, { download: `Fact find - ${row.name.replace(/[^A-Za-z0-9 '._-]/g, '').trim() || 'client'}.pdf` });
         if (error || !signedUrl?.signedUrl) return reply({ error: 'Could not open the answer pack. Please try again.' }, 500);

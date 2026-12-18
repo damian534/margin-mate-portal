@@ -22,6 +22,10 @@ import { useLeadStatuses } from '@/hooks/useLeadStatuses';
 import { useWipStatuses } from '@/hooks/useWipStatuses';
 import { sampleOnboardingDealId, sampleOnboardingLeads } from '@/lib/leadSamples';
 import { RequestPanel, saveRequest, type RequestResult } from '@/components/standalone-fact-find/FactFindRequest';
+import { NextStepsPanel } from '@/components/standalone-fact-find/FactFindNextSteps';
+import { CloseOffSchedulePanel } from '@/components/standalone-fact-find/FactFindCloseOffSchedule';
+import { factFindCall } from '@/lib/factFindApi';
+import type { NextStepKey } from '@/lib/factFindNextSteps';
 import { applyRequest, requestToast, requestedLabels, type Selections } from '@/lib/factFindRequest';
 import { ConnectEmailComposer } from '@/components/ConnectEmailComposer';
 import type { ConnectEmailKind } from '../../supabase/functions/_shared/connectEmail';
@@ -30,11 +34,11 @@ import { toast } from 'sonner';
 
 const shortDate = (iso?: string | null) => iso ? new Date(iso).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const ordered = (find: FactFindRow) => [...find.fact_find_applicants].sort((a, b) => a.display_order - b.display_order);
-const BROKER_STAGES = ['Created', 'Link sent', 'Consent', 'Answers', 'Signed', 'Documents', 'Complete'] as const;
+const BROKER_STAGES = ['Created', 'Link sent', 'Consent', 'Answers', 'Completed', 'Documents', 'Complete'] as const;
 /** How far the whole fact find has got, for the pipeline pills. */
 function brokerStage(find: FactFindRow) {
   const people = find.fact_find_applicants;
-  // Signed with nothing requested yet: the broker's review comes before the documents step.
+  // Completed with nothing requested yet: the broker's review comes before the documents step.
   if (people.length && people.every(a => a.signed_at)) return awaitingReview(find) ? 4 : awaitingDocuments(find) ? 5 : 6;
   if (people.some(a => consentsOf(a).length)) return 3;
   return people.some(applicantRequested) ? 2 : 1;
@@ -45,10 +49,10 @@ function brokerStage(find: FactFindRow) {
  * finds now lives on the Onboarding board, so this address without a fact find goes there.
  */
 export default function FactFind() {
-  const { effectiveBrokerId, isPreviewMode } = useAuth(); const queryClient = useQueryClient(); const navigate = useNavigate(); const [params] = useSearchParams();
+  const { effectiveBrokerId, isPreviewMode, user } = useAuth(); const queryClient = useQueryClient(); const navigate = useNavigate(); const [params] = useSearchParams();
   const [items, setItems] = useState<FactFindRow[]>([]);
   const [busy] = useState(false); const [loading, setLoading] = useState(true);
-  const [emailing, setEmailing] = useState<ConnectEmailKind | null>(null);
+  const [emailing, setEmailing] = useState<ConnectEmailKind | null>(null); const [requestSignal, setRequestSignal] = useState(0);
   const selected = params.get('id') ?? undefined;
   const board = `/admin?tab=onboarding${isPreviewMode ? '&preview=true' : ''}`; const toBoard = () => navigate(board);
   const load = async (quiet = false) => {
@@ -115,6 +119,17 @@ export default function FactFind() {
   const closeTarget = (find: FactFindRow): CloseTarget => ({ lead: dealOf(find), name: findName(find), stageLabel: wipStatuses.find(s => s.name === find.leads?.wip_status)?.label ?? (find.leads?.wip_status ? prettyStage(find.leads.wip_status) : find.leads?.status ? (statuses.find(s => s.name === find.leads!.status)?.label ?? prettyStage(find.leads.status)) : null), hasFactFind: true, links: activeLinkCount(find) });
   const fileBoard = current?.leads?.status ? getDealDashboard(dealOf(current), statuses, wipStatuses) : null; const closed = current ? lastClose(current.leads) : null;
 
+  /** Opens the existing tool for one of the Next steps. Nothing here sends anything: each email keeps its own confirmation. */
+  const openStep = (find: FactFindRow, step: NextStepKey) => {
+    if (step === 'review') document.getElementById('fact-find-answers')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    else if (step === 'mycrm') {
+      if (isPreviewMode) { toast.info('Sample mode — there is no PDF to download.'); return; }
+      void (async () => { for (const applicant of ordered(find)) { try { const result = await factFindCall({ action: 'pack', applicant_id: applicant.id }); const a = document.createElement('a'); a.href = result.url; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); } catch (e) { toast.error(`${applicant.name}: ${(e as Error).message}`); } } })();
+    }
+    else if (step === 'hello_pack') setEmailing('general');
+    else if (step === 'select_documents') setRequestSignal(value => value + 1);
+    else setEmailing('document_request');
+  };
   // The merged Onboarding board replaced the separate Fact Finds list.
   if (!selected) return <Navigate to={board} replace />;
   return <div className="min-h-screen bg-background"><AppHeader/><div className="flex"><div className="hidden lg:block"><AppSideNav/></div><main className="ff-paper min-w-0 flex-1 min-h-screen px-4 py-6 md:p-8">
@@ -129,9 +144,13 @@ export default function FactFind() {
           <Button variant="outline" className="h-11 sm:h-10 gap-2" data-testid="email-client" onClick={() => setEmailing('general')}><Mail className="w-4 h-4" />Send email</Button>
           <Pipeline stages={BROKER_STAGES} current={brokerStage(current)} label="Fact find progress" />
         </header>
+        {factFindOverview(current).status === 'signed' && <NextStepsPanel find={current} sample={isPreviewMode} disabled={busy} onOpen={step => openStep(current, step)} onChanged={() => load(true)}
+          onSampleChange={ticks => setItems(list => list.map(item => item.id === current.id ? { ...item, next_steps: ticks } : item))} />}
+        {fileBoard !== 'lost' && <CloseOffSchedulePanel find={current} dealOpen={fileBoard !== 'settled' && fileBoard !== 'parked'} sample={isPreviewMode} ownEmail={user?.email} disabled={busy} onChanged={() => load(true)} />}
         <StagePanel find={current} onMove={(find, to) => void moveStage(find, to)} disabled={busy} />
-        <RequestPanel find={current} onConfirm={requestDocuments} onEmail={() => setEmailing('document_request')} disabled={busy} />
+        <RequestPanel find={current} onConfirm={requestDocuments} onEmail={() => setEmailing('document_request')} disabled={busy} openSignal={requestSignal} />
         <CombinedPosition find={current} />
+        <div id="fact-find-answers" className="scroll-mt-24" />
         {ordered(current).map(applicant => <FactFindApplicantPanel key={applicant.id} applicant={applicant} purpose={current.doc_purpose} enteredByName={current.fact_find_applicants.find(other => other.id === applicant.entered_by_applicant_id)?.name} onChanged={reload} disabled={busy} readOnly={isPreviewMode} />)}
         <AddCoApplicant findId={current.id} disabled={busy || isPreviewMode} onAdded={reload} />
         <section className="ff-card p-5 space-y-3" aria-label="Audit trail" data-testid="audit-trail">

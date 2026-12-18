@@ -9,19 +9,19 @@ import { JOINT, LIABILITY_TYPES, PARTNER_FLAG, bankAccounts, combinedTotals, lab
 import { Heading } from './FactFindSteps';
 import { money } from './FactFindSummary';
 
-const HINTS: Record<string, string> = { none: 'I’m the only person on this application.', link: 'They fill in and sign their own details.', enter: 'You fill in their details. They still check everything and sign personally.' };
+const HINTS: Record<string, string> = { none: 'I’m the only person on this application.', link: 'They fill in and submit their own details.', enter: 'You fill in their details. They still check everything and submit it personally.' };
 const copy = async (text: string) => { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } };
 
 /** Amber marker for anything one applicant entered on behalf of another. */
 export const PartnerFlag = ({ by }: { by?: string | null }) => <p data-testid="partner-flag" className="inline-flex items-center gap-1.5 rounded-full bg-warning/10 text-warning text-xs font-medium px-2.5 py-1"><UserRoundCheck className="w-3.5 h-3.5 shrink-0" />{PARTNER_FLAG}{by ? ` · entered by ${by}` : ''}</p>;
 
-/** "1 of 2 applicants signed" with who is still outstanding. */
+/** "1 of 2 applicants completed" with who is still outstanding. */
 export function TeamStatus({ team }: { team: FactFindTeamMember[] }) {
   if (team.length < 2) return null;
   const signed = team.filter(member => member.signed_at).length;
   return <div className="rounded-xl border border-border bg-card p-4 space-y-2 text-sm" data-testid="team-status">
-    <p className="font-medium flex items-center gap-2"><Users className="w-4 h-4 text-muted-foreground" />{signed === team.length ? `All ${team.length} applicants have signed — fact find complete` : `${signed} of ${team.length} applicants signed — not complete yet`}</p>
-    <ul className="space-y-1">{team.map(member => <li key={member.name + member.primary} className="flex justify-between gap-3"><span className="min-w-0 break-words">{member.name}{member.self ? ' (you)' : ''}</span><span className={member.signed_at ? 'text-success shrink-0' : 'text-muted-foreground shrink-0 text-right'}>{member.signed_at ? 'Signed' : member.awaiting_review ? 'Awaiting their review and signature' : 'Yet to sign'}</span></li>)}</ul>
+    <p className="font-medium flex items-center gap-2"><Users className="w-4 h-4 text-muted-foreground" />{signed === team.length ? `All ${team.length} applicants have completed — fact find complete` : `${signed} of ${team.length} applicants completed — not complete yet`}</p>
+    <ul className="space-y-1">{team.map(member => <li key={member.name + member.primary} className="flex justify-between gap-3"><span className="min-w-0 break-words">{member.name}{member.self ? ' (you)' : ''}</span><span className={member.signed_at ? 'text-success shrink-0' : 'text-muted-foreground shrink-0 text-right'}>{member.signed_at ? 'Completed' : member.awaiting_review ? 'Awaiting their review' : 'Yet to finish'}</span></li>)}</ul>
   </div>;
 }
 
@@ -45,13 +45,13 @@ export function JointStep({ choice, partner, demo, busy, onChoose, onLink }: { c
       <div className="space-y-2"><Label htmlFor="co-name">Their full name</Label><Input id="co-name" className="h-14 text-base" maxLength={200} autoComplete="off" disabled={locked} value={name} onChange={e => setName(e.target.value)} /></div>
       <div className="space-y-2"><Label htmlFor="co-email">Their email</Label><Input id="co-email" type="email" inputMode="email" className="h-14 text-base" maxLength={254} autoComplete="off" disabled={locked} value={email} onChange={e => setEmail(e.target.value)} /></div>
       <div className="space-y-2"><Label htmlFor="co-phone">Their mobile</Label><Input id="co-phone" type="tel" inputMode="tel" className="h-14 text-base" maxLength={30} autoComplete="off" disabled={locked} value={phone} onChange={e => setPhone(e.target.value)} /></div>
-      {locked && <p className="text-sm text-muted-foreground">{partner?.signed ? `${first} has signed.` : `${first} has started their own fact find, so only they can change their details now.`}</p>}
+      {locked && <p className="text-sm text-muted-foreground">{partner?.signed ? `${first} has completed their fact find.` : `${first} has started their own fact find, so only they can change their details now.`}</p>}
       <Button type="button" variant="outline" className="w-full h-14 text-base gap-2" disabled={busy || working || partner?.signed} onClick={() => locked ? void run(onLink) : submit()}>{working ? <Loader2 className="w-4 h-4 animate-spin" /> : <Copy className="w-4 h-4" />}{partner ? `Save and copy ${first}’s link` : 'Create their link'}</Button>
       {link && <div className="rounded-xl bg-success/5 border border-success/20 p-4 space-y-3" data-testid="partner-link">
         <p className="text-sm font-medium">{copied ? `${first}’s personal link is copied.` : `${first}’s personal link is ready.`} Send it to them — it’s theirs alone.</p>
         <div className="flex gap-2"><Input readOnly aria-label="Co-applicant personal link" className="h-12 text-sm" value={link} onFocus={e => e.target.select()} /><Button type="button" variant="outline" size="icon" className="h-12 w-12 shrink-0" aria-label="Copy link" onClick={() => void copy(link).then(setCopied)}><Copy className="w-4 h-4" /></Button></div>
         {demo && <Link to="/fact-find/preview-partner" className="inline-flex min-h-11 items-center text-sm text-primary underline underline-offset-4">Open their test link</Link>}
-        <p className="text-sm text-muted-foreground leading-6">{pick === 'enter' ? `You’ll add ${first}’s details after your own. ${first} must still open this link, check everything, and sign personally — you can’t sign for them.` : `${first} completes and signs their own fact find. Your application is complete once you have both signed.`}</p>
+        <p className="text-sm text-muted-foreground leading-6">{pick === 'enter' ? `You’ll add ${first}’s details after your own. ${first} must still open this link, check everything, and submit it personally — you can’t submit it for them.` : `${first} completes and submits their own fact find. Your application is complete once you have both submitted.`}</p>
       </div>}
     </div>}
     {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}

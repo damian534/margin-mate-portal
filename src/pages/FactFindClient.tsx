@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Check, ShieldCheck, Loader2, LockKeyhole, PenLine } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, ShieldCheck, Loader2, LockKeyhole, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -13,7 +13,8 @@ import { EMPTY_DOCS, FactFindDocuments } from '@/components/standalone-fact-find
 import { JointStep, PartnerFlag, SharedPosition, TeamStatus } from '@/components/standalone-fact-find/FactFindJoint';
 import type { DocState } from '../../supabase/functions/_shared/factFindDocuments';
 
-type Signed = { name: string; at: string };
+/** When the applicant finished. `name` is only set on fact finds completed while they still ended with a signature. */
+type Signed = { name: string | null; at: string };
 /** Something the client still has to do; `field` is the control to highlight and scroll to. */
 type Problem = { field?: string; text: string };
 // The test preview keeps the main applicant and their co-applicant in this browser tab only.
@@ -36,8 +37,8 @@ function demoTeam(asPartner: boolean): FactFindTeam {
 }
 
 // Screens in order. Each belongs to one saved step; the co-applicant screens appear only when they apply.
-/** The journey shown in the pipeline pills, documents included, so clients see the whole path from the start. */
-export const JOURNEY = ['Consent', 'About you', 'Address', 'Income', 'Dependants', 'Position', 'Sign', 'Documents'] as const;
+/** The journey shown in the pipeline pills: consent first, a review and Submit last. No signature and no documents step. */
+export const JOURNEY = ['Consent', 'About you', 'Address', 'Income', 'Dependants', 'Position', 'Review'] as const;
 const journeyStage = (screen: string) => screen === 'privacy' ? 0 : screen === 'about' || screen === 'joint' ? 1 : screen === 'address' ? 2 : screen === 'employment' ? 3 : screen === 'position' ? 5 : screen === 'review' ? 6 : 4;
 const SCREEN_STEP: Record<string, number> = { privacy: 0, about: 1, joint: 1, address: 2, employment: 3, dependants: 4, p_about: 4, p_address: 4, p_employment: 4, p_dependants: 4, position: 5, review: 6 };
 const EDIT_SCREEN: Record<number, string> = { 1: 'about', 2: 'address', 3: 'employment', 4: 'dependants', 5: 'position' };
@@ -126,7 +127,7 @@ export default function FactFindClient() {
     const now = 'privacy' in patch || 'declaration' in patch;
     timer.current = setTimeout(() => { timer.current = undefined; void save(); }, now ? 0 : 400);
   };
-  // Details the main applicant enters for their co-applicant are saved to that person's own fact find, never signed here.
+  // Details the main applicant enters for their co-applicant are saved to that person's own fact find, never submitted here.
   const savePartner = () => {
     setSaved(false); setSaveError('');
     const work = queue.current.catch(() => {}).then(async () => {
@@ -198,18 +199,18 @@ export default function FactFindClient() {
     return link;
   };
   const partnerLink = async () => demo ? `${window.location.origin}/fact-find/preview-partner` : `${window.location.origin}/fact-find/${(await factFindCall({ action: 'partner_link', token })).link}`;
-  const sign = async () => {
-    // Each person signs only their own answers; a co-applicant's fact find is signed from their own link.
+  const submit = async () => {
+    // Each person submits only their own answers; a co-applicant's fact find is submitted from their own link.
     const current = latest.current.answers; const incomplete = firstIncompleteStep(current, today, { primary: team.primary });
     if (incomplete !== null) { reveal(incomplete === LAST_STEP ? stepIssues(LAST_STEP, current, today) : [{ text: `“${STEP_TITLES[incomplete]}” still needs some details. Tap Edit on that section.` }]); return; }
     setBusy(true); setProblems([]); if (timer.current) { clearTimeout(timer.current); timer.current = undefined; }
     try {
       await save();
       if (demo) {
-        const result = { name: current.signature_name!.trim(), at: new Date().toISOString() };
+        const result = { name: null, at: new Date().toISOString() };
         merge(KEY, { signed: result }); applyTeam(demoTeam(asPartner)); setSigned(result);
       } else {
-        const data = await factFindCall({ action: 'sign', token, revision: revision.current, answers: latest.current.answers });
+        const data = await factFindCall({ action: 'submit', token, revision: revision.current, answers: latest.current.answers });
         if (data.team) setTeam(current => ({ ...current, team: data.team })); setDocs(data.documents ?? EMPTY_DOCS); setSigned(data.signed);
       }
       setSaved(true); window.scrollTo({ top: 0 });
@@ -221,7 +222,7 @@ export default function FactFindClient() {
   const invalid = useMemo(() => new Set(problems.flatMap(problem => problem.field ? [problem.field] : [])), [problems]);
   if (loading) return <main className="ff-paper min-h-dvh grid place-items-center"><Loader2 className="w-6 h-6 animate-spin text-primary" aria-label="Loading fact find" /></main>;
   if (error) return <main className="ff-paper min-h-dvh grid place-items-center p-6"><div className="max-w-sm text-center space-y-4"><LockKeyhole className="w-9 h-9 mx-auto text-muted-foreground"/><h1 className="text-2xl font-semibold">Unable to open your fact find</h1><p className="text-muted-foreground">{error}</p></div></main>;
-  // Once signed, the same link continues into (and resumes at) the document stage.
+  // Once submitted, the same link shows the confirmation — and later, only if the broker asks, the requested documents.
   if (signed) return <FactFindDocuments demo={demo} token={token} answers={answers} signed={signed} business={business} initial={docs} team={team.team} onRestartDemo={restartDemo}
     onPartnerLink={team.primary && team.partner && !team.partner.signed ? partnerLink : undefined} onDemoChange={next => merge(KEY, { documents: next })} />;
 
@@ -238,14 +239,14 @@ export default function FactFindClient() {
       <div className="flex justify-between gap-3 text-xs text-muted-foreground"><span>{demo ? `Test preview${asPartner ? ' · co-applicant' : ''} · nothing is saved to a client` : business}</span><span role="status" className="flex gap-1 items-center shrink-0">{saveError ? 'Not saved' : saved ? <><Check className="w-3 h-3"/>Saved</> : 'Saving…'}</span></div>
     </header>
     <section className="max-w-xl mx-auto px-6 pt-6 sm:pt-16 space-y-8">
-      {screen.startsWith('p_') && <div className="rounded-xl bg-warning/5 border border-warning/30 p-4 space-y-2 text-sm" data-testid="partner-entry-banner"><p className="font-medium">You’re entering {team.partner?.name}’s details.</p><PartnerFlag /><p className="text-muted-foreground">{partnerFirst} will see all of this on their own link, can correct it, and must sign it personally. You can’t sign for them.</p></div>}
+      {screen.startsWith('p_') && <div className="rounded-xl bg-warning/5 border border-warning/30 p-4 space-y-2 text-sm" data-testid="partner-entry-banner"><p className="font-medium">You’re entering {team.partner?.name}’s details.</p><PartnerFlag /><p className="text-muted-foreground">{partnerFirst} will see all of this on their own link, can correct it, and must submit it personally. You can’t submit it for them.</p></div>}
       {team.entered_by && ['about', 'address', 'employment', 'dependants'].includes(screen) && <div className="space-y-2 text-sm"><PartnerFlag by={team.entered_by} /><p className="text-muted-foreground">Please check every answer on this screen and correct anything that isn’t right.</p></div>}
       {screen === 'privacy' ? <>
         {/* Phones skip the icon so the consent box is on screen without scrolling. */}
         <div className="hidden sm:inline-flex bg-primary/10 text-primary p-3 rounded-lg"><ShieldCheck className="w-7 h-7"/></div>
         <div className="space-y-3"><p className="ff-eyebrow !text-primary">Before we begin</p><h1 className="text-3xl font-semibold leading-tight">Your information.<br/>Your permission.</h1><p className="text-sm text-muted-foreground leading-7">{consentIntro(business)}</p></div>
         <CheckRow field="privacy" checked={consented || (answers.privacy ?? false)} disabled={consented} onChange={v => change({ privacy: v })}>{consentText(business)}</CheckRow>
-        <div className="space-y-2"><Label htmlFor="typed_name" className={invalid.has('typed_name') ? 'text-destructive' : ''}>Your full name</Label><Input id="typed_name" autoComplete="name" placeholder="Type your full name" aria-invalid={invalid.has('typed_name') || undefined} className={`h-14 text-base ${invalid.has('typed_name') ? 'border-destructive bg-destructive/5' : ''}`} maxLength={200} value={answers.typed_name ?? ''} disabled={consented} onChange={e => change({ typed_name: e.target.value })}/><p className="text-xs text-muted-foreground">Typing your name acts as your signature.</p></div>
+        <div className="space-y-2"><Label htmlFor="typed_name" className={invalid.has('typed_name') ? 'text-destructive' : ''}>Your full name</Label><Input id="typed_name" autoComplete="name" placeholder="Type your full name" aria-invalid={invalid.has('typed_name') || undefined} className={`h-14 text-base ${invalid.has('typed_name') ? 'border-destructive bg-destructive/5' : ''}`} maxLength={200} value={answers.typed_name ?? ''} disabled={consented} onChange={e => change({ typed_name: e.target.value })}/></div>
       </> : screen === 'about' ? <AboutStep {...stepProps} />
         : screen === 'joint' ? <JointStep choice={answers.joint} partner={team.partner} demo={demo} busy={busy} onChoose={chooseJoint} onLink={partnerLink} />
         : screen === 'address' ? <AddressStep {...stepProps} />
@@ -257,7 +258,7 @@ export default function FactFindClient() {
         : screen === 'p_dependants' ? <DependantsStep {...partnerProps} />
         : screen === 'position' ? <><SharedPosition shared={team.shared} own={answers} /><PositionStep {...stepProps} /></>
         : <><ReviewStep {...stepProps} onEdit={edit} flag={reviewFlag} />
-          {team.primary && team.partner && !team.partner.signed && <div className="rounded-xl border border-border bg-card p-4 space-y-2 text-sm" data-testid="partner-pending"><p className="font-medium">{team.partner.name} — {team.partner.mode === 'enter' ? 'awaiting partner review' : 'signs separately'}</p><p className="text-muted-foreground">You’re signing your own answers only. {partnerFirst} must open their own link, {team.partner.mode === 'enter' ? 'review what you entered, ' : ''}and sign personally before your application counts as complete.</p></div>}
+          {team.primary && team.partner && !team.partner.signed && <div className="rounded-xl border border-border bg-card p-4 space-y-2 text-sm" data-testid="partner-pending"><p className="font-medium">{team.partner.name} — {team.partner.mode === 'enter' ? 'awaiting partner review' : 'submits separately'}</p><p className="text-muted-foreground">You’re submitting your own answers only. {partnerFirst} must open their own link, {team.partner.mode === 'enter' ? 'review what you entered, ' : ''}and submit it personally before your application counts as complete.</p></div>}
           <TeamStatus team={team.team} /></>}
       {problems.length > 1 && <div data-testid="problems" className="rounded-lg bg-destructive/5 border border-destructive/20 p-4 text-sm text-destructive space-y-1"><p className="font-medium">Still to finish on this screen:</p><ul className="list-disc pl-5 space-y-1">{problems.map(problem => <li key={problem.text}>{problem.text}</li>)}</ul></div>}
     </section>
@@ -266,7 +267,7 @@ export default function FactFindClient() {
       {problems.length > 0 && <p role="alert" data-testid="missing" className="mb-3 text-sm font-medium text-destructive">{problems[0].text}{more > 0 ? ` (and ${more} more — highlighted in red)` : ''}</p>}
       {saveError && <div role="alert" className="mb-3 flex items-center justify-between gap-3 text-sm text-destructive"><p>{saveError}</p><Button variant="outline" size="sm" className="h-11 shrink-0" disabled={busy} onClick={() => void (screen.startsWith('p_') ? savePartner() : save())}>Try again</Button></div>}
       {screen === 'review'
-        ? <Button className="w-full h-14 text-base gap-2" disabled={busy} onClick={() => void sign()}>{busy ? <Loader2 className="w-5 h-5 animate-spin"/> : <><PenLine className="w-4 h-4"/>Sign and submit</>}</Button>
+        ? <Button className="w-full h-14 text-base gap-2" disabled={busy} data-testid="submit-fact-find" onClick={() => void submit()}>{busy ? <Loader2 className="w-5 h-5 animate-spin"/> : <><Send className="w-4 h-4"/>Submit fact find</>}</Button>
         : <Button className="w-full h-14 text-base gap-2" disabled={busy} onClick={() => void go(backToReview && screen !== 'privacy' ? 'review' : screens[index + 1])}>{busy ? <Loader2 className="w-5 h-5 animate-spin"/> : backToReview && screen !== 'privacy' ? <>Back to review<ArrowRight className="w-4 h-4"/></> : <>Continue<ArrowRight className="w-4 h-4"/></>}</Button>}
     </div></footer>
   </main></InvalidFields.Provider>;

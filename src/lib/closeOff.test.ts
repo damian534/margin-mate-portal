@@ -37,10 +37,10 @@ const untouched = () => { expect(file.lead.status).toBe('in_progress'); expect(f
 describe('manual close-off: preview', () => {
   it('shows the client, the deal’s own email and the saved wording with details filled in — and changes nothing', async () => {
     const result = await previewCloseOff(deps, 'lead-1');
-    expect(result).toEqual({ ok: true, preview: expect.objectContaining({ name: 'Dana Dummy', to: 'dana.dummy@example.com', subject: 'We Are Closing Off Your File', stageLabel: 'Pending Documents', links: 2, portalLinks: 1, from: 'Damian Medici <damian@margin.com.au>', replyTo: 'damian@margin.com.au' }) });
+    expect(result).toEqual({ ok: true, preview: expect.objectContaining({ name: 'Dana Dummy', to: 'dana.dummy@example.com', subject: 'Your File Has Been Closed', stageLabel: 'Pending Documents', links: 2, portalLinks: 1, from: 'Damian Medici <damian@margin.com.au>', replyTo: 'damian@margin.com.au' }) });
     expect(deps.sender).toHaveBeenCalledWith('broker-1');
     const body = (result as any).preview.body as string;
-    expect(body.startsWith('Hi Dana,')).toBe(true); expect(body).toContain("As I haven't heard back, we'll be closing your file for now."); expect(body).toContain('Email sent on behalf of Damian Medici'); expect(body).not.toContain('{{');
+    expect(body.startsWith('Hi Dana,')).toBe(true); expect(body).toContain("As I haven't heard back and the deadline has now passed, your file has been closed."); expect(body).toContain('Email sent on behalf of Damian Medici'); expect(body).not.toContain('{{');
     expect(deps.send).not.toHaveBeenCalled(); untouched();
   });
   it('uses the brokerage’s saved wording when there is one', async () => {
@@ -64,7 +64,7 @@ describe('manual close-off: confirm', () => {
     const before = JSON.stringify([file.contact, file.factFind, file.documents, file.tasks, file.notes[0]]);
     const result = await runCloseOff(deps, 'lead-1', await confirmed());
     expect(result.ok).toBe(true);
-    expect(file.sent).toEqual([expect.objectContaining({ to: 'dana.dummy@example.com', subject: 'We Are Closing Off Your File', key: 'close-off-lead-1-0' })]);
+    expect(file.sent).toEqual([expect.objectContaining({ to: 'dana.dummy@example.com', subject: 'Your File Has Been Closed', key: 'close-off-lead-1-0' })]);
     expect(deps.send.mock.invocationCallOrder[0]).toBeLessThan(deps.close.mock.invocationCallOrder[0]);
     expect(file.lead.status).toBe('lost'); expect(file.lead.wip_status).toBeNull();
     expect(file.links.every(k => k.revoked_at)).toBe(true); expect(file.portal.every(p => !p.is_active)).toBe(true);

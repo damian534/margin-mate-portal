@@ -16,7 +16,7 @@ const completed = () => find([applicant(signed)]);
 const docsIn = () => find([applicant({ ...signed, document_requests: allDocs() })]);
 
 describe('fact find journey stage — worked out from the records (signed before the manual request flow)', () => {
-  it('has the four stages in journey order with the agreed names', () => expect(JOURNEY_STAGES.map(stage => JOURNEY_LABEL[stage])).toEqual(['Pending fact find', 'Fact find completed', 'Documents requested', 'Documents complete']));
+  it('has the four stages in journey order with the agreed names', () => expect(JOURNEY_STAGES.map(stage => JOURNEY_LABEL[stage])).toEqual(['Pending fact find', 'Fact find completed — awaiting review', 'Documents requested', 'Documents complete']));
   it('is Pending fact find until every applicant has signed', () => { expect(derivedStage(pending())).toBe('pending_fact_find'); expect(derivedStage(find([applicant(signed), applicant({ id: 'a2', display_order: 1 })]))).toBe('pending_fact_find'); });
   it('moves to Documents requested by itself once everyone has signed', () => expect(derivedStage(completed())).toBe('documents_requested'));
   it('is Documents complete once every checklist item is in', () => expect(derivedStage(docsIn())).toBe('documents_complete'));
@@ -77,7 +77,7 @@ describe('fact find kanban grouping', () => {
     expect(groupByStage(before).documents_requested).toHaveLength(1);
     expect(groupByStage(after).documents_requested).toHaveLength(0); expect(groupByStage(after).documents_complete).toHaveLength(1);
   });
-  it('counts documents x of y for the card', () => { expect(documentCount(pending()).label).toBe('Docs after signing'); const docs = documentCount(docsIn()); expect(docs.label).toBe(`Docs ${docs.total} of ${docs.total}`); expect(docs.idReceived).toBe(true); });
+  it('counts documents x of y for the card', () => { expect(documentCount(pending()).label).toBe('Docs after fact find'); const docs = documentCount(docsIn()); expect(docs.label).toBe(`Docs ${docs.total} of ${docs.total}`); expect(docs.idReceived).toBe(true); });
   it('sample mode has a made-up fact find in every column', () => { const samples = sampleFactFinds(Date.parse('2026-12-14T00:00:00Z')); expect(samples.every(isSampleFactFind)).toBe(true); expect(JOURNEY_STAGES.every(stage => groupByStage(samples)[stage].length > 0)).toBe(true); });
 });
 

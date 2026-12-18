@@ -4,22 +4,27 @@ import { Check, CircleDashed, ExternalLink, FileText, Loader2, Trash2, Upload } 
 import { Button } from '@/components/ui/button';
 import { factFindCall, type FactFindAnswers, type FactFindTeamMember } from '@/lib/factFindApi';
 import { TeamStatus } from './FactFindJoint';
-import { BANKSTATEMENTS_BUTTON, ID_TYPES, MAX_FILES_PER_ITEM, PURPOSES, bankStatementsHref, isBankStatementItem, awaitingRequest, checklistFor, documentProgress, groupedChecklist, itemComplete, purposeLabel, supersededId, type DocItem, type DocState, type DocUpload } from '../../../supabase/functions/_shared/factFindDocuments';
+import { BANKSTATEMENTS_BUTTON, ID_TYPES, MAX_FILES_PER_ITEM, PURPOSES, bankStatementsHref, isBankStatementItem, isManualMode, awaitingRequest, checklistFor, documentProgress, groupedChecklist, itemComplete, purposeLabel, supersededId, type DocItem, type DocState, type DocUpload } from '../../../supabase/functions/_shared/factFindDocuments';
 import { sampleDemoRequest } from '@/lib/factFindRequest';
 import { Heading } from './FactFindSteps';
 import { Pipeline } from './FactFindLook';
-const JOURNEY = ['Consent', 'About you', 'Address', 'Income', 'Dependants', 'Position', 'Sign', 'Documents'] as const;
+const JOURNEY = ['Consent', 'About you', 'Address', 'Income', 'Dependants', 'Position', 'Review'] as const;
 import { FactFindSummary } from './FactFindSummary';
 
 export const EMPTY_DOCS: DocState = { purpose: null, id_type: null, uploads: [] };
 const MAX_FILE_BYTES = 20 * 1024 * 1024; // same limit as the client portal
-type Props = { demo: boolean; token?: string; answers: FactFindAnswers; signed: { name: string; at: string }; business: string; initial: DocState; team: FactFindTeamMember[]; onPartnerLink?: () => Promise<string>; onDemoChange: (docs: DocState) => void; onRestartDemo: () => void };
+type Props = { demo: boolean; token?: string; answers: FactFindAnswers; signed: { name: string | null; at: string }; business: string; initial: DocState; team: FactFindTeamMember[]; onPartnerLink?: () => Promise<string>; onDemoChange: (docs: DocState) => void; onRestartDemo: () => void };
 
-/** Document stage shown after signing: purpose, photo ID, then the tailored checklist. */
+/**
+ * What a client sees once their fact find is submitted: a confirmation that it is complete and with the broker.
+ * Documents are not part of the fact find — nothing is asked for here until the broker sends a request after review;
+ * only then does this page list the requested items. Records completed before that change keep their own checklist.
+ */
 export function FactFindDocuments({ demo, token, answers, signed, business, initial, team, onPartnerLink, onDemoChange, onRestartDemo }: Props) {
   const [partnerLink, setPartnerLink] = useState('');
   const [docs, setDocs] = useState<DocState>(initial);
-  const [view, setView] = useState<'purpose' | 'id' | 'list'>(!initial.purpose ? 'purpose' : !initial.id_type ? 'id' : 'list');
+  // A purpose question and an ID step belong only to the earlier automatic checklist; the broker-request flow goes straight to the list.
+  const [view, setView] = useState<'purpose' | 'id' | 'list'>(demo || isManualMode(initial.mode) ? 'list' : !initial.purpose ? 'purpose' : !initial.id_type ? 'id' : 'list');
   const [busy, setBusy] = useState(''); const [error, setError] = useState(''); const [errorAt, setErrorAt] = useState('');
   const latest = useRef(docs);
   // The test preview has no client or brokerage behind it, so it shows the signed-in broker's own BankStatements link, if any.
@@ -66,12 +71,12 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
     else apply((await factFindCall({ action: 'doc_remove', token, file_id: fileId })).documents);
   });
 
-  // The test preview always follows the manual flow, as every new signing does: nothing but the ID step until a (sample) broker request.
+  // The test preview always follows the broker-request flow, as every new fact find does: nothing is asked for until a (sample) broker request.
   const mode = demo ? 'manual' : docs.mode;
   const items = checklistFor({ purpose: docs.purpose, idType: docs.id_type, answers, mode, request: docs.request, uploads: docs.uploads }) ?? [];
-  // Signed under the broker-request flow with nothing requested yet: only the ID step is offered, and no checklist is shown as outstanding.
+  // Completed under the broker-request flow with nothing requested yet: the client is told it is complete, and nothing is asked for.
   const review = awaitingRequest({ mode, request: docs.request });
-  const idItems = items.filter(i => i.group === 'id' && !i.placeholder);
+  const idItems = items.filter(i => i.group === 'id' && !i.placeholder); const chooseId = items.some(i => i.placeholder);
   const waived = Object.fromEntries((docs.waived ?? []).map(key => [key, true])); const isIn = (key: string) => key in waived || itemComplete(key, docs.uploads);
   const progress = documentProgress(items, docs.uploads, waived); const oldId = supersededId(docs.id_type, docs.uploads);
   const oldIdNote = oldId && <p className="text-sm text-muted-foreground" data-testid="superseded-id-note">Your earlier {oldId.label.toLowerCase()} photo{oldId.files === 1 ? ' is' : 's are'} kept on file but no longer count{oldId.files === 1 ? 's' : ''} as your ID.</p>;
@@ -80,10 +85,10 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
 
   return <main className="ff-paper min-h-dvh font-[Poppins,sans-serif] pb-16">
     <section className="max-w-xl mx-auto px-6 pt-6 space-y-8">
-      <Pipeline stages={JOURNEY} current={JOURNEY.length - 1} label="Your progress" />
+      <Pipeline stages={JOURNEY} current={JOURNEY.length} label="Your progress" />
       <div className="flex items-start gap-3 rounded-xl bg-success/5 border border-success/20 p-4 text-sm" data-testid="signed-confirmation">
         <span className="bg-success/10 text-success p-1.5 rounded-full shrink-0"><Check className="w-4 h-4" /></span>
-        <div className="min-w-0"><p className="font-medium">{team.length > 1 ? 'Your part is signed' : 'Fact find signed'} and sent to {business}.</p><p className="text-muted-foreground break-words">Signed by {signed.name} · {new Date(signed.at).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })} · answers locked</p></div>
+        <div className="min-w-0"><p className="font-medium">{team.length > 1 ? 'Your part is complete' : 'Fact find completed'} and sent to {business}.</p><p className="text-muted-foreground break-words">{signed.name ? `Signed by ${signed.name}` : 'Submitted'} · {new Date(signed.at).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })} · answers locked</p></div>
       </div>
       <TeamStatus team={team} />
       {onPartnerLink && <div className="space-y-2"><Button variant="outline" className="h-12" onClick={() => void onPartnerLink().then(async url => { setPartnerLink(url); try { await navigator.clipboard.writeText(url); } catch { /* shown below to copy by hand */ } }).catch(e => { setError((e as Error).message); setErrorAt(''); })}>Copy your co-applicant’s link</Button>{partnerLink && <p className="text-xs text-muted-foreground break-all" data-testid="partner-link">{partnerLink}{demo && <> · <a className="underline" href="/fact-find/preview-partner">Open their test link</a></>}</p>}</div>}
@@ -95,7 +100,7 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
       </>}
 
       {view === 'id' && <>
-        <Heading eyebrow="Documents · your ID" title="Now, your ID." hint="Choose driver licence or passport, and add your Medicare card. Clear phone photos are fine." />
+        <Heading eyebrow="Documents · your ID" title="Your photo ID." hint="Choose driver licence or passport. Clear phone photos are fine." />
         <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Photo ID type">{ID_TYPES.map(([key, label]) => <button key={key} type="button" role="radio" aria-checked={docs.id_type === key} disabled={!!busy} className={`min-h-14 px-4 rounded-xl border text-base font-medium transition-colors ${docs.id_type === key ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card hover:bg-muted'}`} onClick={() => void setup({ id_type: key }, 'id')}>{label}</button>)}</div>
         {oldIdNote}
         {idItems.length > 0 && <div className="space-y-3">{idItems.map(card)}</div>}
@@ -105,15 +110,16 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
       {view === 'list' && <>
         {demo && <div className="rounded-xl border border-dashed border-warning/60 bg-card p-4 space-y-3" data-testid="demo-request-switch" data-state={review ? 'before' : 'after'}>
           <p className="ff-eyebrow !text-warning">Test preview · broker’s side</p>
-          <p className="text-sm text-muted-foreground">{review ? 'This is what a client sees after signing, before you request documents. Nothing is asked for beyond their ID.' : 'Sample — after a broker request. The client sees only the items the broker chose (made-up selection), plus anything already added.'}</p>
+          <p className="text-sm text-muted-foreground">{review ? 'This is what a client sees after submitting, before you request documents. Nothing is asked for.' : 'Sample — after a broker request. The client sees only the items the broker chose (made-up selection), plus anything already added.'}</p>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Test preview state">
             <Button type="button" variant={review ? 'default' : 'outline'} className="h-11" aria-pressed={review} data-testid="demo-before-request" disabled={!!busy} onClick={() => apply({ ...latest.current, mode: 'manual', request: null })}>Before request</Button>
             <Button type="button" variant={review ? 'outline' : 'default'} className="h-11" aria-pressed={!review} data-testid="demo-after-request" disabled={!!busy} onClick={() => apply({ ...latest.current, mode: 'manual', request: sampleDemoRequest(answers) })}>Sample: after broker request</Button>
           </div>
         </div>}
-        {review ? <><Heading eyebrow="Documents" title="Thank you — we have your fact find." hint={`${business} is reviewing your answers. Any documents we need will be requested after that review. In the meantime you can add your ID below, and come back to this page any time with the same link.`} /><p className="rounded-xl border border-border bg-card p-4 text-sm font-medium" data-testid="documents-after-review">Documents will be requested after review.</p></>
+        {review ? <><Heading eyebrow="All done" title="Thank you — your fact find is complete." hint={`${business} will review your answers and be in touch about the next steps.`} /><p className="rounded-xl border border-border bg-card p-4 text-sm font-medium" data-testid="documents-after-review">Nothing else is needed from you right now. If we need any documents, we’ll ask for them separately after the review.</p></>
           : <Heading eyebrow="Documents" title={progress.complete === progress.total ? 'All done. Thank you.' : 'Your document checklist.'} hint={progress.complete === progress.total ? `${business} has everything on your list. You can still add or replace files here.` : 'Add what you have now. You can close this page and come back with the same link — your progress is kept.'} />}
-        {!review && <div className="space-y-2" data-testid="doc-progress"><div className="flex justify-between items-baseline gap-3 text-sm font-medium"><span><span className="ff-head text-2xl font-bold tabular-nums">{progress.complete} of {progress.total}</span> in</span><span className="text-muted-foreground text-right">{purposeLabel(docs.purpose)} · <button type="button" className="underline underline-offset-4 min-h-11" onClick={() => setView('purpose')}>Change</button></span></div><div className="h-1.5 rounded-full bg-muted overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.complete}><div className="h-full bg-primary transition-all" style={{ width: `${progress.total ? progress.complete / progress.total * 100 : 0}%` }} /></div></div>}
+        {!review && <div className="space-y-2" data-testid="doc-progress"><div className="flex justify-between items-baseline gap-3 text-sm font-medium"><span><span className="ff-head text-2xl font-bold tabular-nums">{progress.complete} of {progress.total}</span> in</span>{!isManualMode(mode) && <span className="text-muted-foreground text-right">{purposeLabel(docs.purpose)} · <button type="button" className="underline underline-offset-4 min-h-11" onClick={() => setView('purpose')}>Change</button></span>}</div><div className="h-1.5 rounded-full bg-muted overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.complete}><div className="h-full bg-primary transition-all" style={{ width: `${progress.total ? progress.complete / progress.total * 100 : 0}%` }} /></div></div>}
+        {!review && chooseId && <div className="rounded-xl border border-border bg-card p-5 space-y-3" data-testid="choose-photo-id"><h3 className="text-base font-semibold">Photo ID</h3><p className="text-sm text-muted-foreground leading-6">Your broker has asked for photo ID. Choose driver licence or passport to add it.</p><Button type="button" variant="outline" className="w-full h-12 text-base" disabled={!!busy} onClick={() => { setView('id'); window.scrollTo({ top: 0 }); }}>Choose your photo ID</Button></div>}
         {groupedChecklist(items.filter(i => !i.placeholder)).map(group => { const counted = group.items.filter(i => !i.optional);
           return <div key={group.title} className="space-y-3" data-testid="doc-group" data-group={group.title}>
             <div className="flex items-baseline justify-between gap-3 border-b-2 border-foreground pb-2"><h2 className="ff-eyebrow !text-foreground">{group.title === 'Identity' ? 'Your ID' : group.title}</h2><span className="text-xs text-muted-foreground" data-testid="group-count">{counted.filter(i => isIn(i.key)).length} of {counted.length} in</span></div>
@@ -124,7 +130,7 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
 
       {error && !items.some(item => item.key === errorAt) && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {demo && <Button variant="outline" onClick={onRestartDemo}>Start the test again</Button>}
-      <details><summary className="cursor-pointer min-h-11 flex items-center text-sm text-primary underline underline-offset-4">View your signed answers</summary><div className="pt-4"><FactFindSummary answers={answers} /></div></details>
+      <details><summary className="cursor-pointer min-h-11 flex items-center text-sm text-primary underline underline-offset-4">View your answers</summary><div className="pt-4"><FactFindSummary answers={answers} /></div></details>
     </section>
   </main>;
 }

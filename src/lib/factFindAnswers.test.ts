@@ -49,10 +49,12 @@ describe('fact find answers', () => {
     const totals = positionTotals({ properties: [{ id: 'p', address: 'x', value: 900000, loan: 500000 }], super_balance: 150000, savings: 40000, vehicles: [{ id: 'v', description: 'Car', value: 30000 }], liabilities: [{ id: 'l', type: 'credit_card', lender: 'Bank', balance: 2000, limit: 10000, repayment: 150 }] });
     expect(totals).toEqual({ assets: 1120000, liabilities: 502000, net: 618000, repayments: 150 });
   });
-  it('only allows signing once every screen is complete and the declaration is accepted', () => {
+  it('can be submitted once every screen is complete — with no declaration tick and no typed signature', () => {
     expect(firstIncompleteStep(complete, today)).toBeNull();
-    expect(firstIncompleteStep({ ...complete, declaration: false }, today)).toBe(6);
-    expect(firstIncompleteStep({ ...complete, signature_name: ' ' }, today)).toBe(6);
+    expect(firstIncompleteStep({ ...complete, declaration: false, signature_name: '' }, today)).toBeNull();
+    // A client still on the earlier version of the page is held to the declaration and typed name it ended with.
+    expect(firstIncompleteStep({ ...complete, declaration: false }, today, { signature: true })).toBe(6);
+    expect(firstIncompleteStep({ ...complete, signature_name: ' ' }, today, { signature: true })).toBe(6);
     expect(firstIncompleteStep({ ...complete, dob: '' }, today)).toBe(1);
   });
   it('reports not started, in progress and signed', () => {
@@ -77,9 +79,9 @@ describe('fact find co-applicants', () => {
   it('counts the deal as signed only when every applicant has personally signed', () => {
     const signed = { signed_at: '2026-12-10T00:00:00Z' };
     expect(dealProgress([signed])).toMatchObject({ status: 'signed', label: '' });
-    expect(dealProgress([signed, { current_step: 0, revision: 0 }])).toMatchObject({ status: 'in_progress', signed: 1, total: 2, label: '1 of 2 applicants signed' });
+    expect(dealProgress([signed, { current_step: 0, revision: 0 }])).toMatchObject({ status: 'in_progress', signed: 1, total: 2, label: '1 of 2 applicants completed' });
     expect(dealProgress([signed, { entered_by_applicant_id: 'p', partner_entered_at: 'x', revision: 3 }]).status).toBe('in_progress');
-    expect(dealProgress([signed, signed])).toMatchObject({ status: 'signed', label: '2 of 2 applicants signed' });
+    expect(dealProgress([signed, signed])).toMatchObject({ status: 'signed', label: '2 of 2 applicants completed' });
     expect(dealProgress([{ revision: 0 }, { revision: 0 }]).status).toBe('not_started');
   });
   it('never lets a partner enter assets, the declaration or a signature for someone else', () => {
@@ -101,7 +103,8 @@ describe('telling the client what is missing', () => {
     const { stepIssues } = await import('../../supabase/functions/_shared/factFindAnswers');
     expect(stepIssues(1, { ...complete, marital_status: '' }, today)).toEqual([{ field: 'marital_status', text: 'Choose your marital status.' }]);
     expect(stepIssues(2, {}, today)).toEqual([{ field: 'address-current', text: 'Add your current address.' }]);
-    expect(stepIssues(6, { ...complete, declaration: false, signature_name: '' }, today)).toEqual([{ field: 'declaration', text: 'Please tick the declaration box.' }, { field: 'signature_name', text: 'Please type your full name to sign.' }]);
+    expect(stepIssues(6, { ...complete, declaration: false, signature_name: '' }, today)).toEqual([]);
+    expect(stepIssues(6, { ...complete, declaration: false, signature_name: '' }, today, { signature: true })).toEqual([{ field: 'declaration', text: 'Please tick the declaration box.' }, { field: 'signature_name', text: 'Please type your full name to sign.' }]);
     expect(stepIssues(6, complete, today)).toEqual([]);
   });
 });

@@ -10,6 +10,8 @@ import { cn } from '@/lib/utils';
 import { z } from 'zod';
 import { RequestMirDialog } from './RequestMirDialog';
 import { logAudit } from '@/lib/leadAudit';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { TemplateYearDialog, applyYears, yearItems } from './TemplateYearDialog';
 import { isValidEmail } from '@/lib/email';
 import { askedThroughChecklist, isBankStatementRequest, requestChecklistItem, requestUntouched, requestsToSend } from '../../../supabase/functions/_shared/factFindDocuments';
 import { BankStatementsChip } from '@/components/standalone-fact-find/FactFindWaitingOn';
@@ -82,7 +84,7 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.
 
 const SECTION_ORDER = ['Identity', 'Income', 'Bank Statements', 'Tax Returns', 'Additional', 'Other'];
 
-type TemplateItem = { section: string; name: string; description?: string };
+type TemplateItem = { section: string; name: string; description?: string; /** The name without its year, and the year or period, when the item carries one. `name` is always the full wording. */ label?: string; year?: string };
 type Template = { id: string; name: string; items: TemplateItem[] };
 
 const FALLBACK_TEMPLATES: Template[] = [
@@ -398,6 +400,19 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
     toast.success('Applicant removed');
   };
 
+  /** A checklist with year-bearing documents: the year is confirmed (and can be changed for this request) before it is added. */
+  const [yearCheck, setYearCheck] = useState<{ template: Template; applicantId: string | null } | null>(null);
+  const chooseTemplate = (template: Template, applicantId: string | null) => {
+    if (yearItems(template.items ?? []).length) setYearCheck({ template, applicantId }); else void loadTemplate(template, applicantId);
+  };
+  const confirmYears = async (years: Record<number, string>) => {
+    if (!yearCheck) return;
+    const { template, applicantId } = yearCheck; const applied = applyYears(template.items, years);
+    setYearCheck(null);
+    await loadTemplate({ ...template, items: applied.items }, applicantId);
+    // The year chosen is saved on the request itself; a change from the template's year is recorded on the deal.
+    if (applied.changes.length) await logAudit(leadId, `📄 Document year changed for this request (${template.name} checklist): ${applied.changes.join('; ')}`, { isPreview: isPreviewMode });
+  };
   const loadTemplate = async (template: Template, applicantId: string | null) => {
     const tpl = template.items;
     if (!tpl || tpl.length === 0) { toast.error('This template has no documents'); return; }
@@ -817,6 +832,16 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
     }
   };
 
+  /** Who the request would be emailed to, worked out the same way the send does: shown in the confirmation before anything goes. */
+  const [confirmRequest, setConfirmRequest] = useState(false);
+  const requestRecipients = () => {
+    const groups = allOutstandingDocs.reduce<Record<string, number>>((acc, doc) => { const key = doc.applicant_id || PRIMARY_APPLICANT_FALLBACK_ID; acc[key] = (acc[key] || 0) + 1; return acc; }, {});
+    return Object.entries(groups).map(([applicantId, count]) => {
+      const applicant = applicants.find(a => a.id === applicantId || (isPrimaryFallback(applicantId) && a.display_order === 0));
+      const email = isValidEmail(applicant?.email) ? applicant?.email : (isValidEmail(primaryEmail) && applicant?.display_order === 0 ? primaryEmail : null);
+      return { name: applicant?.name || primaryName, email: email ?? null, count };
+    });
+  };
   const resendDocumentsLink = async () => {
     if (allOutstandingDocs.length === 0) {
       toast.info('No outstanding documents to request');
@@ -990,7 +1015,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
             <AlertTriangle className="w-3.5 h-3.5" /> Request MIR
           </Button>
           {allOutstandingDocs.length > 0 ? (
-            <Button size="sm" className="h-8 text-xs gap-1.5 bg-foreground text-background hover:bg-foreground/90" onClick={resendDocumentsLink} disabled={isRequesting}>
+            <Button size="sm" className="h-8 text-xs gap-1.5 bg-foreground text-background hover:bg-foreground/90" data-testid="request-documents-send" onClick={() => setConfirmRequest(true)} disabled={isRequesting}>
               <Send className="w-3.5 h-3.5" /> {isRequesting ? 'Sending…' : `Request Documents (${allOutstandingDocs.length})`}
             </Button>
           ) : (
@@ -1350,7 +1375,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
             : ' (unassigned):'}
         </span>
         {templates.map(t => (
-          <Button key={t.id} variant="outline" size="sm" className="h-7 text-xs" onClick={() => loadTemplate(t, targetApplicantId)}>
+          <Button key={t.id} variant="outline" size="sm" className="h-7 text-xs" onClick={() => chooseTemplate(t, targetApplicantId)}>
             + {t.name}
           </Button>
         ))}
@@ -1373,7 +1398,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
           </div>
           <div className="flex items-center gap-2 shrink-0">
             {allOutstandingDocs.length > 0 ? (
-              <Button size="sm" className="h-8 text-xs gap-1.5" onClick={resendDocumentsLink} disabled={isRequesting}>
+              <Button size="sm" className="h-8 text-xs gap-1.5" data-testid="request-documents-send" onClick={() => setConfirmRequest(true)} disabled={isRequesting}>
                 <Send className="w-3.5 h-3.5" /> {isRequesting ? 'Sending…' : `Request Documents (${allOutstandingDocs.length})`}
               </Button>
             ) : (
@@ -1385,6 +1410,18 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
         </div>
         {actionsSlot}
       </div>
+      <AlertDialog open={confirmRequest} onOpenChange={setConfirmRequest}>
+        <AlertDialogContent data-testid="request-documents-confirm">
+          <AlertDialogHeader><AlertDialogTitle>Send the document request for {primaryName}?</AlertDialogTitle>
+            <AlertDialogDescription asChild><div className="space-y-2 text-sm text-muted-foreground">
+              <p>This emails the client their document list and upload link. Check who it goes to:</p>
+              <ul className="list-disc pl-5 space-y-1">{requestRecipients().map(person => <li key={person.name + person.email}><span className="font-medium text-foreground">{person.name}</span> — {person.email ? <>to <span className="font-medium text-foreground">{person.email}</span></> : 'no valid email saved, so they will NOT be emailed'} · {person.count} document{person.count === 1 ? '' : 's'}</li>)}</ul>
+              <p>Nothing is sent until you press Send request.</p>
+            </div></AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction data-testid="request-documents-go" onClick={() => void resendDocumentsLink()}>Send request</AlertDialogAction></AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <TemplateYearDialog open={!!yearCheck} templateName={yearCheck?.template.name ?? ''} clientName={primaryName} items={yearCheck?.template.items ?? []} onCancel={() => setYearCheck(null)} onConfirm={years => void confirmYears(years)} />
     </div>
   );
 }

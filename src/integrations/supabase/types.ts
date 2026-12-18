@@ -100,6 +100,9 @@ export type Database = {
           created_at: string
           inbound_webhook_key: string | null
           milestone_bcc_email: string | null
+          reminders_auto: boolean
+          reminders_auto_history: NonNullable<Json>
+          reminders_auto_since: string | null
           sms_alert_phone: string | null
           sms_alerts_enabled: boolean
           sms_sender_phone: string | null
@@ -119,6 +122,9 @@ export type Database = {
           created_at?: string
           inbound_webhook_key?: string | null
           milestone_bcc_email?: string | null
+          reminders_auto?: boolean
+          reminders_auto_history?: NonNullable<Json>
+          reminders_auto_since?: string | null
           sms_alert_phone?: string | null
           sms_alerts_enabled?: boolean
           sms_sender_phone?: string | null
@@ -137,6 +143,9 @@ export type Database = {
           created_at?: string
           inbound_webhook_key?: string | null
           milestone_bcc_email?: string | null
+          reminders_auto?: boolean
+          reminders_auto_history?: NonNullable<Json>
+          reminders_auto_since?: string | null
           sms_alert_phone?: string | null
           sms_alerts_enabled?: boolean
           sms_sender_phone?: string | null
@@ -1638,6 +1647,85 @@ export type Database = {
           },
         ]
       }
+      fact_find_reminder_log: {
+        Row: {
+          applicant_id: string | null
+          broker_id: string
+          close_at: string | null
+          created_at: string
+          cycle_at: string
+          due_at: string | null
+          fact_find_id: string
+          id: string
+          lead_id: string
+          link_id: string | null
+          reason: string | null
+          reminder_key: string
+          resend_id: string | null
+          sent_to: string | null
+          status: string
+          subject: string | null
+          test: boolean
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          applicant_id?: string | null
+          broker_id: string
+          close_at?: string | null
+          created_at?: string
+          cycle_at: string
+          due_at?: string | null
+          fact_find_id: string
+          id?: string
+          lead_id: string
+          link_id?: string | null
+          reason?: string | null
+          reminder_key: string
+          resend_id?: string | null
+          sent_to?: string | null
+          status?: string
+          subject?: string | null
+          test?: boolean
+          updated_at?: string
+        }
+        Update: {
+          applicant_id?: string | null
+          broker_id?: string
+          close_at?: string | null
+          created_at?: string
+          cycle_at?: string
+          due_at?: string | null
+          fact_find_id?: string
+          id?: string
+          lead_id?: string
+          link_id?: string | null
+          reason?: string | null
+          reminder_key?: string
+          resend_id?: string | null
+          sent_to?: string | null
+          status?: string
+          subject?: string | null
+          test?: boolean
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "fact_find_reminder_log_fact_find_id_fkey"
+            columns: ["fact_find_id"]
+            isOneToOne: false
+            referencedRelation: "fact_finds"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "fact_find_reminder_log_lead_id_fkey"
+            columns: ["lead_id"]
+            isOneToOne: false
+            referencedRelation: "leads"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       fact_find_reminders: {
         Row: {
           body: string
@@ -1772,11 +1860,16 @@ export type Database = {
       fact_finds: {
         Row: {
           broker_id: string
+          close_off_extended_until: string | null
+          close_off_history: NonNullable<Json>
+          close_off_paused: boolean
           created_at: string
           deal_id: string
           doc_purpose: string | null
           email_history: NonNullable<Json>
           id: string
+          next_steps: NonNullable<Json>
+          next_steps_history: NonNullable<Json>
           progress_pct: number
           request_history: NonNullable<Json>
           stage: string | null
@@ -1790,11 +1883,16 @@ export type Database = {
         ComputedFields: never
         Insert: {
           broker_id: string
+          close_off_extended_until?: string | null
+          close_off_history?: NonNullable<Json>
+          close_off_paused?: boolean
           created_at?: string
           deal_id: string
           doc_purpose?: string | null
           email_history?: NonNullable<Json>
           id?: string
+          next_steps?: NonNullable<Json>
+          next_steps_history?: NonNullable<Json>
           progress_pct?: number
           request_history?: NonNullable<Json>
           stage?: string | null
@@ -1807,11 +1905,16 @@ export type Database = {
         }
         Update: {
           broker_id?: string
+          close_off_extended_until?: string | null
+          close_off_history?: NonNullable<Json>
+          close_off_paused?: boolean
           created_at?: string
           deal_id?: string
           doc_purpose?: string | null
           email_history?: NonNullable<Json>
           id?: string
+          next_steps?: NonNullable<Json>
+          next_steps_history?: NonNullable<Json>
           progress_pct?: number
           request_history?: NonNullable<Json>
           stage?: string | null
@@ -4319,15 +4422,26 @@ export type Database = {
     }
     Functions: {
       _audit_actor: { Args: Record<PropertyKey, never>; Returns: string }
-      _deal_close_to_lost: {
-        Args: {
-          _check_only: boolean
-          _email: Json
-          _lead_id: string
-          _reason: string
-        }
-        Returns: Json
-      }
+      _deal_close_to_lost:
+        | {
+            Args: {
+              _check_only: boolean
+              _email: Json
+              _lead_id: string
+              _reason: string
+            }
+            Returns: Json
+          }
+        | {
+            Args: {
+              _check_only: boolean
+              _email: Json
+              _lead_id: string
+              _reason: string
+              _system: boolean
+            }
+            Returns: Json
+          }
       accept_lead_referral: {
         Args: { _referral_id: string }
         Returns: undefined
@@ -4430,11 +4544,24 @@ export type Database = {
         Args: { _lead_id: string; _workflow_id: string }
         Returns: Json
       }
+      fact_find_close_off_hold: {
+        Args: {
+          _action: string
+          _fact_find_id: string
+          _reason: string
+          _until: string
+        }
+        Returns: Json
+      }
       fact_find_deal_to_pending_documents: {
         Args: { _deal_id: string }
         Returns: string
       }
       fact_find_delete: { Args: { _fact_find_id: string }; Returns: Json }
+      fact_find_next_step: {
+        Args: { _done: boolean; _fact_find_id: string; _step: string }
+        Returns: Json
+      }
       fact_find_request_documents: {
         Args: {
           _basis: string
@@ -4453,6 +4580,17 @@ export type Database = {
         }
         Returns: boolean
       }
+      fact_find_scheduled_close: {
+        Args: {
+          _check_only: boolean
+          _lead_id: string
+          _log_id: string
+          _reason: string
+          _sent_to: string
+          _subject: string
+        }
+        Returns: Json
+      }
       fact_find_set_stage: {
         Args: {
           _basis: string
@@ -4469,6 +4607,16 @@ export type Database = {
           _declaration: string
           _ip: string
           _name: string
+          _revision: number
+          _user_agent: string
+        }
+        Returns: boolean
+      }
+      fact_find_submit: {
+        Args: {
+          _answers: Json
+          _applicant_id: string
+          _ip: string
           _revision: number
           _user_agent: string
         }
@@ -4556,6 +4704,10 @@ export type Database = {
       post_deal_system_message: {
         Args: { _body: string; _lead_id: string; _metadata: Json }
         Returns: undefined
+      }
+      reminders_set_automation: {
+        Args: { _broker_id: string; _on: boolean }
+        Returns: Json
       }
       rename_lead_status: {
         Args: { _kind: string; _new: string; _old: string }

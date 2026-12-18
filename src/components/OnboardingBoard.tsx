@@ -207,7 +207,7 @@ export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loadi
                 {overview ? <FactFindStatusBadge status={overview.status} /> : <span data-testid="no-fact-find" className={`${FF.chip} ${FF.neutral}`}>No fact find</span>}
                 <span data-testid="row-stage" className={`${FF.chip} ${columnTone(card.column)}`}>{label(card.column)}</span>
                 {overdue && <span className={`${FF.iconChip} ${FF.red}`}><ClipboardList className="w-3 h-3" aria-hidden />Overdue task</span>}
-                {signedAt && <span className={FF.meta}>Signed {shortDate(signedAt)}</span>}{overview?.label && <span className={FF.meta}>{overview.label}</span>}
+                {signedAt && <span className={FF.meta}>Completed {shortDate(signedAt)}</span>}{overview?.label && <span className={FF.meta}>{overview.label}</span>}
                 <span className={FF.meta} data-testid="row-meta">{meta.join(' · ')}</span>
               </div>
               <div className={`${FF.rowActions} max-w-full flex-wrap`}>

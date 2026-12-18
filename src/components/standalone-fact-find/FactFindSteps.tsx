@@ -3,7 +3,7 @@ import { Check, MapPin, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ASSET_TYPES, BUSINESS_STRUCTURES, DECLARATION, JOB_TYPES, LIABILITY_GROUPS, LIVING, MARITAL, YES_NO, assetLoans, bankAccounts, historyCoverage, liabilityKind, liabilityType, loanAnswer, positionTotals, runsBusiness, type FactFindAccount, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle } from '../../../supabase/functions/_shared/factFindAnswers';
+import { ASSET_TYPES, BUSINESS_STRUCTURES, JOB_TYPES, LIABILITY_GROUPS, LIVING, MARITAL, YES_NO, assetLoans, bankAccounts, historyCoverage, liabilityKind, liabilityType, loanAnswer, positionTotals, runsBusiness, type FactFindAccount, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle } from '../../../supabase/functions/_shared/factFindAnswers';
 import { MIN_LOCALITY_INPUT, composeAddress, loadLocalities, parseAddress, searchLocalities, type Locality } from '@/lib/auLocalities';
 import { FactFindSummary, money } from './FactFindSummary';
 import { PositionStatement } from './FactFindLook';
@@ -315,12 +315,12 @@ export function PositionStep({ answers: a, change }: StepProps) {
     </div></>;
 }
 
-export function ReviewStep({ answers: a, change, today, onEdit, flag }: StepProps & { onEdit: (step: number) => void; flag?: ReactNode }) {
-  return <><Heading eyebrow="Review & sign" title="Check your answers." hint="Tap Edit to change anything. Once you sign, your answers are locked." />
+export function ReviewStep({ answers: a, today, onEdit, flag }: StepProps & { onEdit: (step: number) => void; flag?: ReactNode }) {
+  return <><Heading eyebrow="Review & submit" title="Check your answers." hint="Tap Edit to change anything. When everything looks right, press Submit fact find below." />
     <FactFindSummary answers={a} onEdit={onEdit} flag={flag} />
-    <div className="border-t border-border pt-6 space-y-5">
-      <CheckRow field="declaration" label="Declaration" checked={a.declaration ?? false} onChange={v => change({ declaration: v })}>{DECLARATION}</CheckRow>
-      <Text id="signature_name" label="Your full name" autoComplete="name" placeholder="Type your full name" hint="Typing your name acts as your signature." value={a.signature_name} onChange={v => change({ signature_name: v })} />
-      <div className="flex justify-between text-sm"><span className="text-muted-foreground">Date</span><span className="font-medium">{today.split('-').reverse().join('/')}</span></div>
+    <div className="border-t border-border pt-6 space-y-2 text-sm" data-testid="submit-note">
+      <p className="font-medium">Ready to submit?</p>
+      <p className="text-muted-foreground leading-6">Once you submit, your answers are locked and sent to your broker for review. There is nothing to sign and nothing to upload — if any documents are needed, your broker will ask for them separately.</p>
+      <div className="flex justify-between pt-2"><span className="text-muted-foreground">Date</span><span className="font-medium">{today.split('-').reverse().join('/')}</span></div>
     </div></>;
 }

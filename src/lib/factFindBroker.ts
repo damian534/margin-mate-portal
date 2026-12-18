@@ -2,6 +2,7 @@
 // overall progress and the audit trail are all derived from saved records, never stored separately.
 import { LAST_STEP, dealProgress, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
 import { entryText, type CloseEntry } from './closeFile';
+import { formatDeadline, formatWhen } from '../../supabase/functions/_shared/melbourneTime';
 import { BANKSTATEMENTS_RECEIVED, checklistFor, documentCatalogue, documentProgress, hasRequest, isManualMode, itemState, stateWaiting, type DocItem, type DocRequest, type DocStateKey, type DocUpload } from '../../supabase/functions/_shared/factFindDocuments';
 
 export type FactFindLinkRow = { id: string; created_at: string; expires_at: string; revoked_at: string | null; sent_to: string | null };
@@ -18,11 +19,18 @@ export type FactFindApplicantRow = {
 };
 export type StageMove = { at: string; by?: string | null; by_name?: string | null; from: string; to: string; /** Made by the system when the last applicant signed (or when existing signed records were first placed). */ auto?: boolean; reason?: string; /** Set when the deal was also moved on the Onboarding board. */ deal_from?: string | null; deal_to?: string | null };
 /** One confirmed document request or change to it, as the database function records it. */
-export type RequestEntry = { at: string; by?: string | null; by_name?: string | null; first?: boolean; applicants?: { applicant: string; added?: string[]; removed?: string[] }[]; stage_from?: string | null; stage_to?: string | null; deal_from?: string | null; deal_to?: string | null };
+export type RequestEntry = { at: string; by?: string | null; by_name?: string | null; first?: boolean; applicants?: { applicant: string; added?: string[]; removed?: string[]; /** Year or period changes on items already requested, e.g. "Income statement: 2025 → 2026". */ years?: string[] }[]; stage_from?: string | null; stage_to?: string | null; deal_from?: string | null; deal_to?: string | null };
 /** One email a broker sent from Connect, as the database records it. Never the message or the link itself. */
 export type EmailEntry = { at: string; by?: string | null; by_name?: string | null; kind?: string; to?: string; subject?: string; resend_id?: string; link_included?: boolean; link_id?: string | null };
-export type FactFindRow = { id: string; deal_id: string; status: string; progress_pct: number; created_at?: string; doc_purpose?: string | null; email_history?: EmailEntry[] | null; /** Stage a broker set by hand; empty means it is worked out from signatures and documents. */ stage?: string | null; stage_basis?: string | null; stage_set_at?: string | null; stage_history?: StageMove[] | null; request_history?: RequestEntry[] | null; leads?: { first_name: string | null; last_name: string | null; opportunity_name?: string | null; /** The deal's own stage, and its close/reopen history. */ status?: string | null; wip_status?: string | null; close_history?: CloseEntry[] | null } | null; fact_find_applicants: FactFindApplicantRow[] };
-export const FACT_FIND_SELECT = '*,leads(first_name,last_name,opportunity_name,status,wip_status,close_history),fact_find_applicants(*,fact_find_consents(*),fact_find_links(id,created_at,expires_at,revoked_at,sent_to),document_requests(id,name,fact_find_item,status,rejection_reason,reviewed_at,superseded_at,file_name,uploaded_at,document_request_files(id,file_name,file_path,uploaded_at)))';
+/** One internal "Next steps" tick: who and when. */
+export type StepTick = { at: string; by?: string | null; by_name?: string | null };
+export type StepEntry = StepTick & { step: string; done: boolean };
+/** A pause, resume or extension of the automatic close-off on this file. */
+export type HoldEntry = { at: string; by?: string | null; by_name?: string | null; action: 'pause' | 'resume' | 'extend' | 'clear_extension'; until?: string | null; reason?: string | null };
+/** One automatic reminder, skip, failure or close, as the sending job recorded it. */
+export type ReminderLogRow = { id: string; reminder_key: string; status: 'sending' | 'sent' | 'skipped' | 'failed' | 'closed'; reason?: string | null; sent_to?: string | null; subject?: string | null; due_at?: string | null; close_at?: string | null; link_id?: string | null; test?: boolean; cycle_at: string; created_at: string; updated_at?: string | null };
+export type FactFindRow = { id: string; deal_id: string; broker_id?: string; status: string; progress_pct: number; created_at?: string; doc_purpose?: string | null; email_history?: EmailEntry[] | null; next_steps?: Record<string, StepTick> | null; next_steps_history?: StepEntry[] | null; close_off_paused?: boolean | null; close_off_extended_until?: string | null; close_off_history?: HoldEntry[] | null; fact_find_reminder_log?: ReminderLogRow[] | null; /** Stage a broker set by hand; empty means it is worked out from signatures and documents. */ stage?: string | null; stage_basis?: string | null; stage_set_at?: string | null; stage_history?: StageMove[] | null; request_history?: RequestEntry[] | null; leads?: { first_name: string | null; last_name: string | null; opportunity_name?: string | null; email?: string | null; /** The deal's own stage, and its close/reopen history. */ status?: string | null; wip_status?: string | null; close_history?: CloseEntry[] | null } | null; fact_find_applicants: FactFindApplicantRow[] };
+export const FACT_FIND_SELECT = '*,leads(first_name,last_name,opportunity_name,email,status,wip_status,close_history),fact_find_reminder_log(id,reminder_key,status,reason,sent_to,subject,due_at,close_at,link_id,test,cycle_at,created_at,updated_at),fact_find_applicants(*,fact_find_consents(*),fact_find_links(id,created_at,expires_at,revoked_at,sent_to),document_requests(id,name,fact_find_item,status,rejection_reason,reviewed_at,superseded_at,file_name,uploaded_at,document_request_files(id,file_name,file_path,uploaded_at)))';
 
 export const consentsOf = (applicant: FactFindApplicantRow) => Array.isArray(applicant.fact_find_consents) ? applicant.fact_find_consents : applicant.fact_find_consents ? [applicant.fact_find_consents as never] : [];
 export const applicantUploads = (applicant: FactFindApplicantRow): DocUpload[] => (applicant.document_requests ?? []).map(row => ({ item: row.fact_find_item, status: row.status, rejection_reason: row.rejection_reason, external: row.file_name === BANKSTATEMENTS_RECEIVED, files: row.document_request_files ?? [] }));
@@ -75,7 +83,7 @@ export function awaitingDocuments(find: FactFindRow) {
 // saved records unless a broker moved it by hand; a manual stage holds until real progress overtakes it.
 export const JOURNEY_STAGES = ['pending_fact_find', 'fact_find_completed', 'documents_requested', 'documents_complete'] as const;
 export type JourneyStage = typeof JOURNEY_STAGES[number];
-export const JOURNEY_LABEL: Record<JourneyStage, string> = { pending_fact_find: 'Pending fact find', fact_find_completed: 'Fact find completed', documents_requested: 'Documents requested', documents_complete: 'Documents complete' };
+export const JOURNEY_LABEL: Record<JourneyStage, string> = { pending_fact_find: 'Pending fact find', fact_find_completed: 'Fact find completed — awaiting review', documents_requested: 'Documents requested', documents_complete: 'Documents complete' };
 export const isJourneyStage = (value: unknown): value is JourneyStage => typeof value === 'string' && (JOURNEY_STAGES as readonly string[]).includes(value);
 const stageRank = (stage: JourneyStage) => JOURNEY_STAGES.indexOf(stage);
 const overallStatus = (find: FactFindRow) => dealProgress(find.fact_find_applicants.map(applicant => ({ ...applicant, consented: consentsOf(applicant).length > 0 }))).status;
@@ -122,7 +130,7 @@ export function documentCount(find: FactFindRow) {
   const all = find.fact_find_applicants.map(applicant => applicantDocuments(applicant, find.doc_purpose)).filter(Boolean) as NonNullable<ReturnType<typeof applicantDocuments>>[];
   const complete = all.reduce((sum, docs) => sum + docs.complete, 0); const total = all.reduce((sum, docs) => sum + docs.total, 0);
   const idReceived = all.length === find.fact_find_applicants.length && all.length > 0 && all.every(docs => docs.idReceived);
-  return { complete, total, idReceived, label: all.length ? `Docs ${complete} of ${total}` : find.fact_find_applicants.some(applicant => applicant.signed_at) ? 'Docs not started' : 'Docs after signing' };
+  return { complete, total, idReceived, label: all.length ? `Docs ${complete} of ${total}` : find.fact_find_applicants.some(applicant => applicant.signed_at) ? 'Docs not requested yet' : 'Docs after fact find' };
 }
 /** What deleting a fact find takes with it, for the confirmation wording. */
 export function deletionSummary(find: FactFindRow) {
@@ -130,8 +138,10 @@ export function deletionSummary(find: FactFindRow) {
   return { applicants: find.fact_find_applicants.length, links: find.fact_find_applicants.reduce((sum, applicant) => sum + (applicant.fact_find_links ?? []).length, 0), items: requests.length, files: requests.reduce((sum, request) => sum + (request.document_request_files ?? []).length, 0) };
 }
 
-export type DealFactFindState = { key: 'not_started' | 'in_progress' | 'awaiting_documents' | 'documents_requested' | 'complete'; pending: boolean; label: string; detail: string };
-const STATE_DETAIL = { not_started: 'Not started', in_progress: 'In progress', awaiting_documents: 'Awaiting documents', documents_requested: 'Documents requested', complete: 'Signed, documents in' } as const;
+export type DealFactFindState = { key: 'not_started' | 'in_progress' | 'awaiting_documents' | 'documents_requested' | 'complete'; pending: boolean; label: string; detail: string; /** What joins the label and the detail on a chip; ' · ' unless set. */ join?: string };
+/** The chip's words, the same on every card, row and header. */
+export const stateText = (state: DealFactFindState) => state.pending ? `${state.label}${state.join ?? ' · '}${state.detail}` : state.label;
+const STATE_DETAIL = { not_started: 'Not started', in_progress: 'In progress', awaiting_documents: 'Awaiting documents', documents_requested: 'Documents requested', complete: 'Completed, documents in' } as const;
 /** The deal's fact-find state: pending until the journey stage reaches Documents complete (every applicant signed and every checklist in, or moved there by a broker). */
 export function dealFactFindState(find: FactFindRow): DealFactFindState {
   // Follows the journey stage, so a manual move shows the same on deal cards as on the Fact Finds page.
@@ -139,15 +149,17 @@ export function dealFactFindState(find: FactFindRow): DealFactFindState {
   const key = stage === 'documents_complete' ? 'complete' : stage === 'documents_requested' ? 'documents_requested' : stage === 'fact_find_completed' ? 'awaiting_documents' : overallStatus(find) === 'not_started' ? 'not_started' : 'in_progress';
   // Signed under the manual flow with nothing requested yet: the broker's review is what is outstanding, not documents.
   // The first words name what is outstanding now, so a signed fact find never still reads "Pending fact find".
+  const review = key === 'awaiting_documents' && awaitingReview(find);
   const label = key === 'complete' ? 'Fact find complete' : key === 'documents_requested' ? 'Pending documents' : key === 'awaiting_documents' ? 'Fact find completed' : 'Pending fact find';
-  return { key, pending: key !== 'complete', label, detail: key === 'awaiting_documents' && awaitingReview(find) ? 'Signed — awaiting review' : STATE_DETAIL[key] };
+  // Submitted and waiting for the broker: the chip reads "Fact find completed — awaiting review".
+  return { key, pending: key !== 'complete', label, detail: review ? 'awaiting review' : STATE_DETAIL[key], ...(review ? { join: ' — ' } : {}) };
 }
 
-export type AuditEvent = { at: string; text: string; kind: 'created' | 'link' | 'invite' | 'consent' | 'signed' | 'upload' | 'review' | 'stage' | 'request' | 'email' | 'closed' | 'reopened' };
+export type AuditEvent = { at: string; text: string; kind: 'created' | 'link' | 'invite' | 'consent' | 'signed' | 'upload' | 'review' | 'stage' | 'request' | 'email' | 'closed' | 'reopened' | 'step' | 'hold' | 'auto' };
 const list = (names?: string[]) => (names ?? []).join(', ');
 /** One line for a confirmed request or a change to it: who, what was added or removed, and any stage or deal move it caused. */
 export function requestEntryText(entry: RequestEntry, many = true) {
-  const parts = (entry.applicants ?? []).map(person => { const changes = [person.added?.length ? `added ${list(person.added)}` : '', person.removed?.length ? `removed ${list(person.removed)}` : ''].filter(Boolean).join('; ') || 'nothing beyond what is already in'; return many ? `${person.applicant}: ${changes}` : changes; });
+  const parts = (entry.applicants ?? []).map(person => { const changes = [person.added?.length ? `added ${list(person.added)}` : '', person.removed?.length ? `removed ${list(person.removed)}` : '', person.years?.length ? `year changed — ${list(person.years)}` : ''].filter(Boolean).join('; ') || 'nothing beyond what is already in'; return many ? `${person.applicant}: ${changes}` : changes; });
   return `${entry.first ? 'Documents requested' : 'Document request changed'}${parts.length ? ` — ${parts.join(' · ')}` : ''}${entry.by_name ? ` — by ${entry.by_name}` : ''}${entry.stage_to && isJourneyStage(entry.stage_to) ? ` · stage: ${isJourneyStage(entry.stage_from) ? JOURNEY_LABEL[entry.stage_from] : entry.stage_from ?? '—'} → ${JOURNEY_LABEL[entry.stage_to]}` : ''}${entry.deal_to ? ` · deal moved on the Onboarding board: ${entry.deal_from ?? '—'} → ${entry.deal_to}` : ''}`;
 }
 /** One line for an email sent from Connect: type, recipient, sender, subject and whether the secure link went with it. */
@@ -156,12 +168,15 @@ export const emailEntryText = (entry: EmailEntry) => `${entry.kind === 'document
 export function auditTrail(find: FactFindRow): AuditEvent[] {
   const events: AuditEvent[] = []; const many = find.fact_find_applicants.length > 1;
   if (find.created_at) events.push({ at: find.created_at, kind: 'created', text: 'Fact find created' });
-  for (const move of find.stage_history ?? []) if (move?.at) events.push({ at: move.at, kind: 'stage', text: `Stage moved${move.auto ? ' automatically' : ''}: ${isJourneyStage(move.from) ? JOURNEY_LABEL[move.from] : move.from} → ${isJourneyStage(move.to) ? JOURNEY_LABEL[move.to] : move.to}${move.auto ? (move.reason === 'signed' ? ' — fact find signed' : ' — already signed') : move.by_name ? ` — by ${move.by_name}` : ''}${move.deal_to ? ` · deal moved on the Onboarding board: ${move.deal_from ?? '—'} → ${move.deal_to}` : ''}` });
+  for (const move of find.stage_history ?? []) if (move?.at) events.push({ at: move.at, kind: 'stage', text: `Stage moved${move.auto ? ' automatically' : ''}: ${isJourneyStage(move.from) ? JOURNEY_LABEL[move.from] : move.from} → ${isJourneyStage(move.to) ? JOURNEY_LABEL[move.to] : move.to}${move.auto ? (move.reason === 'submitted' ? ' — fact find submitted by the client' : move.reason === 'signed' ? ' — fact find signed' : ' — already signed') : move.by_name ? ` — by ${move.by_name}` : ''}${move.deal_to ? ` · deal moved on the Onboarding board: ${move.deal_from ?? '—'} → ${move.deal_to}` : ''}` });
   // Closing the deal's file to Lost and reopening it are recorded on the deal and shown here too.
   for (const entry of find.leads?.close_history ?? []) if (entry?.at) events.push({ at: entry.at, kind: entry.kind, text: entryText(entry) });
   for (const entry of find.request_history ?? []) if (entry?.at) events.push({ at: entry.at, kind: 'request', text: requestEntryText(entry, many) });
-  // A link added for a sent email is part of that email's entry, not a separate "link issued" line.
-  const emailLinks = new Set((find.email_history ?? []).map(entry => entry?.link_id).filter(Boolean));
+  for (const entry of find.next_steps_history ?? []) if (entry?.at) events.push({ at: entry.at, kind: 'step', text: `Next steps — ${entry.done ? 'ticked' : 'unticked'}: ${stepLabel(entry.step)}${entry.by_name ? ` — by ${entry.by_name}` : ''}` });
+  for (const entry of find.close_off_history ?? []) if (entry?.at) events.push({ at: entry.at, kind: 'hold', text: holdEntryText(entry) });
+  for (const row of find.fact_find_reminder_log ?? []) if (row?.created_at && row.status !== 'sending') events.push({ at: row.updated_at ?? row.created_at, kind: 'auto', text: reminderLogText(row) });
+  // A link added for a sent email (by a person or automatically) is part of that email's entry, not a separate "link issued" line.
+  const emailLinks = new Set([...(find.email_history ?? []).map(entry => entry?.link_id), ...(find.fact_find_reminder_log ?? []).map(row => row?.link_id)].filter(Boolean));
   for (const entry of find.email_history ?? []) if (entry?.at) events.push({ at: entry.at, kind: 'email', text: emailEntryText(entry) });
   for (const applicant of find.fact_find_applicants) {
     const who = many ? ` — ${applicant.name}` : ''; const links = (applicant.fact_find_links ?? []).filter(link => !emailLinks.has(link.id));
@@ -176,7 +191,8 @@ export function auditTrail(find: FactFindRow): AuditEvent[] {
       events.push({ at: applicant.invited_at, kind: 'invite', text: `Invitation emailed to ${applicant.invited_to ?? 'the client'}${who}` });
     for (const consent of consentsOf(applicant)) events.push({ at: consent.accepted_at, kind: 'consent', text: `Consent given by ${consent.typed_name}` });
     if (applicant.partner_entered_at) events.push({ at: applicant.partner_entered_at, kind: 'consent', text: `Details entered by their partner${who}` });
-    if (applicant.signed_at) events.push({ at: applicant.signed_at, kind: 'signed', text: `Signed by ${applicant.signature_name ?? applicant.name}` });
+    // Fact finds completed since 18 Dec 2026 are submitted without a signature; earlier ones were signed.
+    if (applicant.signed_at) events.push({ at: applicant.signed_at, kind: 'signed', text: applicant.signature_name ? `Signed by ${applicant.signature_name}` : `Fact find submitted by ${applicant.name}` });
     if (applicant.pack_generated_at) events.push({ at: applicant.pack_generated_at, kind: 'signed', text: `Answer pack (PDF) created${who}` });
     for (const request of applicant.document_requests ?? []) {
       const name = (request.name ?? 'Document').trim();
@@ -188,6 +204,25 @@ export function auditTrail(find: FactFindRow): AuditEvent[] {
     for (const [key, entry] of Object.entries(applicant.doc_waived ?? {})) { const at = (entry as { at?: string } | null)?.at; if (at) events.push({ at, kind: 'review', text: `Waived: ${items.find(item => item.key === key)?.name ?? key}${who}` }); }
   }
   return events.sort((a, b) => b.at.localeCompare(a.at));
+}
+/** The five internal steps after a fact find is completed, in order. The database function accepts exactly these keys. */
+export const NEXT_STEP_KEYS = ['review', 'mycrm', 'hello_pack', 'select_documents', 'send_request'] as const;
+export const NEXT_STEP_LABEL: Record<string, string> = { review: 'Review the fact find', mycrm: 'Upload the fact find to MyCRM', hello_pack: 'Send the Hello Pack', select_documents: 'Select the documents to request', send_request: 'Send the document request' };
+export const stepLabel = (key: string) => NEXT_STEP_LABEL[key] ?? key;
+const REMINDER_NAME: Record<string, string> = { day2_not_started: 'Day 2 reminder', day5_not_started: 'Day 5 reminder', day10_not_started: 'Day 7 reminder', started_not_signed: 'Started but not finished reminder', close_off_warning: 'Close-off warning', close_off_final: 'File closed email' };
+/** One line for an automatic send, skip, failure or close. */
+export function reminderLogText(row: ReminderLogRow) {
+  const name = REMINDER_NAME[row.reminder_key] ?? row.reminder_key; const test = row.test ? 'TEST — ' : '';
+  const deadline = row.close_at ? ` · deadline given: ${formatDeadline(new Date(row.close_at))}` : '';
+  if (row.status === 'sent') return `${test}Automatic ${name} emailed to ${row.sent_to ?? 'the client'}${deadline}`;
+  if (row.status === 'closed') return `${test}Automatic close-off: “file closed” email sent to ${row.sent_to ?? 'the client'}, file closed and moved to Lost`;
+  return `${test}Automatic ${name} ${row.status === 'skipped' ? 'not sent' : 'failed'}: ${row.reason ?? 'no reason recorded'}`;
+}
+/** One line for a pause, resume or extension of the automatic close-off. */
+export function holdEntryText(entry: HoldEntry) {
+  const what = entry.action === 'pause' ? 'Automatic reminders and close-off paused' : entry.action === 'resume' ? 'Automatic reminders and close-off resumed'
+    : entry.action === 'extend' ? `Close-off deadline extended to ${entry.until ? formatWhen(new Date(entry.until)) : 'a later date'} (Melbourne time)` : 'Close-off deadline extension removed';
+  return `${what}${entry.by_name ? ` — by ${entry.by_name}` : ''}${entry.reason ? ` · Reason: ${entry.reason}` : ''}`;
 }
 /** The most recent thing that happened, including a client saving answers. */
 export function lastActivity(find: FactFindRow) {

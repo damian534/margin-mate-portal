@@ -11,7 +11,7 @@ export const purposeLabel = (value?: string | null) => PURPOSES.find(p => p[0] =
 
 export type DocItem = { key: string; group: 'id' | 'docs'; name: string; hint: string; section: string; multiple: boolean; placeholder?: boolean; /** Asked for only if it applies; never counted as missing. */ optional?: boolean };
 export type DocUpload = { item: string | null; status?: string | null; rejection_reason?: string | null; /** The broker marked it received through the BankStatements link: no file is held. */ external?: boolean; files: { id: string; file_name?: string; uploaded_at?: string; test?: boolean }[] };
-export type DocState = { purpose: string | null; id_type: string | null; /** 'manual' when documents are asked for only after a broker's request. */ mode?: string | null; /** What the broker has requested, once they have. */ request?: { items?: string[] | null; custom?: { key: string; name: string }[] | null } | null; /** The brokerage's own BankStatements link, when it has one. */ bank_link?: string | null; uploads: DocUpload[]; /** Items the broker has said are not needed. */ waived?: string[] };
+export type DocState = { purpose: string | null; id_type: string | null; /** 'manual' when documents are asked for only after a broker's request. */ mode?: string | null; /** What the broker has requested, once they have. */ request?: { items?: string[] | null; custom?: { key: string; name: string }[] | null; years?: Record<string, string> | null } | null; /** The brokerage's own BankStatements link, when it has one. */ bank_link?: string | null; uploads: DocUpload[]; /** Items the broker has said are not needed. */ waived?: string[] };
 type Job = { type?: string; also_other?: string; structure?: string; bas_registered?: string };
 type Answers = { addresses?: { living?: string }[]; jobs?: Job[]; properties?: { rented?: string }[] };
 /**
@@ -43,14 +43,47 @@ export function bankStatementsHref(saved: string | null | undefined): string | n
     return url.protocol === 'https:' && /(^|\.)bankstatements\.com\.au$/i.test(url.hostname) && !url.username && !url.password ? url.toString() : null;
   } catch { return null; }
 }
-/** The financial year of the income statement the brokerage's own document templates ask employees for. */
+/** The financial year of the income statement asked for when nobody has chosen another. */
 export const INCOME_STATEMENT_YEAR = 2025;
+
+// ── Year or period on a document ──────────────────────────────────────────────────────────────────────────────
+// A document that belongs to a year (income statement, tax returns, NOA, BAS) is a name plus an editable year or
+// period — "2026", "FY2026 Q1". The client sees "<year> <name>". The year chosen for a request is saved on that
+// request, so editing a template later never changes a request already made.
+export const YEAR_MAX = 20;
+/** The checklist items that can carry a year, with the year each starts from (empty = none). */
+export const YEAR_DEFAULTS: Record<string, string> = { income_statement: String(INCOME_STATEMENT_YEAR), tax_returns: '', noa: '', company_tax_returns: '', bas: '' };
+export const YEAR_KEYS = Object.keys(YEAR_DEFAULTS);
+export const isYearKey = (key: string) => Object.prototype.hasOwnProperty.call(YEAR_DEFAULTS, key);
+export const cleanYear = (value: unknown) => (typeof value === 'string' ? value : '').replace(/\s+/g, ' ').trim().slice(0, YEAR_MAX);
+const upperFirst = (text: string) => text ? text[0].toUpperCase() + text.slice(1) : text;
+/** Exactly what the client reads: the year or period in front of the name, or just the name when there is none. */
+export const docLabel = (name: string, year?: string | null) => { const y = cleanYear(year); const n = name.trim(); return y ? `${y} ${n}` : upperFirst(n); };
+/** The year a checklist item shows: the one saved on the request, or the item's starting year. */
+export const yearFor = (key: string, years?: Record<string, string> | null) => cleanYear(years && typeof years[key] === 'string' ? years[key] : YEAR_DEFAULTS[key] ?? '');
+const LEADING_YEAR = /^((?:FY\s?)?(?:19|20)\d{2}(?:\s?[/–-]\s?\d{2,4})?(?:\s+Q[1-4])?)\s+(\S.*)$/i;
+/**
+ * A saved template item as a name plus its year. Items saved before years were editable keep the year inside their
+ * name ("2025 income statement"), so it is read from there: nothing changes until someone edits it.
+ */
+export function yearParts(item: { name?: string | null; label?: string | null; year?: string | null }): { label: string; year: string } {
+  // Saved with its own year field: returned exactly as typed, so an editor can show it while someone is typing.
+  if (typeof item.year === 'string' && typeof item.label === 'string') return { label: item.label, year: item.year.slice(0, YEAR_MAX) };
+  const name = (item.name ?? '').trim(); const found = LEADING_YEAR.exec(name);
+  return found ? { label: found[2].trim(), year: cleanYear(found[1]) } : { label: name, year: '' };
+}
+/** A template item ready to save: `name` is always the full, tidy wording the client sees, so every reader stays correct. */
+export function withYear<T extends { name?: string | null }>(item: T, label: string, year: string): T & { name: string; label: string; year: string } {
+  const clean = cleanYear(year); const text = label.replace(/\s+/g, ' ').trim();
+  return { ...item, name: clean ? `${clean} ${text}`.trim() : text, label, year: year.slice(0, YEAR_MAX) };
+}
 
 const item = (key: string, group: DocItem['group'], name: string, hint: string, section: string, multiple = false): DocItem => ({ key, group, name, hint, section, multiple });
 
 /** Every document the brokerage's templates can ask for, worded for this applicant (ID type and business structure). */
-function templates(idType: string | null | undefined, answers: Answers | null | undefined) {
+function templates(idType: string | null | undefined, answers: Answers | null | undefined, years?: Record<string, string> | null) {
   const company = answers?.jobs?.[0]?.structure === 'company_trust';
+  const named = (key: string, name: string) => docLabel(name, yearFor(key, years)); const incomeYear = yearFor('income_statement', years);
   return {
     photo: idType === 'licence'
       ? [item('licence_front', 'id', 'Driver licence — front', 'A clear photo of the front of your current licence.', 'Identity'), item('licence_back', 'id', 'Driver licence — back', 'A clear photo of the back of the same licence.', 'Identity')]
@@ -60,15 +93,15 @@ function templates(idType: string | null | undefined, answers: Answers | null | 
     medicare: item('medicare', 'id', 'Medicare card', 'A clear photo of your current Medicare card.', 'Identity'),
     payslip_recent: item('payslip_recent', 'docs', 'Most recent payslip', 'Your latest payslip showing year-to-date income.', 'Income'),
     payslip_previous: item('payslip_previous', 'docs', 'Previous payslip', 'The payslip from the pay period before your latest one.', 'Income'),
-    income_statement: item('income_statement', 'docs', `${INCOME_STATEMENT_YEAR} income statement`, `Your income statement (PAYG summary) for the financial year ending June ${INCOME_STATEMENT_YEAR}, from myGov or your employer.`, 'Income'),
+    income_statement: item('income_statement', 'docs', named('income_statement', 'income statement'), /^\d{4}$/.test(incomeYear) ? `Your income statement (PAYG summary) for the financial year ending June ${incomeYear}, from myGov or your employer.` : incomeYear ? `Your income statement (PAYG summary) for ${incomeYear}, from myGov or your employer.` : 'Your most recent income statement (PAYG summary), from myGov or your employer.', 'Income'),
     bank_statements: item('bank_statements', 'docs', 'Everyday account statements — last 3 months', 'The account your income is paid into, covering the last 3 months.', 'Bank Statements', true),
     bank_savings: item('bank_savings', 'docs', 'Savings account statements — last 3 months', 'Your savings account(s), covering the last 3 months.', 'Bank Statements', true),
     tax_returns: company
-      ? item('tax_returns', 'docs', 'Individual tax returns and Notices of Assessment — last 2 years', 'Your personal tax returns and the ATO Notice of Assessment for each of the last two financial years.', 'Tax Returns', true)
-      : item('tax_returns', 'docs', 'Tax returns — last 2 years', 'Your tax returns for the last two financial years.', 'Tax Returns', true),
-    company_tax_returns: item('company_tax_returns', 'docs', 'Company / trust tax returns and Notices of Assessment — last 2 years', 'The company or trust tax returns, with any ATO Notices of Assessment, for the last two financial years.', 'Tax Returns', true),
-    noa: item('noa', 'docs', 'ATO Notices of Assessment', 'The Notice of Assessment the ATO sent for each of those two years.', 'Tax Returns', true),
-    bas: item('bas', 'docs', 'BAS statements — last 6 months', 'The business activity statements lodged over the last 6 months.', 'Tax Returns', true),
+      ? item('tax_returns', 'docs', named('tax_returns', 'individual tax returns and Notices of Assessment — last 2 years'), 'Your personal tax returns and the ATO Notice of Assessment for each of the last two financial years.', 'Tax Returns', true)
+      : item('tax_returns', 'docs', named('tax_returns', 'tax returns — last 2 years'), 'Your tax returns for the last two financial years.', 'Tax Returns', true),
+    company_tax_returns: item('company_tax_returns', 'docs', named('company_tax_returns', 'company / trust tax returns and Notices of Assessment — last 2 years'), 'The company or trust tax returns, with any ATO Notices of Assessment, for the last two financial years.', 'Tax Returns', true),
+    noa: item('noa', 'docs', named('noa', 'ATO Notices of Assessment'), 'The Notice of Assessment the ATO sent for each of those two years.', 'Tax Returns', true),
+    bas: item('bas', 'docs', named('bas', 'BAS statements — last 6 months'), 'The business activity statements lodged over the last 6 months.', 'Tax Returns', true),
     business_bank: item('business_bank', 'docs', 'Business bank statements — last 6 months', 'The business account(s), covering the last 6 months.', 'Bank Statements', true),
     loan_statements: item('loan_statements', 'docs', 'Existing loan statements', 'Recent statements for each loan you want to refinance.', 'Bank Statements', true),
     rates_notice: item('rates_notice', 'docs', 'Council rates notice', 'The latest rates notice for each property you own.', 'Additional', true),
@@ -120,7 +153,7 @@ export const REQUEST_KEYS = [PHOTO_ID, 'medicare', 'payslip_recent', 'payslip_pr
 export const MAX_CUSTOM_ITEMS = 10; export const CUSTOM_NAME_MAX = 120;
 export const isCustomKey = (key: string) => /^custom_[a-z0-9]{6,20}$/.test(key);
 export type CustomDoc = { key: string; name: string };
-export type DocRequest = { items?: string[] | null; custom?: CustomDoc[] | null; requested_at?: string | null; updated_at?: string | null };
+export type DocRequest = { items?: string[] | null; custom?: CustomDoc[] | null; /** The year or period chosen for year-bearing items, by item key. */ years?: Record<string, string> | null; requested_at?: string | null; updated_at?: string | null };
 export const isManualMode = (mode: string | null | undefined) => mode === 'manual';
 export const hasRequest = (request: DocRequest | null | undefined): request is DocRequest => !!request && Array.isArray(request.items);
 /** The key a checklist item is requested under: the photo ID items share one. */
@@ -128,20 +161,21 @@ export const requestKey = (entry: { key: string; group: string }) => entry.group
 const customItems = (request: DocRequest | null | undefined): DocItem[] => (request?.custom ?? []).filter(c => c && isCustomKey(c.key) && typeof c.name === 'string' && c.name.trim()).map(c => item(c.key, 'docs', c.name.trim(), 'Requested by your broker.', 'Additional', true));
 /** Everything a broker can request from this applicant, in checklist order, plus any items they added themselves. */
 export function documentCatalogue(idType: string | null | undefined, answers: Answers | null | undefined, request?: DocRequest | null): DocItem[] {
-  const t = templates(idType, answers);
+  const t = templates(idType, answers, request?.years);
   return [...t.photo, t.medicare, t.payslip_recent, t.payslip_previous, t.income_statement, t.bank_statements, t.bank_savings, t.tax_returns, ...(t.company ? [] : [t.noa]), t.company_tax_returns, t.bas, t.business_bank, t.loan_statements, t.rates_notice, t.rental_income, t.rental_ledger, t.contract_of_sale, ...customItems(request)];
 }
 export type ChecklistSource = { purpose?: string | null; idType?: string | null; answers?: Answers | null; /** 'manual' once signed under the broker-request flow; anything else keeps the automatic checklist. */ mode?: string | null; request?: DocRequest | null; uploads?: DocUpload[] };
 /**
  * The checklist one applicant sees and every broker view counts. Automatic records keep the tailored checklist.
- * Manual records show only the ID step until a broker confirms a request, then exactly what was requested; an item
+ * Manual records show nothing until a broker confirms a request, then exactly what was requested; an item
  * that already holds a file (or a received mark) is never dropped, whatever the request says.
  */
 export function checklistFor(source: ChecklistSource): DocItem[] | null {
   if (!isManualMode(source.mode)) return documentChecklist(source.purpose, source.idType, source.answers);
   const kept = new Set((source.uploads ?? []).filter(upload => held(upload)).map(upload => upload.item));
   const all = documentCatalogue(source.idType, source.answers, source.request);
-  if (!hasRequest(source.request)) return all.filter(entry => entry.group === 'id' || kept.has(entry.key));
+  // Nothing is asked for — not even ID — until the broker sends a request after reviewing the fact find.
+  if (!hasRequest(source.request)) return all.filter(entry => kept.has(entry.key));
   const asked = new Set(source.request.items);
   return all.filter(entry => asked.has(requestKey(entry)) || kept.has(entry.key));
 }
