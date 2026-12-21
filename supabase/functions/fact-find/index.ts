@@ -265,7 +265,7 @@ Deno.serve(async req => {
       const opened = await openLink(db, token);
       if (!opened) return reply({ error: BAD_LINK }, 403);
       const { applicant, find } = opened;
-      if (!canAddDocuments(applicant)) return reply({ error: 'Please complete your fact find before uploading documents.' }, 409);
+      if (!canAddDocuments(applicant)) return reply({ error: 'No documents have been requested yet. Your broker can request them before you complete your fact find.' }, 409);
       const item = checklistItem(find, applicant, itemKey);
       if (!item) return reply({ error: 'This document is not on your checklist.' }, 400);
       const request = await ensureRequest(db, find, applicant, item);
@@ -290,7 +290,7 @@ Deno.serve(async req => {
       const isPrimary = applicant.display_order === 0;
       if (body.action === 'load') return reply({ ...(await teamState(db, find.id, applicant)).view, applicant: { id: applicant.id, name: applicant.name, answers: applicant.answers, current_step: applicant.current_step, revision: applicant.revision }, business, consent_version: CONSENT_VERSION, consent, status: find.status, signed: applicant.signed_at ? { name: applicant.signature_name, at: applicant.signed_at } : null, documents: canAddDocuments(applicant) ? await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) : null });
       if (body.action === 'doc_setup' || body.action === 'doc_remove') {
-        if (!canAddDocuments(applicant)) return reply({ error: 'Please complete your fact find before adding documents.' }, 409);
+        if (!canAddDocuments(applicant)) return reply({ error: 'No documents have been requested yet. Your broker can request them before you complete your fact find.' }, 409);
         let purpose = find.doc_purpose; let idType = applicant.doc_id_type;
         if (body.action === 'doc_setup') {
           if (body.purpose) { check(await db.from('fact_finds').update({ doc_purpose: body.purpose }).eq('id', find.id)); purpose = body.purpose; }

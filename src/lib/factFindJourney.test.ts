@@ -77,7 +77,7 @@ describe('fact find kanban grouping', () => {
     expect(groupByStage(before).documents_requested).toHaveLength(1);
     expect(groupByStage(after).documents_requested).toHaveLength(0); expect(groupByStage(after).documents_complete).toHaveLength(1);
   });
-  it('counts documents x of y for the card', () => { expect(documentCount(pending()).label).toBe('Docs after fact find'); const docs = documentCount(docsIn()); expect(docs.label).toBe(`Docs ${docs.total} of ${docs.total}`); expect(docs.idReceived).toBe(true); });
+  it('counts documents x of y for the card', () => { expect(documentCount(pending()).label).toBe('No docs requested yet'); const docs = documentCount(docsIn()); expect(docs.label).toBe(`Docs ${docs.total} of ${docs.total}`); expect(docs.idReceived).toBe(true); });
   it('sample mode has a made-up fact find in every column', () => { const samples = sampleFactFinds(Date.parse('2026-12-14T00:00:00Z')); expect(samples.every(isSampleFactFind)).toBe(true); expect(JOURNEY_STAGES.every(stage => groupByStage(samples)[stage].length > 0)).toBe(true); });
 });
 

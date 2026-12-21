@@ -131,7 +131,7 @@ export function documentCount(find: FactFindRow) {
   const all = find.fact_find_applicants.map(applicant => applicantDocuments(applicant, find.doc_purpose)).filter(Boolean) as NonNullable<ReturnType<typeof applicantDocuments>>[];
   const complete = all.reduce((sum, docs) => sum + docs.complete, 0); const total = all.reduce((sum, docs) => sum + docs.total, 0);
   const idReceived = all.length === find.fact_find_applicants.length && all.length > 0 && all.every(docs => docs.idReceived);
-  return { complete, total, idReceived, label: all.length ? `Docs ${complete} of ${total}` : find.fact_find_applicants.some(applicant => applicant.signed_at) ? 'Docs not requested yet' : 'Docs after fact find' };
+  return { complete, total, idReceived, label: all.length ? `Docs ${complete} of ${total}` : find.fact_find_applicants.some(applicant => applicant.signed_at) ? 'No docs requested yet' : 'No docs requested yet' };
 }
 /** What deleting a fact find takes with it, for the confirmation wording. */
 export function deletionSummary(find: FactFindRow) {

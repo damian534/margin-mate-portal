@@ -167,12 +167,12 @@ describe('deal documents next to the fact-find checklist', () => {
     expect(requestUntouched({ status: 'pending', files: [{}] })).toBe(false);
     expect(requestUntouched({ status: 'pending', is_mir: true })).toBe(false);
   });
-  it('tells a deal whose applicant has not finished that documents follow the fact find, and reports no checklist items', async () => {
+  it('tells a deal whose applicant has not finished that staff can request documents now, and reports no checklist items', async () => {
     const seen: Record<number, string[]>[] = [];
     saved.find = { id: 'f1', deal_id: 'd1', status: '', progress_pct: 0, doc_purpose: null, fact_find_applicants: [{ ...applicant(), signed_at: null }] };
     render(<DealDocumentChecklist leadId="d1" isPreviewMode={false} onChecklist={keys => seen.push(keys)} />);
     const section = await screen.findByTestId('deal-document-checklist');
-    expect(await within(section).findByText('Documents are requested after this applicant has completed their fact find and you have reviewed it.')).toBeInTheDocument();
+    expect(await within(section).findByText('No documents requested yet. Staff can manually select and request documents now, before this applicant completes their fact find.')).toBeInTheDocument();
     expect(within(section).queryByTestId('deal-documents-empty')).toBeNull();
     expect(seen.at(-1)).toEqual({});
   });
