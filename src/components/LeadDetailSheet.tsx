@@ -46,7 +46,6 @@ import { SectionCard } from '@/components/lead/SectionCard';
 import { FormAnswersCard } from '@/components/lead/FormAnswersCard';
 import { SimpleLeadCard } from '@/components/lead/SimpleLeadCard';
 import { MarkNoShowButton } from '@/components/workflows/MarkNoShowButton';
-import { DealRevenueSummary } from '@/components/lead/DealRevenueSummary';
 import { DealFactFindCard } from '@/components/standalone-fact-find/DealFactFindCard';
 import { DealDocumentChecklist } from '@/components/standalone-fact-find/DealDocumentChecklist';
 import { buildStageChoices, currentStageChoice } from '@/lib/crmDashboardGroups';
@@ -1262,7 +1261,7 @@ export function LeadDetailSheet({
           )}
           <SimpleLeadCard
             key={lead.id}
-            revenue={<><DealRevenueSummary leadId={lead.id} loanAmount={lead.loan_amount} mandateFee={lead.mandate_fee ?? 0} isPreviewMode={isPreviewMode} onSaved={fields => onLeadChange({ ...lead, ...fields })} /><DealFactFindCard leadId={lead.id} isPreviewMode={isPreviewMode} />{fileAction}</>}
+            topContent={<><DealFactFindCard leadId={lead.id} isPreviewMode={isPreviewMode} />{fileAction}</>}
             name={lead.opportunity_name || `${lead.first_name} ${lead.last_name}`.trim()}
             onRename={v => onLeadChange?.({ ...lead, opportunity_name: v })}
             onRenameCommit={async v => {
@@ -1441,7 +1440,6 @@ export function LeadDetailSheet({
           </div>
         </div>
 
-        <DealRevenueSummary key={lead.id} leadId={lead.id} loanAmount={lead.loan_amount} mandateFee={lead.mandate_fee ?? 0} isPreviewMode={isPreviewMode} onSaved={fields => onLeadChange({ ...lead, ...fields })} />
         <DealFactFindCard key={`fact-find-${lead.id}`} leadId={lead.id} isPreviewMode={isPreviewMode} />
         <ClientFileTabs
           value={activeTab}
