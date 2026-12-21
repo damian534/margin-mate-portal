@@ -151,7 +151,7 @@ describe('manual close-off: which files it is offered on', () => {
     expect(sql).toContain('REVOKE ALL ON FUNCTION public._deal_close_to_lost(uuid, text, jsonb, boolean) FROM PUBLIC, anon, authenticated;');
     expect(sql).not.toMatch(/\bDELETE\b|\bDROP\b|\bTRUNCATE\b|cron\./i);
     const page = readFileSync('src/pages/AdminCRM.tsx', 'utf8'); const sheet = readFileSync('src/components/LeadDetailSheet.tsx', 'utf8');
-    expect(page).toContain('if (closeOffAllowed(board)) return <section'); // Shown in the short lead panel and at the bottom of the full file.
-    expect(sheet).toMatch(/<SimpleLeadCard[\s\S]{0,4000}fileAction/); expect(sheet).toMatch(/\n\s+\{fileAction\}\n/);
+    expect(page).toContain('if (closeOffAllowed(board)) return <section'); // Shown in the shared full file for all entry points.
+    expect(sheet).not.toContain("SimpleLeadCard"); expect(sheet).not.toContain("simpleLead"); expect(sheet).toMatch(/\n\s+\{fileAction\}\n/);
   });
 });

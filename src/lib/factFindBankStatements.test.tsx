@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render as baseRender, screen, within } from '@testing-library/react';
 import { BANKSTATEMENTS_BUTTON, isBankStatementRequest, requestOnChecklist, requestUntouched, bankStatementsHref, documentChecklist, documentProgress, isBankStatementItem, itemState, type DocItem } from '../../supabase/functions/_shared/factFindDocuments';
 import { applicantDocuments, auditTrail, type FactFindApplicantRow } from './factFindBroker';
 
@@ -11,6 +11,8 @@ const calls: unknown[] = [];
 vi.mock('@/lib/factFindApi', () => ({ factFindCall: async (body: unknown) => { calls.push(body); return { ok: true }; } }));
 import { ItemCard } from '@/components/standalone-fact-find/FactFindDocuments';
 import { WaitingOn } from '@/components/standalone-fact-find/FactFindWaitingOn';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+const render = (ui: Parameters<typeof baseRender>[0], options?: Parameters<typeof baseRender>[1]) => baseRender(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>, options);
 import { DealDocumentChecklist } from '@/components/standalone-fact-find/DealDocumentChecklist';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ClientPortal from '@/pages/ClientPortal';
@@ -127,7 +129,7 @@ describe('deal Documents tab', () => {
     await within(section).findByTestId('document-checklist');
     const total = list.filter(i => !i.optional).length;
     expect(within(section).getByTestId('deal-documents-summary').textContent).toBe(`Documents 1 of ${total} · ID not received`);
-    expect(within(section).getByTestId('documents-count').textContent).toBe(`Documents 1 of ${total} in`);
+    expect(within(section.querySelector('details')!).getByTestId('documents-count').textContent).toBe(`Documents 1 of ${total} in`);
     expect(within(section).getByTestId('id-received')).toBeInTheDocument();
     expect(within(within(section).getByTestId('broker-doc-bank_statements')).getByTestId('doc-state')).toHaveAttribute('data-state', 'received');
     expect(within(section).getAllByTestId('bank-chip').length).toBe(4);

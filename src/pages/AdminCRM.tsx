@@ -1300,7 +1300,6 @@ export default function AdminCRM() {
         onOpenChange={setSheetOpen}
         lead={selectedLead}
         initialTaskId={focusTaskId}
-        presentation={['leads', 'parked', 'lost'].includes(activeTab) ? 'lead' : 'deal'}
         statuses={statuses}
         leadSources={leadSources}
         referrerName={selectedLead ? getReferrerName(selectedLead.referral_partner_id) : null}

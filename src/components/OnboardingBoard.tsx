@@ -179,7 +179,7 @@ export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loadi
             const pct = find ? factFindPercent(find) : 0; const docs = find ? documentCount(find) : null; const overview = find ? factFindOverview(find) : null; const meta = dealMeta(card);
             return <li key={deal.id}><article data-testid="kanban-card" data-deal={deal.id} draggable={!busy} onDragStart={event => { event.dataTransfer.setData('text/plain', deal.id); event.dataTransfer.effectAllowed = 'move'; setDragging(deal.id); }} onDragEnd={() => { setDragging(null); setOver(null); }}
               className={`${FF.card} ${busy ? '' : 'cursor-grab active:cursor-grabbing'} ${dragging === deal.id ? 'opacity-50' : ''} ${overdue ? '!bg-destructive/10 !border-destructive/50' : ''}`}>
-              <div className={FF.cardHead}><h4 className={FF.cardTitle}><button type="button" className={FF.cardTitleButton} onClick={() => find ? openFind(find.id) : onOpenDeal(deal)}>{name}</button></h4>
+              <div className={FF.cardHead}><h4 className={FF.cardTitle}><button type="button" className={FF.cardTitleButton} onClick={() => onOpenDeal(deal)}>{name}</button></h4>
                 {find && <Button variant="ghost" size="icon" className={`${FF.iconButton} hover:text-destructive`} disabled={busy} aria-label={`Delete options for ${name}`} title="Delete fact find, lead or both" data-testid="delete-bin" onClick={() => deletion.ask(find)}><Trash2 className="w-3.5 h-3.5" /></Button>}</div>
               <div className={FF.cardChips}>{overview ? <FactFindStatusBadge status={overview.status} /> : <span data-testid="no-fact-find" className={`${FF.chip} ${FF.neutral}`}>No fact find</span>}{overdue && <span className={`${FF.iconChip} ${FF.red}`}><ClipboardList className="w-3 h-3" aria-hidden />Overdue task</span>}</div>
               {find && docs ? <>
@@ -188,6 +188,7 @@ export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loadi
                 {overview?.label && <p className={FF.meta}>{overview.label}</p>}
                 <p className={FF.meta}>{daysSince(lastActivity(find))}</p>
                 <Button variant="outline" size="sm" className={`${FF.openButton} w-full`} onClick={() => onOpenDeal(deal)}><Briefcase className="w-3.5 h-3.5 mr-1" />Open deal</Button>
+                <Button variant="ghost" size="sm" className="w-full" onClick={() => openFind(find.id)}><ClipboardList className="w-3.5 h-3.5 mr-1" />Review fact find answers</Button>
               </> : <>{meta.slice(0, 2).length > 0 && <div className={FF.cardFigures}><span className={FF.cardFigure}>{meta[0]}</span><span className="text-muted-foreground">{meta[1] ?? ''}</span></div>}{meta.slice(2).map(line => <p key={line} className={FF.meta}>{line}</p>)}</>}
               <StageSelect card={card} className={FF.cardSelect} />
               {onCloseFile && <CloseFileButton name={name} disabled={busy || fileBusy} className="w-full h-9 sm:h-7 text-xs" onClick={() => onCloseFile(deal, find)} />}
@@ -203,7 +204,7 @@ export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loadi
           return <article key={deal.id} data-testid="onboarding-row" data-deal={deal.id} data-column={card.column} className={`${FF.row} ${overdue ? 'bg-destructive/10' : ''}`}>
             <div className={FF.rowHead}>
               <div className={FF.rowMain}>
-                <h3 className={FF.rowTitle}><button type="button" className={FF.rowTitleButton} onClick={() => find ? openFind(find.id) : onOpenDeal(deal)}>{name}</button></h3>
+                <h3 className={FF.rowTitle}><button type="button" className={FF.rowTitleButton} onClick={() => onOpenDeal(deal)}>{name}</button></h3>
                 {overview ? <FactFindStatusBadge status={overview.status} /> : <span data-testid="no-fact-find" className={`${FF.chip} ${FF.neutral}`}>No fact find</span>}
                 <span data-testid="row-stage" className={`${FF.chip} ${columnTone(card.column)}`}>{label(card.column)}</span>
                 {overdue && <span className={`${FF.iconChip} ${FF.red}`}><ClipboardList className="w-3 h-3" aria-hidden />Overdue task</span>}
@@ -212,8 +213,8 @@ export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loadi
               </div>
               <div className={`${FF.rowActions} max-w-full flex-wrap`}>
                 <StageSelect card={card} className="h-9 sm:h-7 w-[10rem] sm:w-[11.5rem] text-xs" />
-                <Button variant="outline" size="sm" className={FF.openButton} onClick={() => find ? openFind(find.id) : onOpenDeal(deal)}>Open<ChevronRight className="w-3.5 h-3.5" /></Button>
-                {find && <Button variant="ghost" size="icon" className={FF.iconButton} aria-label={`Open the deal for ${name}`} title="Open deal" onClick={() => onOpenDeal(deal)}><Briefcase className="w-3.5 h-3.5" /></Button>}
+                <Button variant="outline" size="sm" className={FF.openButton} onClick={() => onOpenDeal(deal)}>Open<ChevronRight className="w-3.5 h-3.5" /></Button>
+                {find && <Button variant="ghost" size="icon" className={FF.iconButton} aria-label={`Review fact find for ${name}`} title="Review fact find answers" onClick={() => openFind(find.id)}><ClipboardList className="w-3.5 h-3.5" /></Button>}
                 {onCloseFile && <CloseFileButton name={name} disabled={busy || fileBusy} className="h-9 sm:h-7 px-2 text-xs shrink-0" onClick={() => onCloseFile(deal, find)} />}
                 {find && <Button variant="ghost" size="icon" className={`${FF.iconButton} hover:text-destructive`} disabled={busy} aria-label={`Delete options for ${name}`} title="Delete fact find, lead or both" data-testid="delete-bin" onClick={() => deletion.ask(find)}><Trash2 className="w-3.5 h-3.5" /></Button>}
               </div>
