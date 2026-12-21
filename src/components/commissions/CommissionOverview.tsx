@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { Bar, BarChart, CartesianGrid, Cell, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { ChevronRight } from 'lucide-react';
 import { FF } from '@/lib/ffLook';
 import { loadBookBreakdown } from '@/lib/commissionsApi';
-import { change, comparable, dollars, fyLabel, fySummary, monthLabel, shortDollars, type CommissionMonth } from '@/lib/commissions';
+import { change, comparable, dollars, fyLabel, fySummary, monthLabel, shortDollars, type CommissionMonth, type DrillKind } from '@/lib/commissions';
 
 const TEAL = 'hsl(var(--primary))'; const TEAL_SOFT = 'hsl(var(--com-teal-soft))'; const NAVY = 'hsl(var(--foreground))';
 const tick = { fontSize: 12, fill: 'hsl(var(--muted-foreground))' };
@@ -13,18 +14,22 @@ export const PartialChip = () => <span className={`${FF.chip} ${FF.amber}`} data
 /** A dollar figure; a negative one (a clawback or a deduction) is shown in red. */
 export const Money = ({ value }: { value: number }) => <span className={value < 0 ? 'com-neg' : undefined}>{dollars(value)}</span>;
 /** Hatch fills for a partial month's bars, one per series colour. */
-const hatches = <defs>{([['teal', TEAL], ['soft', TEAL_SOFT], ['navy', NAVY]] as const).map(([id, colour]) => <pattern key={id} id={`com-hatch-${id}`} width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+export const hatches = <defs>{([['teal', TEAL], ['soft', TEAL_SOFT], ['navy', NAVY]] as const).map(([id, colour]) => <pattern key={id} id={`com-hatch-${id}`} width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
   <rect width="5" height="5" fill={colour} fillOpacity={0.2} /><line x1="0" y1="0" x2="0" y2="5" stroke={colour} strokeWidth={2.5} /></pattern>)}</defs>;
 
-function Tile({ label, value, sub, testId, tone }: { label: string; value: string; sub?: string | null; testId: string; tone?: 'hi' | 'neg' }) {
-  return <div className={`${FF.tile} com-tile ${tone === 'hi' ? 'com-tile-hi' : tone === 'neg' ? 'com-tile-neg' : ''}`} data-testid={testId}>
+function Tile({ label, value, sub, testId, tone, onOpen }: { label: string; value: string; sub?: string | null; testId: string; tone?: 'hi' | 'neg'; onOpen?: () => void }) {
+  const look = `${FF.tile} com-tile ${tone === 'hi' ? 'com-tile-hi' : tone === 'neg' ? 'com-tile-neg' : ''}`;
+  // A card with a list behind it is a button; the rest stay plain.
+  const Box = (onOpen ? 'button' : 'div') as 'div';
+  return <Box {...(onOpen ? { type: 'button', onClick: onOpen, title: `${label}: view details` } as object : {})} className={onOpen ? `${look} com-tile-button block w-full` : look} data-testid={testId}>
     <span className={FF.tileLabel}>{label}</span>
     <span className={`ff-head block text-lg font-semibold tabular-nums break-words ${tone === 'neg' ? 'com-neg' : ''}`}>{value}</span>
     {sub && <span className="block text-xs text-muted-foreground">{sub}</span>}
-  </div>;
+    {onOpen && <span className="com-tile-more">View details<ChevronRight className="h-3 w-3" aria-hidden /></span>}
+  </Box>;
 }
 
-export function CommissionOverview({ months, month, fy, isAdmin, scopeLabel }: { months: CommissionMonth[]; month: CommissionMonth; fy: number; isAdmin: boolean; scopeLabel: string }) {
+export function CommissionOverview({ months, month, fy, isAdmin, scopeLabel, onOpen }: { months: CommissionMonth[]; month: CommissionMonth; fy: number; isAdmin: boolean; scopeLabel: string; onOpen: (kind: DrillKind) => void }) {
   const summary = fySummary(months, fy);
   const delta = (key: 'fum' | 'loans' | 'trail' | 'upfront' | 'net' | 'clawbacks', money = true) => {
     const c = change(months, month.month, key);
@@ -46,16 +51,16 @@ export function CommissionOverview({ months, month, fy, isAdmin, scopeLabel }: {
     <section aria-label={`Figures for ${monthLabel(month.month, month.partial)}`} className={`space-y-2 ${month.partial ? 'com-partial-month' : ''}`}>
       <h2 className="com-heading">{monthLabel(month.month)} · {scopeLabel} {month.partial && <PartialChip />}</h2>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-[1.35fr_0.8fr_1fr_1fr_1fr_1fr]">
-        <Tile testId="tile-fum" tone="hi" label="Funds under management" value={dollars(month.fum)} sub={delta('fum')} />
-        <Tile testId="tile-loans" label="Loans" value={month.loans.toLocaleString('en-AU')} sub={delta('loans', false)} />
-        <Tile testId="tile-trail" label="Trail (ex GST)" value={dollars(month.trail)} sub={delta('trail')} />
-        <Tile testId="tile-upfront" label="Upfront (ex GST)" value={dollars(month.upfront)} sub={delta('upfront')} />
-        <Tile testId="tile-clawbacks" tone={month.clawbacks < 0 ? 'neg' : undefined} label={`Clawbacks (${month.clawback_count})`} value={dollars(month.clawbacks)} sub={delta('clawbacks')} />
-        <Tile testId="tile-net" tone="hi" label="Net" value={dollars(month.net)} sub={delta('net')} />
+        <Tile testId="tile-fum" onOpen={() => onOpen('fum')} tone="hi" label="Funds under management" value={dollars(month.fum)} sub={delta('fum')} />
+        <Tile testId="tile-loans" onOpen={() => onOpen('loans')} label="Loans" value={month.loans.toLocaleString('en-AU')} sub={delta('loans', false)} />
+        <Tile testId="tile-trail" onOpen={() => onOpen('trail')} label="Trail (ex GST)" value={dollars(month.trail)} sub={delta('trail')} />
+        <Tile testId="tile-upfront" onOpen={() => onOpen('upfront')} label="Upfront (ex GST)" value={dollars(month.upfront)} sub={delta('upfront')} />
+        <Tile testId="tile-clawbacks" onOpen={() => onOpen('clawbacks')} tone={month.clawbacks < 0 ? 'neg' : undefined} label={`Clawbacks (${month.clawback_count})`} value={dollars(month.clawbacks)} sub={delta('clawbacks')} />
+        <Tile testId="tile-net" onOpen={() => onOpen('net')} tone="hi" label="Net" value={dollars(month.net)} sub={delta('net')} />
       </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-[1.35fr_0.8fr_1fr_1fr_1fr_1fr]">
-        <Tile testId="tile-new" label="New loans" value={movers ? String(month.new_loans) : '—'} sub={movers ? 'Active now, not the month before' : 'Not comparable'} />
-        <Tile testId="tile-dropped" label="Dropped loans" value={movers ? String(month.dropped_loans) : '—'} sub={movers ? 'Active the month before, not now' : 'Not comparable'} />
+        <Tile testId="tile-new" onOpen={() => onOpen('new')} label="New loans" value={movers ? String(month.new_loans) : '—'} sub={movers ? 'Active now, not the month before' : 'Not comparable'} />
+        <Tile testId="tile-dropped" onOpen={() => onOpen('dropped')} label="Dropped loans" value={movers ? String(month.dropped_loans) : '—'} sub={movers ? 'Active the month before, not now' : 'Not comparable'} />
         {month.referrer !== 0 && <Tile testId="tile-referrer" tone={month.referrer < 0 ? 'neg' : undefined} label="Referrer deductions" value={dollars(month.referrer)} />}
         {month.trail_excluded !== 0 && <Tile testId="tile-excluded" label="Trail kept out of the headline" value={dollars(month.trail_excluded)} sub="Insurance run-off and discharged loans" />}
       </div>

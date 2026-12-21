@@ -4884,6 +4884,17 @@ export type Database = {
       }
       commission_book_breakdown: { Args: { _month: string }; Returns: Json }
       commission_dashboard: { Args: { _books?: string[] }; Returns: Json }
+      commission_drilldown: {
+        Args: {
+          _books?: string[]
+          _fy?: number
+          _kind: string
+          _limit?: number
+          _month: string
+          _offset?: number
+        }
+        Returns: Json
+      }
       commission_export: {
         Args: { _books?: string[]; _month: string }
         Returns: Json

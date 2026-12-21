@@ -180,3 +180,9 @@ h1 { font-weight: 700; }
 .commissions-look .com-partial-month .com-tile { background-color: hsl(var(--muted)); border-color: hsl(var(--border)); border-style: dashed; color: hsl(var(--foreground) / 0.78); }
 .commissions-look .com-partial-month .com-tile .text-muted-foreground { color: hsl(var(--muted-foreground)); }
 .commissions-look tr.com-partial td { color: hsl(var(--foreground) / 0.78); }
+/* Cards that open a detail list. */
+.commissions-look .com-tile-button { cursor: pointer; transition: transform 0.12s ease, box-shadow 0.12s ease; }
+.commissions-look .com-tile-button:hover { transform: translateY(-1px); box-shadow: 0 2px 4px hsl(var(--foreground) / 0.06), 0 14px 28px -16px hsl(var(--foreground) / 0.4); }
+.commissions-look .com-tile-more { margin-top: 0.25rem; display: inline-flex; align-items: center; gap: 0.125rem; font-size: 0.75rem; font-weight: 600; color: hsl(var(--primary)); }
+.commissions-look .com-tile-hi .com-tile-more { color: hsl(var(--primary-foreground)); }
+.commissions-look .com-partial-month .com-tile .com-tile-more { color: hsl(var(--primary)); }

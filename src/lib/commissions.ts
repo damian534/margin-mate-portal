@@ -93,3 +93,27 @@ export const EXPORT_COLUMNS = [
   { key: 'reference', label: 'Loan reference' }, { key: 'settlement_date', label: 'Settled' }, { key: 'balance', label: 'Balance' }, { key: 'status', label: 'Status' },
   { key: 'trail', label: 'Trail' }, { key: 'upfront', label: 'Upfront' }, { key: 'clawbacks', label: 'Clawbacks' }, { key: 'referrer', label: 'Referrer deductions' }, { key: 'net', label: 'Net' },
 ];
+
+/** The detail lists a card on the Commissions overview opens. */
+export const DRILL_KINDS = ['dropped', 'new', 'fum', 'loans', 'trail', 'upfront', 'net', 'clawbacks'] as const;
+export type DrillKind = typeof DRILL_KINDS[number];
+export const DRILL_TITLE: Record<DrillKind, string> = {
+  dropped: 'Dropped loans', new: 'New loans', fum: 'Funds under management', loans: 'Loans', trail: 'Trail (ex GST)', upfront: 'Upfront (ex GST)', net: 'Net', clawbacks: 'Clawbacks',
+};
+export const isDrillKind = (value: string | null): value is DrillKind => !!value && (DRILL_KINDS as readonly string[]).includes(value);
+/** New and dropped lists compare two complete months, so they need both. */
+export const needsComparison = (kind: DrillKind) => kind === 'dropped' || kind === 'new';
+
+export interface Movement { prev_month: string; prev: number; now: number; new: number; dropped: number }
+/** What is left of a month's movement once new and dropped loans are taken out: changes on loans held in both months. */
+export const movementOther = (m: Movement): number => round2(m.now - m.prev - m.new + m.dropped);
+
+/** A card's figure for the months up to the chosen one. New and dropped are blank where two complete months cannot be compared. */
+export function drillTrend(months: CommissionMonth[], month: string, kind: DrillKind, count = 13): { month: string; label: string; partial: boolean; value: number | null }[] {
+  const end = months.findIndex(m => m.month === month);
+  if (end < 0) return [];
+  return months.slice(Math.max(0, end - count + 1), end + 1).map(m => ({
+    month: m.month, label: monthLabel(m.month, m.partial), partial: m.partial,
+    value: needsComparison(kind) ? (comparable(months, m.month) ? (kind === 'dropped' ? m.dropped_loans : m.new_loans) : null) : Number(m[kind]),
+  }));
+}

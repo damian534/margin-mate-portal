@@ -1,5 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
-import { NO_ACCESS, type CommissionAccess, type CommissionDashboard } from '@/lib/commissions';
+import { NO_ACCESS, type CommissionAccess, type CommissionDashboard, type DrillKind, type Movement } from '@/lib/commissions';
 
 // Every call is answered by the database for the signed-in person only: a book outside their access is never returned,
 // whatever is passed here.
@@ -40,3 +40,16 @@ export const loadLoanLines = (month: string, loanKey: string) => rpc<LoanLine[]>
 export const exportLoans = (month: string, book: string | null) => rpc<{ rows: Record<string, unknown>[]; books: string[] }>('commission_export', { _month: month, _books: books(book) });
 export const loadAdminOverview = () => rpc<AdminOverview>('commission_admin_overview');
 export const setGrant = (userId: string, book: string, on: boolean) => rpc<{ ok: boolean; changed: boolean }>('commission_set_grant', { _user_id: userId, _book: book, _on: on });
+
+export interface DrillRow {
+  loan_key: string; book: string; customer: string | null; lender: string | null; reference: string | null; balance: number | null; month: string;
+  trail?: number; upfront?: number; clawback?: number; clawback_count?: number; net?: number; status?: string | null;
+  last_month?: string; now_status?: string | null; back_month?: string | null; first_month?: string | null; settlement_date?: string | null;
+}
+export interface Drilldown {
+  kind: DrillKind; month: string; prev_month: string; fy: number | null; books: string[]; rows: DrillRow[]; movement: Movement | null; limit: number; offset: number;
+  totals: { count: number; fum?: number; trail?: number; upfront?: number; clawbacks?: number; clawback_count?: number; net?: number };
+}
+/** The loans behind one card. The database answers for the caller's own books only; a financial year applies to clawbacks alone. */
+export const loadDrilldown = (kind: DrillKind, month: string, book: string | null, fy: number | null, page: number, size: number) =>
+  rpc<Drilldown>('commission_drilldown', { _kind: kind, _month: month, _books: books(book), _fy: fy, _limit: size, _offset: page * size });
