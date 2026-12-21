@@ -49,7 +49,7 @@ export const whiteboardApi = {
       inChunks<WbSplit & { id: string }>(leadIds, (part, from, to) => db.from('loan_splits').select('id, lead_id, lender, security_address').in('lead_id', part).order('display_order').order('id').range(from, to)),
       everyRow<WbTarget>((from, to) => db.from('settlement_targets').select('id, target_period, target_year, target_month, target_amount').eq('broker_id', brokerId).eq('target_period', 'quarterly').order('id').range(from, to)),
       everyRow<{ name: string; label: string; dashboard: string | null }>((from, to) => db.from('lead_statuses').select('name, label, dashboard').order('name').range(from, to)),
-      everyRow<{ name: string; label: string; dashboard: string | null }>((from, to) => db.from('wip_statuses').select('name, label, dashboard').order('name').range(from, to)),
+      everyRow<{ name: string; label: string; dashboard: string | null; display_order: number | null }>((from, to) => db.from('wip_statuses').select('name, label, dashboard, display_order').order('display_order').order('name').range(from, to)),
     ]);
     const personIds = ids([brokerId, ...settlements.map(s => s.lending_assistant_id), ...leads.flatMap(l => [l.assigned_to, l.referral_partner_id])]);
     const contactIds = ids(leads.map(l => l.referred_by_contact_id));
@@ -63,6 +63,8 @@ export const whiteboardApi = {
         leads: Object.fromEntries(leads.map(l => [l.id, l])), splits,
         people: Object.fromEntries(people.map(p => [p.user_id, p.full_name || ''])),
         contacts: Object.fromEntries(contacts.map(c => [c.id, `${c.first_name || ''} ${c.last_name || ''}`.trim()])),
+        stages: wipStatuses.filter((s, i) => wipStatuses.findIndex(x => x.name === s.name) === i).map(s => ({ name: s.name, label: s.label })),
+        lostStatus: (leadStatuses.find(s => s.name === 'lost') ?? leadStatuses.find(s => getDealDashboard({ status: s.name, wip_status: null }, leadStatuses, wipStatuses) === 'lost'))?.name ?? null,
         stageLabel: lead => (lead.wip_status ? wipStatuses.find(x => x.name === lead.wip_status)?.label : leadStatuses.find(x => x.name === lead.status)?.label) ?? null,
         shelved: lead => { const board = getDealDashboard({ status: lead.status || '', wip_status: lead.wip_status }, leadStatuses, wipStatuses); return board === 'lost' || board === 'parked' ? board : null; },
       },
@@ -94,15 +96,47 @@ export const whiteboardApi = {
     if (error) throw error;
   },
   /**
-   * Moves a deal to Settled with its settled date: the same write the deal's own stage change makes (settlementTransition),
-   * so the database records the timeline entries and updates the one settlement row exactly as it does from the deal.
-   * A deal that already has a settled date matches nothing, so a repeat click or retry changes and records nothing twice.
+   * Every change the Settlements panel makes to a deal is this one write to the deal itself, the same record the deal file
+   * edits, so the database records the timeline entry and keeps the deal's one settlement row in step exactly as it does
+   * from the deal. `unsettledOnly` / `settledOnly` make a repeat click or a stale screen match nothing instead of writing twice.
    */
-  async markSettled(leadId: string, date: string) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) throw new Error('Choose a date');
-    const { data, error } = await db.from('leads').update(settlementTransition('wip_status', 'settled', date)).eq('id', leadId).is('settled_date', null).select('id');
+  async updateDeal(leadId: string, patch: Record<string, unknown>, guard: 'unsettledOnly' | 'settledOnly' | null) {
+    let write = db.from('leads').update(patch).eq('id', leadId);
+    if (guard === 'unsettledOnly') write = write.is('settled_date', null);
+    if (guard === 'settledOnly') write = write.not('settled_date', 'is', null);
+    const { data, error } = await write.select('id');
     if (error) throw error;
     if (!data?.length) throw new Error('NOT_CHANGED');
+  },
+  /** Moves a deal to Settled with its settled date: the deal's own settle write (settlementTransition). */
+  async markSettled(leadId: string, date: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) throw new Error('Choose a date');
+    await this.updateDeal(leadId, settlementTransition('wip_status', 'settled', date), 'unsettledOnly');
+  },
+  /** Moves a deal that has not settled to another stage of the deal's own stage list. Settled is never set here: it needs its date. */
+  async setStage(leadId: string, stage: string) {
+    if (!stage || stage === 'settled') throw new Error('Choose a stage');
+    await this.updateDeal(leadId, settlementTransition('wip_status', stage), 'unsettledOnly');
+  },
+  /** Corrects the date a settled deal settled on. */
+  async setSettledDate(leadId: string, date: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) throw new Error('Choose a date');
+    await this.updateDeal(leadId, { settled_date: date }, 'settledOnly');
+  },
+  /** Changes the deal's loan amount. */
+  async setAmount(leadId: string, amount: number) {
+    if (!(amount > 0)) throw new Error('Enter an amount above $0');
+    await this.updateDeal(leadId, { loan_amount: amount }, null);
+  },
+  /** Moves a deal that has not settled to Lost, as choosing Lost on the deal does: the Lost status, with its processing stage cleared. */
+  async markLost(leadId: string, lostStatus: string) {
+    if (!lostStatus) throw new Error('No Lost status');
+    await this.updateDeal(leadId, { status: lostStatus, wip_status: null }, 'unsettledOnly');
+  },
+  /** Takes a settled deal back to another stage: one database action clears the settled date, un-settles its settlement row and records the timeline. */
+  async reopen(leadId: string, stage: string) {
+    const { error } = await db.rpc('settlement_reopen_deal', { _lead_id: leadId, _stage: stage });
+    if (error) throw error;
   },
   /** Saves one calendar quarter's target for a brokerage: changes the existing one, or adds it. `startMonth` is the quarter's first month. */
   async saveQuarterTarget(brokerId: string, year: number, startMonth: number, amount: number) {

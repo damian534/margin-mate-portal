@@ -5148,6 +5148,10 @@ export type Database = {
         Returns: undefined
       }
       scenario_lead_id: { Args: { _inputs: Json }; Returns: string }
+      settlement_reopen_deal: {
+        Args: { _lead_id: string; _stage: string }
+        Returns: Json
+      }
       settlement_set_projected_date: {
         Args: { _lead_id: string; _new_date: string; _settlement_id: string }
         Returns: Json

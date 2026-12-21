@@ -1,4 +1,7 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { toast } from 'sonner';
+import { useAuth } from '@/hooks/useAuth';
+import { AmountEdit, ConfirmChange, QuickNote, QuickTask, SettledDate, StageControl, type Dirty } from '@/components/settlements/PanelEdits';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, CheckCircle2, LocateFixed, Mail, Phone, X } from 'lucide-react';
@@ -14,7 +17,7 @@ import { StatusChip } from '@/components/settlements/TopPanels';
 import { FactFindStateBadge, useDealFactFindStates } from '@/components/standalone-fact-find/DealFactFindBadge';
 import { SendClientEmailButton } from '@/components/ConnectEmailComposer';
 import { money, shortDate, todayIso, type WbRow } from '@/lib/whiteboard';
-import { DEAL_PARAM, NOTES_SHOWN, ROW_PARAM, docSummary, fullDealPath, isPlainClick, loadDealPanel, noteWhen, panelRow, panelTarget, plainNote, taskSummary, type DealPanelData } from '@/lib/dealPanel';
+import { DEAL_PARAM, NOTES_SHOWN, ROW_PARAM, docSummary, fullDealPath, isPlainClick, loadDealPanel, noteWhen, panelRow, panelTarget, panelWrites, plainNote, taskSummary, type DealPanelData } from '@/lib/dealPanel';
 
 type Patch = Record<string, string | null>;
 /** Opens and closes the deal panel through the page address, leaving every other setting (tab, period, filters, search) as it is. */
@@ -45,7 +48,10 @@ function Facts({ items }: { items: [string, ReactNode][] }) {
 const Quiet = ({ children }: { children: ReactNode }) => <p className={FF.meta}>{children}</p>;
 
 /** What only the deal itself knows: its splits, contact details, fact find, documents, tasks and timeline. */
-function DealSections({ row, data, today, sample }: { row: WbRow; data: DealPanelData; today: string; sample: boolean }) {
+interface QuickActions { note: (text: string) => Promise<string | null>; task: (title: string, due: string | null) => Promise<string | null>; complete: (taskId: string) => Promise<string | null>; onDirty: Dirty }
+function DealSections({ row, data, today, sample, actions }: { row: WbRow; data: DealPanelData; today: string; sample: boolean; actions: QuickActions }) {
+  const [finishing, setFinishing] = useState<string | null>(null);
+  const finish = async (taskId: string) => { if (finishing) return; setFinishing(taskId); const failed = await actions.complete(taskId); setFinishing(null); if (failed) toast.error(failed); };
   const factFind = useDealFactFindStates()?.get(row.leadId || '');
   const lead = data.lead; const docs = docSummary(data.docs); const tasks = taskSummary(data.tasks, today);
   if (!lead) return <p className={FF.empty} data-testid="deal-missing">This deal could not be read. Use “Open full deal” to see it.</p>;
@@ -72,10 +78,12 @@ function DealSections({ row, data, today, sample }: { row: WbRow; data: DealPane
         : <Quiet>No documents have been requested on this deal.</Quiet>}
     </Card>
     <Card title="Open tasks" testId="panel-tasks" aside={<span className={FF.count}>{tasks.open.length}</span>}>
-      {tasks.open.length ? <ul className="divide-y divide-border text-sm">{tasks.open.map(t => <li key={t.id} data-testid="panel-task" className="flex flex-wrap items-center justify-between gap-2 py-1.5"><span className="min-w-0 break-words">{t.title}</span><span className="shrink-0 text-xs tabular-nums">{t.overdue && <span className={`${FF.chip} ${FF.red} mr-1.5`}>Overdue</span>}{t.day ? shortDate(t.day) : 'No due date'}</span></li>)}</ul> : <Quiet>No open tasks.</Quiet>}
+      {tasks.open.length ? <ul className="divide-y divide-border text-sm">{tasks.open.map(t => <li key={t.id} data-testid="panel-task" className="flex flex-wrap items-center justify-between gap-2 py-1.5"><span className="min-w-0 break-words">{t.title}</span><span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums">{t.overdue && <span className={`${FF.chip} ${FF.red} mr-1.5`}>Overdue</span>}{t.day ? shortDate(t.day) : 'No due date'}<Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={!!finishing} data-testid="task-done" aria-label={`Mark the task “${t.title}” as done`} onClick={() => void finish(t.id)}>{finishing === t.id ? 'Saving…' : 'Done'}</Button></span></li>)}</ul> : <Quiet>No open tasks.</Quiet>}
+      <QuickTask onAdd={actions.task} onDirty={actions.onDirty} />
       {tasks.done > 0 && <Quiet>{tasks.done} completed {tasks.done === 1 ? 'task is' : 'tasks are'} on the full deal.</Quiet>}
     </Card>
     <Card title="Recent timeline" testId="panel-timeline">
+      <QuickNote onAdd={actions.note} onDirty={actions.onDirty} />
       {data.notes.length ? <ol className="space-y-2.5">{data.notes.map(n => <li key={n.id} data-testid="panel-note" className="border-l-2 border-border pl-3"><p className="text-[11px] text-muted-foreground">{noteWhen(n.created_at)}{n.author_id && data.authors[n.author_id] ? ` · ${data.authors[n.author_id]}` : ''}</p><p className="whitespace-pre-wrap break-words text-sm line-clamp-6">{plainNote(n.content)}</p></li>)}</ol> : <Quiet>Nothing on the timeline yet.</Quiet>}
       {data.notes.length >= NOTES_SHOWN && <Quiet>Showing the latest {NOTES_SHOWN}. The whole timeline is on the full deal.</Quiet>}
     </Card>
@@ -84,10 +92,14 @@ function DealSections({ row, data, today, sample }: { row: WbRow; data: DealPane
 
 /**
  * The deal beside Settlements: a right-hand panel over the page, opened from any loan's name. Settlements itself stays as it
- * was underneath. The projected date is changed through the same save as the grid, and a deal can be marked settled (the deal's own settle write); everything else here is read-only.
+ * was underneath. From here a deal's stage, projected and settled dates and loan amount are changed, it is marked settled or Lost or taken back out of Settled, and notes and tasks are added — each a save to the deal itself. Lender, broker and the rest are read-only.
  */
 export function DealPanel({ api, today = todayIso(), load = loadDealPanel }: { api?: typeof whiteboardApi; today?: string; load?: typeof loadDealPanel }) {
   const wb = useWhiteboard(api, today);
+  const { user } = useAuth();
+  const [dirty, setDirty] = useState<Record<string, boolean>>({});
+  const [losing, setLosing] = useState(false);
+  const onDirty: Dirty = (key, value) => setDirty(prev => prev[key] === value ? prev : { ...prev, [key]: value });
   const panel = useDealPanel();
   const wanted = panel.params.get(DEAL_PARAM) || panel.params.get(ROW_PARAM);
   const row = panelRow(wb.rows, panel.params);
@@ -95,8 +107,18 @@ export function DealPanel({ api, today = todayIso(), load = loadDealPanel }: { a
   const live = !!leadId && !wb.isPreviewMode;
   // Re-read when the date moves, so the timeline entry the change wrote shows at once.
   const deal = useQuery({ queryKey: ['deal-panel', leadId, row?.date, row?.status], enabled: live, staleTime: 15_000, queryFn: () => load(leadId!) });
+  /** A quick note or task: saved, then the deal is re-read so it shows at once. */
+  const quick = async (work: () => Promise<void>, done: string, failed: string) => { try { await work(); await deal.refetch(); toast.success(done); return null; } catch (cause) { console.error(cause); return failed; } };
+  const actions: QuickActions = {
+    onDirty,
+    note: text => !user || !leadId ? Promise.resolve('Sign in to add a note.') : quick(() => panelWrites.addNote(leadId, text, user.id), 'Note added to the deal’s timeline', 'The note was not saved. Your text is still here — please try again.'),
+    task: (title, due) => !user || !leadId ? Promise.resolve('Sign in to add a task.') : quick(() => panelWrites.addTask(leadId, title, due, user.id), 'Task added to the deal', 'The task was not saved. Your text is still here — please try again.'),
+    complete: taskId => quick(() => panelWrites.completeTask(taskId), 'Task marked done', 'The task could not be marked done. Please try again.'),
+  };
+  const unsaved = Object.values(dirty).some(Boolean);
+  const amountLocked = !row?.leadId ? null : wb.isPreviewMode ? null : !deal.data ? 'Loading…' : deal.data.splits.length ? 'Set by its loan splits — change it on the full deal.' : null;
   const showInGrid = () => row && panel.patch({ [DEAL_PARAM]: null, [ROW_PARAM]: null, view: null, p: null, d: row.date, f: null, q: null, hl: row.id });
-  return <Sheet open={!!wanted && !wb.isLoading} onOpenChange={open => { if (!open) panel.close(); }}>
+  return <Sheet open={!!wanted && !wb.isLoading} onOpenChange={open => { if (open) return; if (unsaved && !window.confirm('You have unsaved changes in this panel. Close it and discard them?')) return; setDirty({}); panel.close(); }}>
     <SheetPortal>
       <SheetOverlay className="bg-black/40" data-testid="deal-panel-backdrop" />
       <SheetPrimitive.Content data-testid="deal-panel" aria-describedby="deal-panel-about"
@@ -118,19 +140,22 @@ export function DealPanel({ api, today = todayIso(), load = loadDealPanel }: { a
             {!row.leadId && <p className="rounded-md border border-warning/50 bg-warning/15 px-3 py-2 text-sm" role="note" data-testid="no-linked-deal">No linked deal. This settlement was entered by hand, so there is no deal file, timeline or client record behind it. To correct its details, use the pencil beside its name in the Whiteboard grid.</p>}
             <Card title="Settlement" testId="panel-settlement" aside={<Button variant="ghost" size="sm" className="h-8 gap-1 text-xs" data-testid="panel-show-in-grid" onClick={showInGrid}><LocateFixed className="h-3.5 w-3.5" aria-hidden />Show in the grid</Button>}>
               <Facts items={[
-                [row.status === 'settled' ? 'Settled on' : 'Projected settlement date', <span key="d" data-testid="panel-date"><ProjectedDate row={row} onChange={wb.changeDate} /></span>],
-                ['Stage', row.leadId ? row.stage : 'No deal'], ['Broker', row.broker], ['Lending assistant', row.assistant], ['Lead source', row.source], ['Referrer / contact', row.contact],
+                [row.status === 'settled' ? 'Settled on' : 'Projected settlement date', <span key="d" data-testid="panel-date">{row.status === 'settled' && row.leadId ? <SettledDate row={row} onSave={wb.changeDeal} /> : <ProjectedDate row={row} onChange={wb.changeDate} />}</span>],
+                ['Stage', row.leadId ? <StageControl key="s" row={row} stages={wb.stages} onSave={wb.changeDeal} onSettle={wb.markSettled} /> : 'No deal'],
+                ...(row.leadId ? [['Loan amount', <AmountEdit key="a" row={row} locked={amountLocked} onSave={wb.changeDeal} onDirty={onDirty} />]] as [string, ReactNode][] : []), ['Broker', row.broker], ['Lending assistant', row.assistant], ['Lead source', row.source], ['Referrer / contact', row.contact],
                 ...(row.leadId ? [] : [['Lender', row.lender], ['Application type', row.applicationType], ['Security address', row.address]] as [string, ReactNode][]),
               ]} />
               {row.status !== 'settled' && <Quiet>{row.leadId ? 'Changing the date here updates the deal’s estimated settlement date, its settlement record and every Settlements total, and is recorded on the deal’s timeline.' : 'Changing the date here updates this settlement record and every Settlements total.'}</Quiet>}
               {row.status === 'settled' && <p className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-semibold ${FF.green}`} data-testid="panel-settled-state"><CheckCircle2 className="h-4 w-4" aria-hidden />Settled on {shortDate(row.date)}</p>}
-              {row.status === 'settled' && <Quiet>A settled loan’s date is its actual settlement date and is not changed from Settlements. To take a loan back out of Settled, open the full deal.</Quiet>}
-              {row.status !== 'settled' && row.leadId && <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border pt-3" data-testid="panel-mark-settled"><MarkSettled row={row} onConfirm={wb.markSettled} /><p className={`${FF.meta} min-w-0 flex-1`}>Has this loan settled? Mark it here — you confirm the settled date first.</p></div>}
+              {row.status === 'settled' && <Quiet>{row.leadId ? 'Use Change to correct the settled date. To take this loan back out of Settled, choose another stage — you confirm first.' : 'A settled loan’s date is its actual settlement date.'}</Quiet>}
+              {row.status !== 'settled' && row.leadId && <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border pt-3" data-testid="panel-mark-settled"><MarkSettled row={row} onConfirm={wb.markSettled} /><Button type="button" variant="outline" className="h-10" data-testid="mark-lost" onClick={() => setLosing(true)}>Mark lost</Button><p className={`${FF.meta} min-w-0 flex-1`}>Both ask you to confirm first.</p></div>}
+              {losing && <ConfirmChange row={row} testId="lost-dialog" title={`Move ${row.name} to Lost?`} confirmLabel="Confirm — move to Lost" onClose={() => setLosing(false)} onConfirm={() => wb.changeDeal(row, { kind: 'lost' })}
+                about="The deal moves to Lost, the same as choosing Lost on the deal, and leaves Settlements and its totals. Nothing is deleted or emailed, and it can be moved back from the deal. A deal has no lost reason or lost date field, so none is asked." />}
             </Card>
             {row.leadId && (wb.isPreviewMode ? <p className={FF.empty} data-testid="deal-panel-sample">Sample mode: this is a made-up deal, so its contact details, tasks and timeline are not shown.</p>
               : deal.isLoading ? <p className="py-8 text-center text-sm text-muted-foreground" data-testid="deal-panel-loading">Loading the deal…</p>
               : deal.error || !deal.data ? <div className={`${FF.card} text-sm`} role="alert" data-testid="deal-panel-error"><p className="font-semibold">The deal’s details couldn’t be loaded.</p><Button variant="outline" size="sm" className="mt-2" onClick={() => void deal.refetch()}>Try again</Button></div>
-              : <DealSections row={row} data={deal.data} today={today} sample={wb.isPreviewMode} />)}
+              : <DealSections row={row} data={deal.data} today={today} sample={wb.isPreviewMode} actions={actions} />)}
           </>}
         </div>
       </SheetPrimitive.Content>

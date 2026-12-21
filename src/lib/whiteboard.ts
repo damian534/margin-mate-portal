@@ -75,7 +75,8 @@ export interface WbSettlement {
 }
 export interface WbLead { id: string; status: string | null; wip_status: string | null; source: string | null; loan_purpose: string | null; assigned_to: string | null; referral_partner_id: string | null; referred_by_contact_id: string | null; settled_date: string | null }
 export interface WbSplit { lead_id: string; lender: string | null; security_address: string | null }
-export interface WbLookups { leads: Record<string, WbLead>; splits: WbSplit[]; people: Record<string, string>; contacts: Record<string, string>; shelved?: (lead: WbLead) => 'lost' | 'parked' | null; stageLabel?: (lead: WbLead) => string | null }
+export interface WbLookups { leads: Record<string, WbLead>; splits: WbSplit[]; people: Record<string, string>; contacts: Record<string, string>; shelved?: (lead: WbLead) => 'lost' | 'parked' | null; stageLabel?: (lead: WbLead) => string | null; /** The deal's own stage list, in board order. */ stages?: WbStage[]; /** The deal status that means Lost. */ lostStatus?: string | null }
+export interface WbStage { name: string; label: string }
 export interface WbRow {
   id: string; leadId: string | null; name: string; date: string; status: WbStatus; amount: number; pendingApproval: number | null;
   lender: string | null; applicationType: string | null; source: string | null; contact: string | null; address: string | null; broker: string | null; assistant: string | null;
@@ -363,9 +364,9 @@ export function sampleWhiteboard(today: string) {
     { ...row(10, 'Other Broker', 2, 'booked', 300_000, 'CBA', 'Purchase', 'google', '1 Elsewhere St'), broker_id: 'sample-other-broker' },
   ];
   const STAGES: Record<string, string> = { 'sample-lead-st-3': 'lodged', 'sample-lead-st-4': 'conditional_approval', 'sample-lead-st-7': 'settled', 'sample-lead-st-8': 'settled' };
-  const LABELS: Record<string, string> = { lodged: 'Lodged', conditional_approval: 'Conditional Approval', settled: 'Settled' };
+  const LABELS: Record<string, string> = { lodged: 'Lodged', conditional_approval: 'Conditional Approval', pending_settlement: 'Pending Settlement', settled: 'Settled' };
   const leads: Record<string, WbLead> = Object.fromEntries(Object.entries(STAGES).map(([id, stage]) => [id, { id, status: 'in_progress', wip_status: stage, source: 'client_referral', loan_purpose: stage === 'settled' ? 'Purchase — owner occupied' : null, assigned_to: 'sample-assistant', referral_partner_id: null, referred_by_contact_id: null, settled_date: null }]));
-  return { settlements, lookups: { leads, splits: [], stageLabel: (lead: WbLead) => LABELS[lead.wip_status || ''] ?? null, people: { [SAMPLE_BROKER_ID]: 'Damian Medici', 'sample-assistant': 'Casey Assistant (Sample)' }, contacts: {} } as WbLookups, targets: withQuarterTarget([], thisQuarter, 6_000_000) };
+  return { settlements, lookups: { leads, splits: [], stageLabel: (lead: WbLead) => LABELS[lead.wip_status || ''] ?? null, stages: Object.entries(LABELS).map(([name, label]) => ({ name, label })), lostStatus: 'lost', people: { [SAMPLE_BROKER_ID]: 'Damian Medici', 'sample-assistant': 'Casey Assistant (Sample)' }, contacts: {} } as WbLookups, targets: withQuarterTarget([], thisQuarter, 6_000_000) };
 }
 
 /** A settled date is a real calendar date that is not after today. */
@@ -381,4 +382,37 @@ export function withSettled<T extends { settlements: WbSettlement[]; lookups: Wb
     settlements: data.settlements.map(s => s.lead_id === leadId ? { ...s, virtual: false, status: 'settled', settlement_date: date } : s),
     lookups: { ...data.lookups, leads: lead ? { ...data.lookups.leads, [leadId]: { ...lead, wip_status: 'settled', settled_date: date } } : data.lookups.leads },
   };
+}
+
+/** A loan amount is a whole-dollar figure above $0. */
+export const amountProblem = (amount: number) => !Number.isFinite(amount) || amount <= 0 ? 'Enter a loan amount above $0.' : amount > 1_000_000_000 ? 'That amount is too large — check the figure.' : null;
+/** A change to a deal made from the Settlements side panel. Each is one save to the deal itself. */
+export type DealChange =
+  | { kind: 'stage'; stage: string; label: string }
+  | { kind: 'settledDate'; date: string; today: string }
+  | { kind: 'amount'; amount: number }
+  | { kind: 'lost' }
+  | { kind: 'reopen'; stage: string; label: string };
+/** Why a change is not allowed, or null. Stage and dates stay consistent: Settled always goes through its date step, and only a settled deal is reopened. */
+export function dealChangeProblem(row: Pick<WbRow, 'status' | 'leadId'>, change: DealChange): string | null {
+  const settled = row.status === 'settled';
+  if (!row.leadId) return 'This settlement has no deal behind it.';
+  if (change.kind === 'stage') return settled ? 'This loan is settled. Taking it out of Settled is confirmed first.' : change.stage === 'settled' ? 'Settled needs a settled date — use Mark settled.' : null;
+  if (change.kind === 'settledDate') return !settled ? 'This loan has not settled — use Mark settled.' : settledDateProblem(change.date, change.today);
+  if (change.kind === 'amount') return amountProblem(change.amount);
+  if (change.kind === 'lost') return settled ? 'A settled loan is not marked Lost. Take it out of Settled first.' : null;
+  return !settled ? 'This loan is not settled, so there is nothing to reopen.' : change.stage === 'settled' ? 'Choose the stage to move this deal back to.' : null;
+}
+/** What Settlements shows once a change to a deal has saved, so every row, total, month and quarter agrees at once. */
+export function applyDealChange<T extends { settlements: WbSettlement[]; lookups: WbLookups }>(data: T, leadId: string, change: DealChange): T {
+  const current = data.lookups.leads[leadId];
+  const patch = (lead: Partial<WbLead>, row: Partial<WbSettlement>): T => ({
+    ...data, settlements: data.settlements.map(s => s.lead_id === leadId ? { ...s, ...row } : s),
+    lookups: { ...data.lookups, leads: current ? { ...data.lookups.leads, [leadId]: { ...current, ...lead } } : data.lookups.leads },
+  });
+  if (change.kind === 'stage') return patch({ wip_status: change.stage }, {});
+  if (change.kind === 'settledDate') return patch({ settled_date: change.date }, { settlement_date: change.date });
+  if (change.kind === 'amount') return patch({}, { loan_amount: change.amount });
+  if (change.kind === 'lost') return patch({ status: data.lookups.lostStatus || 'lost', wip_status: null }, {});
+  return patch({ wip_status: change.stage, settled_date: null }, { status: 'booked' });
 }

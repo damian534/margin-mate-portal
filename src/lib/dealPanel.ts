@@ -64,3 +64,20 @@ export async function loadDealPanel(leadId: string): Promise<DealPanelData> {
     coApplicants: coIds.map(id => { const c = names.find(x => x.id === id); return c ? `${c.first_name || ''} ${c.last_name || ''}`.trim() : ''; }).filter(Boolean),
   };
 }
+
+/** The quick updates the panel makes beside the deal: an ordinary note and ordinary tasks on that deal, under the signed-in user's own access. */
+export const panelWrites = {
+  async addNote(leadId: string, content: string, userId: string) {
+    const { error } = await db.from('notes').insert({ lead_id: leadId, content, author_id: userId });
+    if (error) throw error;
+  },
+  async addTask(leadId: string, title: string, due: string | null, userId: string) {
+    const { error } = await db.from('tasks').insert({ lead_id: leadId, title, due_date: due ? new Date(`${due}T09:00:00`).toISOString() : null, created_by: userId, assigned_to: userId });
+    if (error) throw error;
+  },
+  async completeTask(taskId: string) {
+    const { data, error } = await db.from('tasks').update({ completed: true, completed_at: new Date().toISOString() }).eq('id', taskId).eq('completed', false).select('id');
+    if (error) throw error;
+    if (!data?.length) throw new Error('This task could not be completed');
+  },
+};
