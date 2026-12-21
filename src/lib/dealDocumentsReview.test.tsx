@@ -6,7 +6,7 @@ import { sampleFactFinds } from './factFindSamples';
 import { DealDocumentChecklist } from '@/components/standalone-fact-find/DealDocumentChecklist';
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), find: null as unknown, readError: null as unknown, invoke: vi.fn() }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: mocks.find, error: mocks.readError }) }) }) }), rpc: (...args: unknown[]) => mocks.rpc(...args), functions: { invoke: mocks.invoke } } }));
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 const show = (sample = false, onSaved = vi.fn()) => render(<QueryClientProvider client={new QueryClient()}><DealDocumentChecklist leadId={sample ? 'sample-lead-ob-6' : 'TEST-deal'} isPreviewMode={sample} onSaved={onSaved} /></QueryClientProvider>);
 afterEach(() => { cleanup(); vi.clearAllMocks(); mocks.readError = null; });
 async function selectExtra() {
@@ -54,5 +54,59 @@ describe('shared Documents review manual checklist', () => {
     const onSaved = vi.fn(); show(false, onSaved); const dialog = await selectExtra();
     fireEvent.click(within(dialog).getByTestId('confirm-request'));
     await waitFor(() => expect(mocks.rpc).toHaveBeenCalledTimes(1)); expect(onSaved).not.toHaveBeenCalled(); expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+});
+describe('requesting before the fact find is completed — the same Documents review section', () => {
+  const email = () => mocks.invoke.mockImplementation(async (_name: string, { body }: { body: { action: string } }) => ({ error: null, data: body.action === 'prepare' ? { ok: true, from: 'TEST Staff <test@margin.com.au>', reply_to: 'test@margin.com.au', client_email: 'test-dummy@example.com', client_first_name: 'Test', broker_name: 'TEST Staff', link_available: true } : { ok: true, sent: true, logged: true, link_included: true } }));
+  const sends = () => mocks.invoke.mock.calls.filter(call => (call[1] as { body: { action: string } }).body.action === 'send');
+  async function tick() {
+    const panel = await screen.findByTestId('request-panel');
+    const button = within(panel).getByTestId('request-documents'); expect(button).not.toBeDisabled();
+    expect(within(panel).getByTestId('request-before-completion')).toBeTruthy();
+    fireEvent.click(button);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByTestId('request-total').textContent).toContain('0 documents'); // nothing ticked for staff
+    return dialog;
+  }
+  it('offers the request with an incomplete fact find, explains an empty selection, and Save only never emails', async () => {
+    mocks.find = sampleFactFinds()[0]; mocks.rpc.mockResolvedValue({ data: { changed: true, first: true, stage_moved: false, deal_moved: false }, error: null }); email(); show(false);
+    const dialog = await tick();
+    fireEvent.click(within(dialog).getByTestId('review-request'));
+    expect(within(dialog).getByTestId('request-problem').textContent).toContain('Tick at least one document');
+    fireEvent.click(within(dialog).getByTestId('preset-basic'));
+    fireEvent.click(within(dialog).getByTestId('confirm-request'));
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledTimes(1));
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+  it('needs the preview and Confirm send before anything is saved or sent; closing the preview returns to the selection unchanged', async () => {
+    mocks.find = sampleFactFinds()[0]; mocks.rpc.mockResolvedValue({ data: { changed: true, first: true }, error: null }); email(); show(false);
+    const dialog = await tick();
+    fireEvent.click(within(dialog).getByTestId('preset-basic'));
+    fireEvent.click(within(dialog).getByTestId('review-request'));
+    const composer = await screen.findByTestId('email-composer');
+    await waitFor(() => expect(within(composer).getByLabelText('To')).toHaveValue('test-dummy@example.com'));
+    expect(composer.textContent).toContain('Documents in this request'); expect(composer.textContent).toContain('Medicare card');
+    fireEvent.click(within(composer).getByRole('button', { name: /^Cancel$/ }));
+    const back = await screen.findByTestId('request-dialog');
+    expect(within(back).getByTestId('request-total').textContent).not.toContain('0 documents'); // selection kept for editing
+    expect(mocks.rpc).not.toHaveBeenCalled(); expect(sends()).toHaveLength(0);
+    fireEvent.click(within(back).getByRole('button', { name: /^Cancel$/ }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(mocks.rpc).not.toHaveBeenCalled(); expect(sends()).toHaveLength(0);
+  });
+  it('Confirm send saves the request first and then sends exactly one email; a failed save sends nothing', async () => {
+    mocks.find = sampleFactFinds()[0]; mocks.rpc.mockResolvedValueOnce({ error: { code: '42501' }, data: null }).mockResolvedValue({ data: { changed: true, first: true }, error: null }); email(); show(false);
+    const dialog = await tick();
+    fireEvent.click(within(dialog).getByTestId('preset-basic')); fireEvent.click(within(dialog).getByTestId('review-request'));
+    const composer = await screen.findByTestId('email-composer');
+    fireEvent.click(await within(composer).findByTestId('review-send'));
+    expect((await within(composer).findByTestId('confirm-to')).textContent).toBe('test-dummy@example.com');
+    expect(mocks.rpc).not.toHaveBeenCalled(); expect(sends()).toHaveLength(0);
+    fireEvent.click(within(composer).getByTestId('confirm-send'));
+    expect((await within(composer).findByTestId('send-failure')).textContent).toContain('no email was sent'); expect(sends()).toHaveLength(0);
+    fireEvent.click(within(composer).getByTestId('confirm-send'));
+    await waitFor(() => expect(sends()).toHaveLength(1));
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
+    expect((sends()[0][1] as { body: { kind: string; to: string } }).body).toMatchObject({ kind: 'document_request', to: 'test-dummy@example.com', fact_find_id: 'sample-1' });
   });
 });

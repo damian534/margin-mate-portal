@@ -30,7 +30,7 @@ describe('email composer', () => {
     expect(screen.getByTestId('confirm-to').textContent).toBe('alex.sample@example.com');
     expect(api.send).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('confirm-send'));
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false, true));
     expect(api.prepare).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled();
     expect(toasts.success.mock.calls[0][0]).toMatch(/Sample mode — no email was sent/);
   });
@@ -50,7 +50,7 @@ describe('email composer', () => {
     fireEvent.click(screen.getByText('Back to edit'));
     expect(body().value).toBe('Edited message without a link');
     fireEvent.click(screen.getByTestId('review-send')); fireEvent.click(screen.getByTestId('confirm-send'));
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false, true));
     expect(api.send).toHaveBeenCalledTimes(2);
     expect(api.send.mock.calls[1][1]).toMatchObject({ kind: 'document_request', to: 'other@example.com', body: 'Edited message without a link' });
     expect(toasts.success.mock.calls[0][0]).toBe('Email sent to other@example.com');

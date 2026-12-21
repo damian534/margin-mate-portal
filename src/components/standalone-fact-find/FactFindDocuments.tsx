@@ -13,14 +13,14 @@ import { FactFindSummary } from './FactFindSummary';
 
 export const EMPTY_DOCS: DocState = { purpose: null, id_type: null, uploads: [] };
 const MAX_FILE_BYTES = 20 * 1024 * 1024; // same limit as the client portal
-type Props = { demo: boolean; token?: string; answers: FactFindAnswers; signed: { name: string | null; at: string }; business: string; initial: DocState; team: FactFindTeamMember[]; onPartnerLink?: () => Promise<string>; onDemoChange: (docs: DocState) => void; onRestartDemo: () => void };
+type Props = { demo: boolean; token?: string; answers: FactFindAnswers; /** Null while the fact find is not submitted yet: the broker asked for documents early. */ signed: { name: string | null; at: string } | null; /** Returns to the unfinished fact find. */ onBack?: () => void; business: string; initial: DocState; team: FactFindTeamMember[]; onPartnerLink?: () => Promise<string>; onDemoChange: (docs: DocState) => void; onRestartDemo: () => void };
 
 /**
  * What a client sees once their fact find is submitted: a confirmation that it is complete and with the broker.
  * Documents are not part of the fact find — nothing is asked for here until the broker sends a request after review;
  * only then does this page list the requested items. Records completed before that change keep their own checklist.
  */
-export function FactFindDocuments({ demo, token, answers, signed, business, initial, team, onPartnerLink, onDemoChange, onRestartDemo }: Props) {
+export function FactFindDocuments({ demo, token, answers, signed, onBack, business, initial, team, onPartnerLink, onDemoChange, onRestartDemo }: Props) {
   const [partnerLink, setPartnerLink] = useState('');
   const [docs, setDocs] = useState<DocState>(initial);
   // A purpose question and an ID step belong only to the earlier automatic checklist; the broker-request flow goes straight to the list.
@@ -85,12 +85,13 @@ export function FactFindDocuments({ demo, token, answers, signed, business, init
 
   return <main className="ff-paper min-h-dvh font-[Poppins,sans-serif] pb-16">
     <section className="max-w-xl mx-auto px-6 pt-6 space-y-8">
-      <Pipeline stages={JOURNEY} current={JOURNEY.length} label="Your progress" />
-      <div className="flex items-start gap-3 rounded-xl bg-success/5 border border-success/20 p-4 text-sm" data-testid="signed-confirmation">
+      {!signed && <div className="rounded-xl border border-border bg-card p-4 space-y-3 text-sm" data-testid="documents-before-submit"><p className="font-medium">{business} has asked for some documents.</p><p className="text-muted-foreground">You can add them now. Your fact find isn’t finished yet — you can go back to it any time, and everything you’ve entered is saved.</p>{onBack && <Button className="h-12 w-full text-base" data-testid="back-to-fact-find" onClick={onBack}>Continue your fact find</Button>}</div>}
+      {signed && <Pipeline stages={JOURNEY} current={JOURNEY.length} label="Your progress" />}
+      {signed && <div className="flex items-start gap-3 rounded-xl bg-success/5 border border-success/20 p-4 text-sm" data-testid="signed-confirmation">
         <span className="bg-success/10 text-success p-1.5 rounded-full shrink-0"><Check className="w-4 h-4" /></span>
         <div className="min-w-0"><p className="font-medium">{team.length > 1 ? 'Your part is complete' : 'Fact find completed'} and sent to {business}.</p><p className="text-muted-foreground break-words">{signed.name ? `Signed by ${signed.name}` : 'Submitted'} · {new Date(signed.at).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })} · answers locked</p></div>
-      </div>
-      <TeamStatus team={team} />
+      </div>}
+      {signed && <TeamStatus team={team} />}
       {onPartnerLink && <div className="space-y-2"><Button variant="outline" className="h-12" onClick={() => void onPartnerLink().then(async url => { setPartnerLink(url); try { await navigator.clipboard.writeText(url); } catch { /* shown below to copy by hand */ } }).catch(e => { setError((e as Error).message); setErrorAt(''); })}>Copy your co-applicant’s link</Button>{partnerLink && <p className="text-xs text-muted-foreground break-all" data-testid="partner-link">{partnerLink}{demo && <> · <a className="underline" href="/fact-find/preview-partner">Open their test link</a></>}</p>}</div>}
       {demo && <p className="text-xs text-warning border-l-2 border-warning pl-3">Test preview · uploads are simulated. No file leaves this device and nothing is saved to a client.</p>}
 

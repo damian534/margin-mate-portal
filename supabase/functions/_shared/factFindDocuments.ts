@@ -268,7 +268,7 @@ export type ChecklistKeys = Record<number, string[]>;
 export function dealChecklistKeys(purpose: string | null | undefined, applicants: { display_order: number; signed_at?: string | null; doc_id_type?: string | null; doc_mode?: string | null; doc_request?: DocRequest | null; answers?: unknown }[]): ChecklistKeys {
   const keys: ChecklistKeys = {};
   for (const person of applicants) {
-    const items = person.signed_at ? checklistFor({ purpose, idType: person.doc_id_type, answers: person.answers as Answers, mode: person.doc_mode, request: person.doc_request }) : null;
+    const items = person.signed_at || hasRequest(person.doc_request) ? checklistFor({ purpose, idType: person.doc_id_type, answers: person.answers as Answers, mode: person.doc_mode, request: person.doc_request }) : null;
     if (items) keys[person.display_order] = items.filter(i => !i.placeholder).map(i => i.key);
   }
   return keys;

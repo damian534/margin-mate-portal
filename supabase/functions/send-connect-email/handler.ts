@@ -62,9 +62,11 @@ export async function handleConnectEmail(raw: unknown, deps: Deps): Promise<Repl
     try { link = await deps.mintLink(context.link, attemptId); }
     catch { return reply(500, { error: 'The client’s secure link could not be prepared, so the email was not sent. Please try again.', sent: false }); }
   }
+  // A document request opens the client's page on their documents, even when their fact find is not finished yet.
+  const url = link ? (kind === 'document_request' ? `${link.url}#documents` : link.url) : null;
   const result = await deps.send({
     from: sender.from, replyTo: sender.replyTo, to, subject,
-    html: renderEmailHtml(body, kind, link?.url ?? null), text: renderEmailText(body, kind, link?.url ?? null),
+    html: renderEmailHtml(body, kind, url), text: renderEmailText(body, kind, url),
     idempotencyKey: `connect-email-${attemptId}`,
   });
   if (result.ok === false) {

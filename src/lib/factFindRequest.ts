@@ -40,11 +40,12 @@ export function requestOptions(applicant: FactFindApplicantRow, purpose?: string
 }
 /**
  * What is ticked when the flow opens: the saved request, or for a record still on the automatic checklist exactly
- * that checklist (so reopening changes nothing), or for a first request just the ID. Held items are always included.
+ * that checklist (so reopening changes nothing), or for a first request just the ID. An applicant who has not
+ * completed their fact find starts with nothing ticked: staff choose every item. Held items are always included.
  */
 export function startingSelection(applicant: FactFindApplicantRow, purpose?: string | null): Selection {
   const custom = (applicant.doc_request?.custom ?? []).filter(entry => isCustomKey(entry.key));
-  const base = hasRequest(applicant.doc_request) ? applicant.doc_request.items ?? [] : applicant.doc_mode === 'manual' ? [PHOTO_ID, 'medicare'] : fullPreset(applicant, purpose);
+  const base = hasRequest(applicant.doc_request) ? applicant.doc_request.items ?? [] : applicant.doc_mode === 'manual' ? [PHOTO_ID, 'medicare'] : !applicant.signed_at ? [] : fullPreset(applicant, purpose);
   return normalise(applicant, { items: base, custom, years: applicant.doc_request?.years ?? undefined }, purpose);
 }
 /** Keeps only known keys, in checklist order, drops unticked extra items and always keeps held items. */
@@ -61,8 +62,10 @@ export function requestDiff(before: string[], after: string[]) {
   return { added: after.filter(key => !before.includes(key)), removed: before.filter(key => !after.includes(key)) };
 }
 const savedItems = (applicant: FactFindApplicantRow) => hasRequest(applicant.doc_request) ? applicant.doc_request.items ?? [] : [];
-/** Applicants who have completed their fact find, in order: only they can be asked for documents. */
-export const requestable = (find: FactFindRow) => [...find.fact_find_applicants].filter(applicant => !!applicant.signed_at).sort((a, b) => a.display_order - b.display_order);
+/** Every applicant, in order: documents can be requested whether or not their fact find is completed (Damian, 21 Dec 2026). */
+export const requestable = (find: FactFindRow) => [...find.fact_find_applicants].sort((a, b) => a.display_order - b.display_order);
+/** True once every applicant has submitted. Until then a request never moves the fact find stage or the deal. */
+export const factFindComplete = (find: FactFindRow) => find.fact_find_applicants.length > 0 && find.fact_find_applicants.every(applicant => !!applicant.signed_at);
 
 /**
  * The fact find as it reads straight after a confirmation, mirroring the database function: each signed applicant's
@@ -74,7 +77,7 @@ export function applyRequest(find: FactFindRow, selections: Selections, byName: 
   const summary: NonNullable<RequestEntry['applicants']> = []; let anyAdded = false;
   const people = find.fact_find_applicants.map(applicant => {
     const chosen = selections[applicant.id];
-    if (!chosen || !applicant.signed_at) return applicant;
+    if (!chosen) return applicant;
     const next = normalise(applicant, chosen, find.doc_purpose); const diff = requestDiff(savedItems(applicant), next.items);
     // A changed year on an item that was already requested is a change in its own right, recorded with both years.
     const before = yearsOf(applicant.doc_request?.years); const kept = next.items.filter(key => isYearKey(key) && savedItems(applicant).includes(key));
@@ -88,20 +91,19 @@ export function applyRequest(find: FactFindRow, selections: Selections, byName: 
   });
   if (!summary.length) return { find, changed: false, first, stageMoved: false, from };
   const saved: FactFindRow = { ...find, fact_find_applicants: people };
-  const stageMoved = find.stage !== 'documents_requested' && (from === 'pending_fact_find' || from === 'fact_find_completed' || (from === 'documents_complete' && anyAdded));
-  const entry: RequestEntry = { at, by_name: byName, first, applicants: summary, ...(stageMoved ? { stage_from: from, stage_to: 'documents_requested' } : {}) };
+  const stageMoved = factFindComplete(find) && find.stage !== 'documents_requested' && (from === 'pending_fact_find' || from === 'fact_find_completed' || (from === 'documents_complete' && anyAdded));
+  const entry: RequestEntry = { at, by_name: byName, first, applicants: summary, ...(factFindComplete(find) ? {} : { before_completion: true }), ...(stageMoved ? { stage_from: from, stage_to: 'documents_requested' } : {}) };
   const staged = stageMoved ? { ...saved, stage: 'documents_requested', stage_basis: derivedStage(saved), stage_set_at: at } : saved;
   return { find: { ...staged, request_history: [...(find.request_history ?? []), entry] }, changed: true, first, stageMoved, from };
 }
 /** What the request panel says about one applicant. */
 export function requestStatus(applicant: FactFindApplicantRow) {
-  if (!applicant.signed_at) return { state: 'unsigned' as const, label: 'Fact find not completed yet — documents can be requested once they submit it' };
-  if (hasRequest(applicant.doc_request)) { const count = (applicant.doc_request.items ?? []).length; return { state: 'requested' as const, label: `${count} document${count === 1 ? '' : 's'} requested${applicant.doc_request.requested_at ? ` · ${new Date(applicant.doc_request.requested_at).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}` }; }
+  if (hasRequest(applicant.doc_request)) { const count = (applicant.doc_request.items ?? []).length; return { state: 'requested' as const, label: `${count} document${count === 1 ? '' : 's'} requested${applicant.signed_at ? '' : ' before the fact find was completed'}${applicant.doc_request.requested_at ? ` · ${new Date(applicant.doc_request.requested_at).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}` }; }
+  if (!applicant.signed_at) return { state: 'unsigned' as const, label: 'Fact find not completed yet — documents can still be requested now' };
   return applicant.doc_mode === 'manual' ? { state: 'review' as const, label: 'Fact find completed — nothing requested yet. The client is not asked for anything until you request it.' } : { state: 'automatic' as const, label: 'On the automatic checklist — open the request to change what is asked for' };
 }
 /** The display labels of what is currently requested from one applicant, in checklist order: the list a document request email carries. */
 export function requestedLabels(applicant: FactFindApplicantRow, purpose?: string | null) {
-  if (!applicant.signed_at) return [];
   const chosen = normalise(applicant, { items: savedItems(applicant), custom: applicant.doc_request?.custom ?? [], years: applicant.doc_request?.years ?? undefined }, purpose);
   return requestOptions(applicant, purpose, chosen.custom, chosen.years).filter(option => chosen.items.includes(option.key)).map(option => option.name);
 }
@@ -112,9 +114,30 @@ export function requestMessage(find: FactFindRow, selections?: Selections) {
     const options = requestOptions(applicant, find.doc_purpose, chosen.custom, chosen.years).filter(option => chosen.items.includes(option.key));
     if (!options.length) return '';
     const bank = options.some(option => option.bank);
-    return [`Hi ${applicant.name.trim().split(' ')[0]}, thanks for completing your fact find. To keep things moving, could you please send through:`, ...options.map(option => `• ${option.name}`), `You can add them using the same personal link you used for your fact find — your progress is saved.${bank ? ' For bank statements, please use the red “Send statements via BankStatements” button on that page.' : ''}`].join('\n');
+    return [`Hi ${applicant.name.trim().split(' ')[0]}, ${applicant.signed_at ? 'thanks for completing your fact find. To' : 'to'} keep things moving, could you please send through:`, ...options.map(option => `• ${option.name}`), `You can add them using the same personal link ${applicant.signed_at ? 'you used' : 'we sent you'} for your fact find — your progress is saved.${applicant.signed_at ? '' : ' You can add documents before or after finishing the fact find.'}${bank ? ' For bank statements, please use the red “Send statements via BankStatements” button on that page.' : ''}`].join('\n');
   }).filter(Boolean).join('\n\n');
 }
 export const requestToast = (find: FactFindRow, result: { first: boolean; stageMoved: boolean }) => `${result.first ? 'Documents requested for' : 'Document request updated for'} ${findName(find)}${result.stageMoved ? ` — moved to ${JOURNEY_LABEL.documents_requested}` : ''}`;
 /** Client test preview only: a made-up broker request (ID, core income evidence, everyday statements) so the "after request" checklist can be tried. Never saved. */
 export const sampleDemoRequest = (answers: { jobs?: unknown[] } | null | undefined) => ({ items: [PHOTO_ID, 'medicare', ...(earnsWage(answers?.jobs?.[0] as Parameters<typeof earnsWage>[0]) ? ['payslip_recent', 'payslip_previous'] : ['tax_returns']), 'bank_statements'], custom: [] as CustomDoc[] });
+
+/**
+ * What a document request email carries and what its preview says: the documents per applicant (from the selection
+ * being reviewed, or the saved request), as bullet lines for the message and one summary line for staff.
+ */
+export function requestEmail(find: FactFindRow, selections?: Selections) {
+  const people = requestable(find).map(applicant => {
+    const chosen = normalise(applicant, selections?.[applicant.id] ?? { items: savedItems(applicant), custom: applicant.doc_request?.custom ?? [], years: applicant.doc_request?.years ?? undefined }, find.doc_purpose);
+    return { applicant, labels: requestOptions(applicant, find.doc_purpose, chosen.custom, chosen.years).filter(option => chosen.items.includes(option.key)).map(option => option.name) };
+  }).filter(person => person.labels.length);
+  const first = (name: string) => name.trim().split(' ')[0] || name;
+  const items = people.length > 1 ? people.flatMap(person => person.labels.map(label => `${first(person.applicant.name)}: ${label}`)) : people[0]?.labels ?? [];
+  const primary = find.fact_find_applicants.find(applicant => applicant.display_order === 0); const others = people.filter(person => person.applicant.display_order !== 0);
+  const note = !people.length ? '' : `Documents in this request — ${people.map(person => `${person.applicant.name}: ${person.labels.join(', ')}`).join(' · ')}.${others.length ? ` The upload button opens ${primary?.name ?? 'the main applicant'}’s page; ${others.map(person => person.applicant.name).join(', ')} upload${others.length === 1 ? 's' : ''} through their own link.` : ''}`;
+  return { items, note, people: people.map(person => ({ name: person.applicant.name, labels: person.labels })) };
+}
+/** The latest document request email sent for this fact find, if any: saving a request alone never counts as sent. */
+export function requestEmailed(find: FactFindRow) {
+  const sent = (find.email_history ?? []).filter(entry => entry?.kind === 'document_request' && entry.at).sort((a, b) => a.at.localeCompare(b.at));
+  return sent.at(-1) ?? null;
+}

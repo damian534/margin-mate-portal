@@ -148,7 +148,8 @@ export default function FactFind() {
           onSampleChange={ticks => setItems(list => list.map(item => item.id === current.id ? { ...item, next_steps: ticks } : item))} />}
         {fileBoard !== 'lost' && <CloseOffSchedulePanel find={current} dealOpen={fileBoard !== 'settled' && fileBoard !== 'parked'} sample={isPreviewMode} ownEmail={user?.email} disabled={busy} onChanged={() => load(true)} />}
         <StagePanel find={current} onMove={(find, to) => void moveStage(find, to)} disabled={busy} />
-        <RequestPanel find={current} onConfirm={requestDocuments} onEmail={() => setEmailing('document_request')} disabled={busy} openSignal={requestSignal} />
+        <RequestPanel find={current} onConfirm={requestDocuments} disabled={busy} openSignal={requestSignal} composer={{ target: { factFindId: current.id }, onSent: () => void load(true),
+          sample: isPreviewMode ? { clientEmail: ordered(current)[0]?.email || 'sample.client@example.com', firstName: (ordered(current)[0]?.name ?? '').split(' ')[0], brokerName: 'Sample Broker', linkAvailable: linkState(ordered(current)[0]?.fact_find_links).state === 'active' } : null }} />
         <CombinedPosition find={current} />
         <div id="fact-find-answers" className="scroll-mt-24" />
         {ordered(current).map(applicant => <FactFindApplicantPanel key={applicant.id} applicant={applicant} purpose={current.doc_purpose} enteredByName={current.fact_find_applicants.find(other => other.id === applicant.entered_by_applicant_id)?.name} onChanged={reload} disabled={busy} readOnly={isPreviewMode} />)}

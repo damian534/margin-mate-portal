@@ -3,7 +3,7 @@ import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { CONSENT_VERSION, consentIntro, consentText, validConsent } from '../_shared/factFindRules.ts';
 import { DECLARATION, LAST_STEP, LINK_TOKEN, PARTNER_FIELDS, firstIncompleteStep, sydneyToday } from '../_shared/factFindAnswers.ts';
-import { BANKSTATEMENTS_RECEIVED, ID_ITEMS, MAX_FILES_PER_ITEM, SUPERSEDED_SUFFIX, bankStatementsHref, documentCatalogue, documentChecklist, isBankStatementItem, isManualMode } from '../_shared/factFindDocuments.ts';
+import { BANKSTATEMENTS_RECEIVED, ID_ITEMS, MAX_FILES_PER_ITEM, SUPERSEDED_SUFFIX, bankStatementsHref, documentCatalogue, documentChecklist, hasRequest, isBankStatementItem, isManualMode } from '../_shared/factFindDocuments.ts';
 import { factFindPack, sydneyDateTime } from '../_shared/factFindPack.ts';
 import { PENDING_FACT_FIND_STAGE, movesToPendingFactFind } from '../_shared/factFindStage.ts';
 import { sendTemplateEmail } from '../_shared/transactional-email-templates/send-email.ts';
@@ -63,6 +63,8 @@ type Db = any;
 // deno-lint-ignore no-explicit-any
 const one = (value: any) => Array.isArray(value) ? value[0] ?? null : value ?? null;
 /** One round trip: the link with its applicant, fact find and consent. Null when the link cannot be used. */
+/** Documents can be added once the fact find is submitted, or earlier when the broker has already requested some. */
+const canAddDocuments = (applicant: { signed_at?: string | null; doc_request?: unknown }) => !!applicant.signed_at || hasRequest(applicant.doc_request as never);
 async function openLink(db: Db, token: string) {
   const { data: link } = await db.from('fact_find_links').select('applicant_id,expires_at,revoked_at,fact_find_applicants(*,fact_finds(*),fact_find_consents(typed_name,accepted_at,privacy_version))').eq('token_hash', await hash(token)).maybeSingle();
   if (!link || link.revoked_at || new Date(link.expires_at).getTime() <= Date.now()) return null;
@@ -263,7 +265,7 @@ Deno.serve(async req => {
       const opened = await openLink(db, token);
       if (!opened) return reply({ error: BAD_LINK }, 403);
       const { applicant, find } = opened;
-      if (!applicant.signed_at) return reply({ error: 'Please complete your fact find before uploading documents.' }, 409);
+      if (!canAddDocuments(applicant)) return reply({ error: 'Please complete your fact find before uploading documents.' }, 409);
       const item = checklistItem(find, applicant, itemKey);
       if (!item) return reply({ error: 'This document is not on your checklist.' }, 400);
       const request = await ensureRequest(db, find, applicant, item);
@@ -286,9 +288,9 @@ Deno.serve(async req => {
       const { applicant, find, consent } = opened;
       const business = body.action === 'load' || body.action === 'consent' ? await businessName(db, find.broker_id) : '';
       const isPrimary = applicant.display_order === 0;
-      if (body.action === 'load') return reply({ ...(await teamState(db, find.id, applicant)).view, applicant: { id: applicant.id, name: applicant.name, answers: applicant.answers, current_step: applicant.current_step, revision: applicant.revision }, business, consent_version: CONSENT_VERSION, consent, status: find.status, signed: applicant.signed_at ? { name: applicant.signature_name, at: applicant.signed_at } : null, documents: applicant.signed_at ? await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) : null });
+      if (body.action === 'load') return reply({ ...(await teamState(db, find.id, applicant)).view, applicant: { id: applicant.id, name: applicant.name, answers: applicant.answers, current_step: applicant.current_step, revision: applicant.revision }, business, consent_version: CONSENT_VERSION, consent, status: find.status, signed: applicant.signed_at ? { name: applicant.signature_name, at: applicant.signed_at } : null, documents: canAddDocuments(applicant) ? await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) : null });
       if (body.action === 'doc_setup' || body.action === 'doc_remove') {
-        if (!applicant.signed_at) return reply({ error: 'Please complete your fact find before adding documents.' }, 409);
+        if (!canAddDocuments(applicant)) return reply({ error: 'Please complete your fact find before adding documents.' }, 409);
         let purpose = find.doc_purpose; let idType = applicant.doc_id_type;
         if (body.action === 'doc_setup') {
           if (body.purpose) { check(await db.from('fact_finds').update({ doc_purpose: body.purpose }).eq('id', find.id)); purpose = body.purpose; }

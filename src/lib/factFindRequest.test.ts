@@ -74,7 +74,7 @@ describe('what a broker can request', () => {
     expect(startingSelection(person({ doc_request: { items: ['medicare', 'bas'] } }), 'buying').items).toEqual(['medicare', 'bas']);
   });
   it('a record still on the automatic checklist opens with exactly that checklist ticked', () => expect(startingSelection(person({ doc_mode: null }), 'buying').items).toEqual(fullPreset(person(), 'buying')));
-  it('only signed applicants can be asked', () => { const pair = find([person(), person({ id: 'a2', name: 'Co', display_order: 1, signed_at: null })]); expect(requestable(pair).map(a => a.id)).toEqual(['a1']); expect(requestStatus(pair.fact_find_applicants[1]).state).toBe('unsigned'); });
+  it('an applicant who has not completed their fact find can be asked too (21 Dec 2026)', () => { const pair = find([person(), person({ id: 'a2', name: 'Co', display_order: 1, signed_at: null })]); expect(requestable(pair).map(a => a.id)).toEqual(['a1', 'a2']); expect(requestStatus(pair.fact_find_applicants[1]).state).toBe('unsigned'); });
   it('unknown keys are dropped and an unticked extra item is not kept', () => expect(normalise(person(), { items: ['medicare', 'nonsense'], custom: [{ key: 'custom_abc123', name: 'Gift letter' }] }, 'buying')).toMatchObject({ items: ['medicare'], custom: [] }));
 });
 

@@ -11,7 +11,7 @@ import { toast } from 'sonner';
 
 export type ComposerSample = { clientEmail: string; firstName: string; brokerName: string; linkAvailable: boolean };
 type Props = {
-  open: boolean; onOpenChange: (open: boolean) => void;
+  open: boolean; /** `sent` is true when it closes because the email went (or was simulated in sample mode). */ onOpenChange: (open: boolean, sent?: boolean) => void;
   kind: ConnectEmailKind; clientName: string;
   /** The deal, or the fact find the email is sent from. Not used in sample mode. */
   target: ConnectEmailTarget;
@@ -22,6 +22,8 @@ type Props = {
   /** Sample mode: made-up details, the send is simulated and nothing is called or recorded. */
   sample?: ComposerSample | null;
   onSent?: () => void;
+  /** Runs after Confirm send and before the email goes, e.g. saving the request it describes. False (or a failure) stops the send. */
+  beforeSend?: () => Promise<boolean>;
 };
 const SAMPLE_FROM = 'Sample Broker <notifications@margin.com.au>';
 
@@ -35,7 +37,7 @@ function Preview({ body, kind, label }: { body: string; kind: ConnectEmailKind; 
  * Writes and sends one email to a client. Two steps: edit with a live preview, then a confirm view; only "Confirm
  * send" sends. Opening, typing and previewing never create or change a link, and nothing is ever sent automatically.
  */
-export function ConnectEmailComposer({ open, onOpenChange, kind, clientName, target, items, note, sample, onSent }: Props) {
+export function ConnectEmailComposer({ open, onOpenChange, kind, clientName, target, items, note, sample, onSent, beforeSend }: Props) {
   const [context, setContext] = useState<ConnectEmailContext | null>(null); const [loadError, setLoadError] = useState('');
   const [to, setTo] = useState(''); const [subject, setSubject] = useState(''); const [body, setBody] = useState('');
   const [step, setStep] = useState<'edit' | 'confirm'>('edit'); const [problems, setProblems] = useState<FieldProblems>({});
@@ -76,13 +78,14 @@ export function ConnectEmailComposer({ open, onOpenChange, kind, clientName, tar
   const confirm = async () => {
     if (sending) return;
     const recipient = to.trim();
-    if (sample) { toast.success(`Sample mode — no email was sent to ${recipient}`, { description: 'Nothing was sent, saved or recorded.' }); onOpenChange(false); return; }
     setSending(true); setFailure('');
     try {
+      if (beforeSend && !(await beforeSend().catch(() => false))) { setFailure('The document request could not be saved, so no email was sent.'); return; }
+      if (sample) { toast.success(`Sample mode — no email was sent to ${recipient}`, { description: 'Nothing was sent, saved or recorded.' }); onOpenChange(false, true); return; }
       const result = await sendConnectEmail(target, { kind, to: recipient, subject: cleanSubject(subject), body, attemptId });
       if (result.logged) toast.success(`Email sent to ${recipient}`, { description: 'Recorded in the audit trail and the deal timeline.' });
       else toast.warning(`The email WAS sent to ${recipient}, but it could not be recorded in the audit trail.`, { description: 'Please do not send it again.', duration: 20_000 });
-      onOpenChange(false); onSent?.();
+      onOpenChange(false, true); onSent?.();
     } catch (error) {
       const message = error instanceof ConnectEmailError ? error.message : 'The email was not sent. Please try again.';
       setFailure(message); toast.error(message);
@@ -121,6 +124,7 @@ export function ConnectEmailComposer({ open, onOpenChange, kind, clientName, tar
             <dt className="text-muted-foreground">To</dt><dd className="break-words min-w-0 font-medium" data-testid="confirm-to">{to.trim()}</dd>
             <dt className="text-muted-foreground">Subject</dt><dd className="break-words min-w-0" data-testid="confirm-subject">{cleanSubject(subject)}</dd>
           </dl>
+          {note && <p className="text-sm" data-testid="confirm-note">{note}</p>}
           {warnings.map(warning => <p key={warning} role="alert" data-testid="send-warning" className="flex gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"><TriangleAlert className="w-4 h-4 mt-0.5 shrink-0" aria-hidden />{warning}</p>)}
           <Preview body={body} kind={kind} label="Email to be sent" />
           {failure && <p role="alert" data-testid="send-failure" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{failure} Your message is still here.</p>}

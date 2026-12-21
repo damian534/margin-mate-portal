@@ -219,9 +219,14 @@ export default function FactFindClient() {
   const edit = (target: number) => { setBackToReview(true); void go(EDIT_SCREEN[target] ?? 'about'); };
   const restartDemo = () => { sessionStorage.removeItem(PRIMARY_KEY); sessionStorage.removeItem(PARTNER_KEY); window.location.assign('/fact-find/preview'); };
 
+  // A document request email opens this page on the documents (#documents); otherwise the fact find shows first.
+  const [showDocs, setShowDocs] = useState(() => typeof window !== 'undefined' && window.location.hash === '#documents');
+  const asked = !demo && Array.isArray(docs.request?.items) && docs.request.items.length > 0;
   const invalid = useMemo(() => new Set(problems.flatMap(problem => problem.field ? [problem.field] : [])), [problems]);
   if (loading) return <main className="ff-paper min-h-dvh grid place-items-center"><Loader2 className="w-6 h-6 animate-spin text-primary" aria-label="Loading fact find" /></main>;
   if (error) return <main className="ff-paper min-h-dvh grid place-items-center p-6"><div className="max-w-sm text-center space-y-4"><LockKeyhole className="w-9 h-9 mx-auto text-muted-foreground"/><h1 className="text-2xl font-semibold">Unable to open your fact find</h1><p className="text-muted-foreground">{error}</p></div></main>;
+  // Documents the broker asked for before the fact find is finished: the client can add them now and come back to the fact find.
+  if (!signed && asked && showDocs) return <FactFindDocuments demo={demo} token={token} answers={answers} signed={null} business={business} initial={docs} team={team.team} onRestartDemo={restartDemo} onBack={() => { setShowDocs(false); window.scrollTo({ top: 0 }); }} onDemoChange={next => merge(KEY, { documents: next })} />;
   // Once submitted, the same link shows the confirmation — and later, only if the broker asks, the requested documents.
   if (signed) return <FactFindDocuments demo={demo} token={token} answers={answers} signed={signed} business={business} initial={docs} team={team.team} onRestartDemo={restartDemo}
     onPartnerLink={team.primary && team.partner && !team.partner.signed ? partnerLink : undefined} onDemoChange={next => merge(KEY, { documents: next })} />;
@@ -236,6 +241,7 @@ export default function FactFindClient() {
     <header className="max-w-xl mx-auto px-6 pt-5 space-y-4">
       <div className="flex items-center justify-between h-11"><Button variant="ghost" size="icon" className="h-11 w-11" aria-label="Back" disabled={index === 0 || busy} onClick={() => void go(screens[index - 1])}><ArrowLeft className="w-5 h-5"/></Button><span className="ff-head text-sm font-bold tracking-wide uppercase">Fact Find</span><span className="w-11 text-right text-xs text-muted-foreground">{index + 1} / {screens.length}</span></div>
       <Pipeline stages={JOURNEY} current={journeyStage(screen)} label="Your progress" />
+      {asked && <button type="button" data-testid="documents-requested-banner" className="w-full rounded-xl border border-primary/40 bg-primary/5 p-4 text-left text-sm" onClick={() => { setShowDocs(true); window.scrollTo({ top: 0 }); }}><span className="font-medium">{business} has asked for some documents.</span> You can add them now, before finishing your fact find. <span className="font-semibold text-primary underline underline-offset-4">Upload documents</span></button>}
       <div className="flex justify-between gap-3 text-xs text-muted-foreground"><span>{demo ? `Test preview${asPartner ? ' · co-applicant' : ''} · nothing is saved to a client` : business}</span><span role="status" className="flex gap-1 items-center shrink-0">{saveError ? 'Not saved' : saved ? <><Check className="w-3 h-3"/>Saved</> : 'Saving…'}</span></div>
     </header>
     <section className="max-w-xl mx-auto px-6 pt-6 sm:pt-16 space-y-8">

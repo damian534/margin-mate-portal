@@ -19,9 +19,9 @@ export type FactFindApplicantRow = {
 };
 export type StageMove = { at: string; by?: string | null; by_name?: string | null; from: string; to: string; /** Made by the system when the last applicant signed (or when existing signed records were first placed). */ auto?: boolean; reason?: string; /** Set when the deal was also moved on the Onboarding board. */ deal_from?: string | null; deal_to?: string | null };
 /** One confirmed document request or change to it, as the database function records it. */
-export type RequestEntry = { at: string; by?: string | null; by_name?: string | null; first?: boolean; applicants?: { applicant: string; added?: string[]; removed?: string[]; /** Year or period changes on items already requested, e.g. "Income statement: 2025 → 2026". */ years?: string[] }[]; stage_from?: string | null; stage_to?: string | null; deal_from?: string | null; deal_to?: string | null };
+export type RequestEntry = { at: string; by?: string | null; by_name?: string | null; first?: boolean; /** Requested while the fact find was not completed: no stage or deal move. */ before_completion?: boolean; applicants?: { applicant: string; added?: string[]; removed?: string[]; /** Year or period changes on items already requested, e.g. "Income statement: 2025 → 2026". */ years?: string[] }[]; stage_from?: string | null; stage_to?: string | null; deal_from?: string | null; deal_to?: string | null };
 /** One email a broker sent from Connect, as the database records it. Never the message or the link itself. */
-export type EmailEntry = { at: string; by?: string | null; by_name?: string | null; kind?: string; to?: string; subject?: string; resend_id?: string; link_included?: boolean; link_id?: string | null };
+export type EmailEntry = { at: string; by?: string | null; by_name?: string | null; kind?: string; to?: string; subject?: string; resend_id?: string; link_included?: boolean; link_id?: string | null; /** Automatic document reminders only: the day in the sequence and how many items were still outstanding. */ day?: number; outstanding?: number };
 /** One internal "Next steps" tick: who and when. */
 export type StepTick = { at: string; by?: string | null; by_name?: string | null };
 export type StepEntry = StepTick & { step: string; done: boolean };
@@ -40,9 +40,10 @@ export const applicantRequested = (applicant: FactFindApplicantRow) => !!applica
 export type DocLine = { item: DocItem; state: DocStateKey; files: FactFindFileRow[]; reason?: string | null; /** Marked received through BankStatements, with no file. */ external?: boolean };
 /** One applicant's checklist with a state per item, or null until they have signed and a purpose is chosen. */
 export function applicantDocuments(applicant: FactFindApplicantRow, purpose?: string | null) {
-  if (!applicant.signed_at) return null;
+  // Documents can be requested before the fact find is completed, so a request alone gives the applicant a checklist.
+  if (!applicant.signed_at && !hasRequest(applicant.doc_request)) return null;
   const uploads = applicantUploads(applicant); const requested = applicantRequested(applicant);
-  const items = checklistFor({ purpose, idType: applicant.doc_id_type, answers: applicant.answers, mode: applicant.doc_mode, request: applicant.doc_request, uploads });
+  const items = checklistFor({ purpose, idType: applicant.doc_id_type, answers: applicant.answers, mode: applicant.signed_at ? applicant.doc_mode : 'manual', request: applicant.doc_request, uploads });
   if (!items) return null;
   const lines: DocLine[] = items.map(item => {
     const upload = uploads.find(u => u.item === item.key);
@@ -152,7 +153,9 @@ export function dealFactFindState(find: FactFindRow): DealFactFindState {
   const review = key === 'awaiting_documents' && awaitingReview(find);
   const label = key === 'complete' ? 'Fact find complete' : key === 'documents_requested' ? 'Pending documents' : key === 'awaiting_documents' ? 'Fact find completed' : 'Pending fact find';
   // Submitted and waiting for the broker: the chip reads "Fact find completed — awaiting review".
-  return { key, pending: key !== 'complete', label, detail: review ? 'awaiting review' : STATE_DETAIL[key], ...(review ? { join: ' — ' } : {}) };
+  // Documents asked for before the fact find is finished: the fact find is still what is pending, and the chip says documents are out too.
+  const early = (key === 'not_started' || key === 'in_progress') && documentsRequested(find) && find.fact_find_applicants.some(applicant => (applicantDocuments(applicant, find.doc_purpose)?.waiting.length ?? 0) > 0);
+  return { key, pending: key !== 'complete', label, detail: review ? 'awaiting review' : early ? `${STATE_DETAIL[key]} · documents outstanding` : STATE_DETAIL[key], ...(review ? { join: ' — ' } : {}) };
 }
 
 export type AuditEvent = { at: string; text: string; kind: 'created' | 'link' | 'invite' | 'consent' | 'signed' | 'upload' | 'review' | 'stage' | 'request' | 'email' | 'closed' | 'reopened' | 'step' | 'hold' | 'auto' };
@@ -160,10 +163,10 @@ const list = (names?: string[]) => (names ?? []).join(', ');
 /** One line for a confirmed request or a change to it: who, what was added or removed, and any stage or deal move it caused. */
 export function requestEntryText(entry: RequestEntry, many = true) {
   const parts = (entry.applicants ?? []).map(person => { const changes = [person.added?.length ? `added ${list(person.added)}` : '', person.removed?.length ? `removed ${list(person.removed)}` : '', person.years?.length ? `year changed — ${list(person.years)}` : ''].filter(Boolean).join('; ') || 'nothing beyond what is already in'; return many ? `${person.applicant}: ${changes}` : changes; });
-  return `${entry.first ? 'Documents requested' : 'Document request changed'}${parts.length ? ` — ${parts.join(' · ')}` : ''}${entry.by_name ? ` — by ${entry.by_name}` : ''}${entry.stage_to && isJourneyStage(entry.stage_to) ? ` · stage: ${isJourneyStage(entry.stage_from) ? JOURNEY_LABEL[entry.stage_from] : entry.stage_from ?? '—'} → ${JOURNEY_LABEL[entry.stage_to]}` : ''}${entry.deal_to ? ` · deal moved on the Onboarding board: ${entry.deal_from ?? '—'} → ${entry.deal_to}` : ''}`;
+  return `${entry.first ? 'Documents requested' : 'Document request changed'}${parts.length ? ` — ${parts.join(' · ')}` : ''}${entry.by_name ? ` — by ${entry.by_name}` : ''}${entry.stage_to && isJourneyStage(entry.stage_to) ? ` · stage: ${isJourneyStage(entry.stage_from) ? JOURNEY_LABEL[entry.stage_from] : entry.stage_from ?? '—'} → ${JOURNEY_LABEL[entry.stage_to]}` : ''}${entry.deal_to ? ` · deal moved on the Onboarding board: ${entry.deal_from ?? '—'} → ${entry.deal_to}` : ''}${entry.before_completion ? ' · fact find not completed yet, so its stage and the deal were left as they are' : ''}`;
 }
 /** One line for an email sent from Connect: type, recipient, sender, subject and whether the secure link went with it. */
-export const emailEntryText = (entry: EmailEntry) => `${entry.kind === 'document_request' ? 'Document request email' : 'Email'} sent to ${entry.to ?? 'the client'}${entry.by_name ? ` — by ${entry.by_name}` : ''}${entry.subject ? ` · Subject: “${entry.subject}”` : ''}${entry.link_included ? ' · secure link included' : ''}`;
+export const emailEntryText = (entry: EmailEntry) => entry.kind === 'document_reminder' ? `Automatic document reminder${entry.day != null ? ` (day ${entry.day})` : ''} emailed to ${entry.to ?? 'the client'}${entry.outstanding != null ? ` · ${entry.outstanding} document${entry.outstanding === 1 ? '' : 's'} still outstanding` : ''}` : `${entry.kind === 'document_request' ? 'Document request email' : 'Email'} sent to ${entry.to ?? 'the client'}${entry.by_name ? ` — by ${entry.by_name}` : ''}${entry.subject ? ` · Subject: “${entry.subject}”` : ''}${entry.link_included ? ' · secure link included' : ''}`;
 /** Everything that has happened on a fact find, newest first, read from the saved records themselves. */
 export function auditTrail(find: FactFindRow): AuditEvent[] {
   const events: AuditEvent[] = []; const many = find.fact_find_applicants.length > 1;
