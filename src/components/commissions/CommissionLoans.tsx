@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { FF } from '@/lib/ffLook';
 import { exportLoans, loadLoanLines, loadLoans, type LoanRow } from '@/lib/commissionsApi';
 import { dollars, EXPORT_COLUMNS, monthLabel, toCsv } from '@/lib/commissions';
-import { PartialChip } from './CommissionOverview';
+import { Money, PartialChip } from './CommissionOverview';
 
 const PAGE = 50;
 const th = 'px-3 py-2 text-left ff-eyebrow whitespace-nowrap'; const thNum = `${th} !text-right`;
@@ -38,7 +38,7 @@ export function CommissionLoans({ month, partial, book, showBook }: { month: str
 
   return <div className="space-y-3" data-testid="commission-loans">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="ff-eyebrow !text-foreground flex items-center gap-2">Loans · {monthLabel(month)} {partial && <PartialChip />} <span className="text-muted-foreground" data-testid="loans-total">· {total.toLocaleString('en-AU')}</span></h2>
+      <h2 className="com-heading">Loans · {monthLabel(month)} {partial && <PartialChip />} <span className="text-muted-foreground" data-testid="loans-total">· {total.toLocaleString('en-AU')}</span></h2>
       <div className="flex items-center gap-2">
         <div className="relative"><Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input aria-label="Search loans" placeholder="Customer, lender or reference" className="h-9 w-64 pl-8" value={typed} onChange={event => setTyped(event.target.value)} /></div>
@@ -55,8 +55,8 @@ export function CommissionLoans({ month, partial, book, showBook }: { month: str
               {status(l) && <span className={`${FF.chip} ${FF.neutral} ml-2`}>{status(l)}</span>}</td>
             {showBook && <td className={`${td} text-muted-foreground`}>{l.book}</td>}
             <td className={td}>{l.lender || '—'}</td><td className={`${td} tabular-nums`}>{l.reference || '—'}</td>
-            <td className={tdNum}>{l.balance === null ? '—' : dollars(l.balance)}</td><td className={tdNum}>{dollars(l.trail)}</td><td className={tdNum}>{dollars(l.upfront)}</td>
-            <td className={tdNum}>{dollars(l.clawback)}</td><td className={tdNum}>{dollars(l.net)}</td>
+            <td className={tdNum}>{l.balance === null ? '—' : dollars(l.balance)}</td><td className={tdNum}><Money value={l.trail} /></td><td className={tdNum}><Money value={l.upfront} /></td>
+            <td className={tdNum}><Money value={l.clawback} /></td><td className={tdNum}><Money value={l.net} /></td>
           </tr>)}
           {!loans.isLoading && !total && <tr><td className={`${td} text-muted-foreground`} colSpan={showBook ? 9 : 8}>No loans for this month.</td></tr>}
           {loans.isLoading && <tr><td className={td} colSpan={showBook ? 9 : 8}>Loading…</td></tr>}
@@ -70,7 +70,7 @@ export function CommissionLoans({ month, partial, book, showBook }: { month: str
     </div>}
 
     <Dialog open={!!open} onOpenChange={next => !next && setOpen(null)}>
-      <DialogContent className="max-w-3xl">
+      <DialogContent className="commissions-look max-w-3xl">
         <DialogHeader><DialogTitle>{open?.customer || 'Loan'} · {monthLabel(month, partial)}</DialogTitle>
           <DialogDescription>{[open?.lender, open?.reference].filter(Boolean).join(' · ')} — the statement lines these figures come from.</DialogDescription></DialogHeader>
         <div className="max-h-[60vh] overflow-auto" data-testid="loan-lines">
@@ -78,7 +78,7 @@ export function CommissionLoans({ month, partial, book, showBook }: { month: str
             <thead><tr className="border-b"><th className={th}>Invoiced</th><th className={th}>Type</th><th className={thNum}>Amount ex GST</th><th className={thNum}>Balance</th><th className={th}>Source</th></tr></thead>
             <tbody className="divide-y">{(lines.data ?? []).map(r => <tr key={r.row_hash}>
               <td className={`${td} whitespace-nowrap`}>{r.invoiced_date}</td><td className={td}>{r.payment_type_raw || r.payment_type}{r.comments ? <span className="block text-xs text-muted-foreground">{r.comments}</span> : null}</td>
-              <td className={tdNum}>{dollars(Number(r.amt_ex_gst))}</td><td className={tdNum}>{r.loan_balance === null ? '—' : dollars(Number(r.loan_balance))}</td>
+              <td className={tdNum}><Money value={Number(r.amt_ex_gst)} /></td><td className={tdNum}>{r.loan_balance === null ? '—' : dollars(Number(r.loan_balance))}</td>
               <td className={`${td} text-xs text-muted-foreground break-all`}>{r.run_label ? `${r.run_label} · ` : ''}{r.filename}<span className="block">Imported {when(r.imported_at)} · ref {r.row_hash.slice(0, 12)}</span></td>
             </tr>)}</tbody></table>}
         </div>

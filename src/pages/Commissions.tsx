@@ -16,7 +16,7 @@ const ALL = '__all__';
 
 function Shell({ children }: { children: React.ReactNode }) {
   return <div className="min-h-screen bg-background"><AppHeader /><div className="flex w-full items-start"><AppSideNav />
-    <main className="ff-paper leads-paper min-h-screen flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-6 space-y-4">{children}</main></div></div>;
+    <main className="ff-paper leads-paper commissions-look min-h-screen flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-6 space-y-4">{children}</main></div></div>;
 }
 
 export default function Commissions() {
@@ -43,7 +43,7 @@ export default function Commissions() {
 
   return <Shell>
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="ff-eyebrow">Commissions</h1>
+      <div><h1 className="com-hero">Commissions</h1><p className="text-sm text-muted-foreground">Funds under management, trail, upfront and clawbacks · {scopeLabel}</p></div>
       <div role="group" aria-label="Commissions view" className={`${FF.viewGroup} max-w-full flex-wrap`}>
         {views.map(v => <button key={v.key} type="button" aria-pressed={view === v.key} data-testid={`commissions-view-${v.key}`} onClick={() => set('view', v.key === 'overview' ? null : v.key)}
           className={`${FF.viewButton} ${view === v.key ? FF.viewOn : FF.viewOff}`}>{v.label}</button>)}
@@ -55,7 +55,7 @@ export default function Commissions() {
           {access.is_admin ? <Select value={book ?? ALL} onValueChange={value => set('book', value === ALL ? null : value)}>
             <SelectTrigger className="h-9 w-72" aria-label="Book"><SelectValue /></SelectTrigger>
             <SelectContent><SelectItem value={ALL}>All books</SelectItem>{access.books.map(b => <SelectItem key={b} value={b}>{b}</SelectItem>)}</SelectContent>
-          </Select> : <span className={`${FF.chip} ${FF.neutral}`} data-testid="commission-scope">{scopeLabel}</span>}
+          </Select> : <span className={`${FF.chip} border-primary/30 bg-primary/10 text-primary`} data-testid="commission-scope">{scopeLabel}</span>}
           <Select value={month.month} onValueChange={value => setParams(previous => { const next = new URLSearchParams(previous); next.set('month', value); next.delete('fy'); return next; }, { replace: true })}>
             <SelectTrigger className="h-9 w-48" aria-label="Month"><SelectValue /></SelectTrigger>
             <SelectContent>{[...months].reverse().map(m => <SelectItem key={m.month} value={m.month}>{monthLabel(m.month, m.partial)}</SelectItem>)}</SelectContent>

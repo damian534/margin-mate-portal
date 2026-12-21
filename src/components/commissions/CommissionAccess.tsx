@@ -41,19 +41,19 @@ export function CommissionAccess() {
     <div className="space-y-3">
       {staff.map(person => <section key={person.user_id} className={FF.card} data-testid="access-person">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h3 className="text-sm font-semibold">{person.name || person.email}</h3>
+          <h3 className="text-base font-semibold">{person.name || person.email}</h3>
           <span className="text-xs text-muted-foreground">{person.roles.map(r => r.replace(/_/g, ' ')).join(', ')}</span>
         </div>
         {person.is_admin ? <p className="text-sm text-muted-foreground">Super admin: sees every book.</p> : <div className="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2 xl:grid-cols-3">
           {books.map(b => { const on = person.books.includes(b.book); return <label key={b.book} className="flex items-center gap-2 text-sm">
             <Checkbox checked={on} disabled={saving} aria-label={`${person.name || person.email}: ${b.book}`}
               onCheckedChange={() => setAsk({ userId: person.user_id, name: person.name || person.email || 'this person', book: b.book, on: !on })} />
-            <span className={on ? 'font-medium' : 'text-muted-foreground'}>{b.book}</span></label>; })}
+            <span className={on ? 'font-medium text-primary' : 'text-muted-foreground'}>{b.book}</span></label>; })}
         </div>}
       </section>)}
     </div>
     <section className={`${FF.card} !space-y-2`} aria-label="Access and activity log" data-testid="commission-audit">
-      <h2 className="ff-eyebrow !text-foreground">Log · last {audit.length}</h2>
+      <h2 className="com-heading">Log · last {audit.length}</h2>
       <ul className="divide-y text-sm">
         {audit.map(entry => <li key={entry.id} className="flex flex-wrap items-baseline justify-between gap-x-3 py-1.5">
           <span><span className="font-medium">{ACTION[entry.action] ?? entry.action}</span> <span className="text-muted-foreground">{detail(entry)}</span></span>
@@ -62,7 +62,7 @@ export function CommissionAccess() {
       </ul>
     </section>
     <AlertDialog open={!!ask} onOpenChange={next => !next && setAsk(null)}>
-      <AlertDialogContent>
+      <AlertDialogContent className="commissions-look">
         <AlertDialogHeader><AlertDialogTitle>{ask?.on ? 'Give access?' : 'Remove access?'}</AlertDialogTitle>
           <AlertDialogDescription>{ask?.on ? `${ask.name} will be able to see every loan, balance and commission figure in “${ask.book}”, and export it.` : `${ask?.name} will no longer see anything from “${ask?.book}”.`} This is recorded in the log.</AlertDialogDescription></AlertDialogHeader>
         <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={confirm} data-testid="access-confirm">{ask?.on ? 'Give access' : 'Remove access'}</AlertDialogAction></AlertDialogFooter>
