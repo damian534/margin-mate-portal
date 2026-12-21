@@ -1,6 +1,7 @@
 import { corsHeaders } from "../_shared/cors.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { loadChecklistDuplicates } from "../_shared/dealChecklist.ts";
+import { reminderStopped } from "./rules.ts";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -9,8 +10,6 @@ const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 // Smart taper: days since the first outstanding doc was requested.
 const REMINDER_DAYS = [2, 4, 7, 11, 16, 22, 30] as const;
 
-// Lead statuses that stop reminders.
-const STOPPED_LEAD_STATUSES = new Set(["lost", "withdrawn", "declined"]);
 
 // App URL used in email links.
 const APP_URL = (Deno.env.get("PUBLIC_APP_URL") || "https://connect.margin.com.au").replace(/\/$/, "");
@@ -191,9 +190,7 @@ Deno.serve(async (req) => {
       if (!meta) continue;
 
       // Stop rules
-      if (lead.doc_reminders_paused) { summary.skipped++; continue; }
-      if (lead.wip_status === "settled") { summary.skipped++; continue; }
-      if (lead.status && STOPPED_LEAD_STATUSES.has(String(lead.status).toLowerCase())) { summary.skipped++; continue; }
+      if (reminderStopped(lead)) { summary.skipped++; continue; }
 
       // Day offset (whole days since first request, UTC date math)
       const earliest = new Date(meta.earliest);
