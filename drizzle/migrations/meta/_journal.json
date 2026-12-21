@@ -372,6 +372,13 @@
       "when": 1797812009584,
       "tag": "0052_commission_tables_tighten_privileges",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1797812259481,
+      "tag": "0053_commission_faster_dashboard",
+      "breakpoints": true
     }
   ]
 }

@@ -13,7 +13,7 @@ export const PartialChip = () => <span className={`${FF.chip} ${FF.amber}`} data
 function Tile({ label, value, sub, testId }: { label: string; value: string; sub?: string | null; testId: string }) {
   return <div className={FF.tile} data-testid={testId}>
     <span className={FF.tileLabel}>{label}</span>
-    <span className={FF.tileNumber}>{value}</span>
+    <span className="ff-head block text-lg font-bold tabular-nums break-words">{value}</span>
     {sub && <span className="block text-[11px] text-muted-foreground">{sub}</span>}
   </div>;
 }
