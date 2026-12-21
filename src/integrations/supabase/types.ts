@@ -377,6 +377,377 @@ export type Database = {
         }
         Relationships: []
       }
+      commission_access_grants: {
+        Row: {
+          book: string
+          granted_at: string
+          granted_by: string | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          book: string
+          granted_at?: string
+          granted_by?: string | null
+          user_id: string
+        }
+        Update: {
+          book?: string
+          granted_at?: string
+          granted_by?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commission_access_grants_book_fkey"
+            columns: ["book"]
+            isOneToOne: false
+            referencedRelation: "commission_books"
+            referencedColumns: ["book"]
+          },
+        ]
+      }
+      commission_audit: {
+        Row: {
+          action: string
+          actor: string | null
+          at: string
+          book: string | null
+          detail: NonNullable<Json>
+          id: number
+          target_user: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          actor?: string | null
+          at?: string
+          book?: string | null
+          detail?: NonNullable<Json>
+          id?: never
+          target_user?: string | null
+        }
+        Update: {
+          action?: string
+          actor?: string | null
+          at?: string
+          book?: string | null
+          detail?: NonNullable<Json>
+          id?: never
+          target_user?: string | null
+        }
+        Relationships: []
+      }
+      commission_books: {
+        Row: {
+          book: string
+          created_at: string
+          introducer: string
+          source: string
+        }
+        ComputedFields: never
+        Insert: {
+          book: string
+          created_at?: string
+          introducer?: string
+          source: string
+        }
+        Update: {
+          book?: string
+          created_at?: string
+          introducer?: string
+          source?: string
+        }
+        Relationships: []
+      }
+      commission_loan_months: {
+        Row: {
+          active: boolean
+          balance: number | null
+          book: string
+          clawback: number
+          clawback_count: number
+          customer: string | null
+          discharged: boolean
+          has_balance: boolean
+          insurance: boolean
+          introducer: string | null
+          lender: string | null
+          loan_key: string
+          manual: boolean
+          month: string
+          net: number
+          other: number
+          reference: string | null
+          referrer: number
+          row_count: number
+          settlement_date: string | null
+          source: string
+          trail: number
+          trail_all: number
+          upfront: number
+        }
+        ComputedFields: never
+        Insert: {
+          active?: boolean
+          balance?: number | null
+          book: string
+          clawback?: number
+          clawback_count?: number
+          customer?: string | null
+          discharged?: boolean
+          has_balance?: boolean
+          insurance?: boolean
+          introducer?: string | null
+          lender?: string | null
+          loan_key: string
+          manual?: boolean
+          month: string
+          net?: number
+          other?: number
+          reference?: string | null
+          referrer?: number
+          row_count?: number
+          settlement_date?: string | null
+          source: string
+          trail?: number
+          trail_all?: number
+          upfront?: number
+        }
+        Update: {
+          active?: boolean
+          balance?: number | null
+          book?: string
+          clawback?: number
+          clawback_count?: number
+          customer?: string | null
+          discharged?: boolean
+          has_balance?: boolean
+          insurance?: boolean
+          introducer?: string | null
+          lender?: string | null
+          loan_key?: string
+          manual?: boolean
+          month?: string
+          net?: number
+          other?: number
+          reference?: string | null
+          referrer?: number
+          row_count?: number
+          settlement_date?: string | null
+          source?: string
+          trail?: number
+          trail_all?: number
+          upfront?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commission_loan_months_book_fkey"
+            columns: ["book"]
+            isOneToOne: false
+            referencedRelation: "commission_books"
+            referencedColumns: ["book"]
+          },
+        ]
+      }
+      commission_periods: {
+        Row: {
+          is_partial: boolean
+          month: string
+          note: string | null
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          is_partial?: boolean
+          month: string
+          note?: string | null
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          is_partial?: boolean
+          month?: string
+          note?: string | null
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
+      commission_rows: {
+        Row: {
+          agreement: string | null
+          amt_ex_gst: number
+          amt_inc_gst: number | null
+          arrears_amount: number | null
+          book: string
+          comments: string | null
+          customer: string | null
+          discharge_date: string | null
+          fee_split: number | null
+          filename: string
+          gst: number | null
+          imported_at: string
+          income: number | null
+          introducer: string | null
+          invoiced_date: string
+          is_insurance: boolean
+          lender: string | null
+          loan_amount: number | null
+          loan_balance: number | null
+          loan_key: string
+          message_id: string | null
+          month: string
+          net: number | null
+          original_loan_amount: number | null
+          payment_type: string
+          payment_type_raw: string | null
+          reference: string | null
+          referrer: string | null
+          row_hash: string
+          run_label: string | null
+          salesperson: string | null
+          seq: number
+          settlement_date: string | null
+          source: string
+          source_account: string | null
+          statement_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          agreement?: string | null
+          amt_ex_gst?: number
+          amt_inc_gst?: number | null
+          arrears_amount?: number | null
+          book: string
+          comments?: string | null
+          customer?: string | null
+          discharge_date?: string | null
+          fee_split?: number | null
+          filename: string
+          gst?: number | null
+          imported_at?: string
+          income?: number | null
+          introducer?: string | null
+          invoiced_date: string
+          is_insurance?: boolean
+          lender?: string | null
+          loan_amount?: number | null
+          loan_balance?: number | null
+          loan_key: string
+          message_id?: string | null
+          month: string
+          net?: number | null
+          original_loan_amount?: number | null
+          payment_type: string
+          payment_type_raw?: string | null
+          reference?: string | null
+          referrer?: string | null
+          row_hash: string
+          run_label?: string | null
+          salesperson?: string | null
+          seq?: never
+          settlement_date?: string | null
+          source: string
+          source_account?: string | null
+          statement_id: string
+        }
+        Update: {
+          agreement?: string | null
+          amt_ex_gst?: number
+          amt_inc_gst?: number | null
+          arrears_amount?: number | null
+          book?: string
+          comments?: string | null
+          customer?: string | null
+          discharge_date?: string | null
+          fee_split?: number | null
+          filename?: string
+          gst?: number | null
+          imported_at?: string
+          income?: number | null
+          introducer?: string | null
+          invoiced_date?: string
+          is_insurance?: boolean
+          lender?: string | null
+          loan_amount?: number | null
+          loan_balance?: number | null
+          loan_key?: string
+          message_id?: string | null
+          month?: string
+          net?: number | null
+          original_loan_amount?: number | null
+          payment_type?: string
+          payment_type_raw?: string | null
+          reference?: string | null
+          referrer?: string | null
+          row_hash?: string
+          run_label?: string | null
+          salesperson?: string | null
+          seq?: never
+          settlement_date?: string | null
+          source?: string
+          source_account?: string | null
+          statement_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commission_rows_book_fkey"
+            columns: ["book"]
+            isOneToOne: false
+            referencedRelation: "commission_books"
+            referencedColumns: ["book"]
+          },
+          {
+            foreignKeyName: "commission_rows_statement_id_fkey"
+            columns: ["statement_id"]
+            isOneToOne: false
+            referencedRelation: "commission_statements"
+            referencedColumns: ["statement_id"]
+          },
+        ]
+      }
+      commission_statements: {
+        Row: {
+          agreement: string | null
+          filename: string
+          imported_at: string
+          imported_by: string | null
+          invoiced_date: string | null
+          period: string
+          row_count: number
+          run_label: string | null
+          source: string
+          statement_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          agreement?: string | null
+          filename: string
+          imported_at?: string
+          imported_by?: string | null
+          invoiced_date?: string | null
+          period: string
+          row_count?: number
+          run_label?: string | null
+          source: string
+          statement_id: string
+        }
+        Update: {
+          agreement?: string | null
+          filename?: string
+          imported_at?: string
+          imported_by?: string | null
+          invoiced_date?: string | null
+          period?: string
+          row_count?: number
+          run_label?: string | null
+          source?: string
+          statement_id?: string
+        }
+        Relationships: []
+      }
       companies: {
         Row: {
           address: string | null
@@ -4422,6 +4793,12 @@ export type Database = {
     }
     Functions: {
       _audit_actor: { Args: Record<PropertyKey, never>; Returns: string }
+      _commission_rebuild: { Args: { _from?: string }; Returns: number }
+      _commission_scope: { Args: { _books: string[] }; Returns: string[] }
+      _commission_shift_month: {
+        Args: { _by: number; _month: string }
+        Returns: string
+      }
       _deal_close_to_lost:
         | {
             Args: {
@@ -4496,6 +4873,52 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
+      }
+      commission_admin_overview: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      commission_allowed_books: {
+        Args: Record<PropertyKey, never>
+        Returns: string[]
+      }
+      commission_book_breakdown: { Args: { _month: string }; Returns: Json }
+      commission_dashboard: { Args: { _books?: string[] }; Returns: Json }
+      commission_export: {
+        Args: { _books?: string[]; _month: string }
+        Returns: Json
+      }
+      commission_import: {
+        Args: { _rebuild?: boolean; _rows: Json }
+        Returns: Json
+      }
+      commission_is_admin: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
+      commission_loan_rows: {
+        Args: { _loan_key: string; _month: string }
+        Returns: Json
+      }
+      commission_loans: {
+        Args: {
+          _books?: string[]
+          _limit?: number
+          _month: string
+          _offset?: number
+          _search?: string
+        }
+        Returns: Json
+      }
+      commission_my_access: { Args: Record<PropertyKey, never>; Returns: Json }
+      commission_rebuild: { Args: Record<PropertyKey, never>; Returns: number }
+      commission_set_grant: {
+        Args: { _book: string; _on: boolean; _user_id: string }
+        Returns: Json
+      }
+      commission_set_period: {
+        Args: { _month: string; _note?: string; _partial: boolean }
+        Returns: Json
       }
       connect_email_record: {
         Args: {

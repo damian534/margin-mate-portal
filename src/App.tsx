@@ -35,6 +35,7 @@ import OAuthConsent from "./pages/OAuthConsent";
 import FundsPosition from "./pages/FundsPosition";
 import Newsfeed from "./pages/Newsfeed";
 import Workflows from "./pages/Workflows";
+import Commissions from "./pages/Commissions";
 import FactFind from "./pages/FactFind";
 import FactFindClient from "./pages/FactFindClient";
 import FactFindOpen from "./pages/FactFindOpen";
@@ -105,6 +106,7 @@ const App = () => (
               </ProtectedRoute>
             } />
             <Route path="/workflows" element={<ProtectedRoute requiredRole="broker_or_admin"><Workflows /></ProtectedRoute>} />
+            <Route path="/admin/commissions" element={<ProtectedRoute requiredRole="broker_or_admin"><Commissions /></ProtectedRoute>} />
             <Route path="/tools" element={
               <ProtectedRoute>
                 <Tools />

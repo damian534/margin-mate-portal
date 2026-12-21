@@ -344,6 +344,27 @@
       "when": 1797561770838,
       "tag": "0048_reminder_log_staff_only",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1797811085304,
+      "tag": "0049_commissions_portfolio",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797811165424,
+      "tag": "0050_commission_import_safe_update",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1797811754343,
+      "tag": "0051_commission_dashboard_exact",
+      "breakpoints": true
     }
   ]
 }

@@ -2,7 +2,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import {
   TrendingUp, Briefcase, ListTodo, Contact as ContactIcon, Building2, Share2,
   Mail as MailIcon, BarChart3, Wrench, Landmark, Settings2, LogOut,
-  PanelLeftClose, PanelLeftOpen, ChevronDown, Star, Newspaper, Workflow, ClipboardCheck, PauseCircle, CircleX, BadgeCheck, CheckCircle2, type LucideIcon,
+  PanelLeftClose, PanelLeftOpen, ChevronDown, Star, Newspaper, Workflow, Coins, ClipboardCheck, PauseCircle, CircleX, BadgeCheck, CheckCircle2, type LucideIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
@@ -12,6 +12,7 @@ import { AlertsBell } from '@/components/AlertsBell';
 
 import { TOOLS } from '@/lib/toolsCatalog';
 import { useToolVisibility } from '@/hooks/useToolVisibility';
+import { useCommissionAccess } from '@/hooks/useCommissionAccess';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuSeparator, DropdownMenuTrigger,
@@ -53,6 +54,8 @@ export function AppSideNav({ activeTab, onSelectTab, pendingReferralsCount = 0 }
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { isToolEnabled } = useToolVisibility();
+  // Shown only when the database says this person may see a commission book.
+  const { access: commissionAccess } = useCommissionAccess();
 
   const suffix = isPreviewMode ? '?preview=true' : '';
   const onCrm = pathname === '/admin';
@@ -68,6 +71,7 @@ export function AppSideNav({ activeTab, onSelectTab, pendingReferralsCount = 0 }
       ? [
           { label: 'Workflows', icon: Workflow, path: '/workflows', onClick: () => navigate(`/workflows${suffix}`) },
           { label: 'Settlements', icon: Landmark, path: '/admin/settlements', onClick: () => navigate(`/admin/settlements${suffix}`) },
+          ...(commissionAccess.can_view ? [{ label: 'Commissions', icon: Coins, path: '/admin/commissions', onClick: () => navigate('/admin/commissions') }] : []),
           { label: 'Settings', icon: Settings2, path: '/admin/settings', onClick: () => navigate(`/admin/settings${suffix}`) },
         ]
       : []),
