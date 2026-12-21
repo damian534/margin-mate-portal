@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
   PENDING_APPROVAL_STAGES, TICK_COLUMNS, WHITEBOARD_COLUMNS, TICKS, FILTERS, BOOKED_STAGES, against, applyView, buildRows, fyEndYear, fyQuarters, isOverdue, monthView, performance, split, targetFor, yearProgress, fyQuarter, inPeriod, matchesFilter, missingTicks, money, needsAttention, parseTarget, periodFor, quarterOf, quarterProgress, quarterTarget,
-  requiredTicks, todayIso, upcomingQuarter, withQuarterTarget, manualForm, manualPatch, MANUAL_COLUMNS, sampleWhiteboard, shiftPeriod, sourceBreakdown, statusFor, tickPatch, toCsv, totals, viewTitle,
+  requiredTicks, todayIso, upcomingQuarter, withQuarterTarget, manualForm, manualPatch, MANUAL_COLUMNS, sampleWhiteboard, settledDateProblem, withSettled, shiftPeriod, sourceBreakdown, statusFor, tickPatch, toCsv, totals, viewTitle,
   type WbLead, type WbLookups, type WbSettlement, type WbTarget,
 } from './whiteboard';
 
@@ -244,6 +244,19 @@ describe('coming up this month and the upcoming quarter', () => {
     expect(upcomingQuarter(rows, '2027-01-01').label).toBe('Apr–Jun 2027'); expect(upcomingQuarter(rows, '2027-01-01').rows.map(r => r.id)).toEqual(['apr1']);
   });
   it('is empty with zero totals when there is nothing', () => { expect(upcomingQuarter([], TODAY)).toMatchObject({ rows: [], count: 0, value: 0, bookedCount: 0, estimatedCount: 0 }); expect(monthView(rows, '2026-10-10')).toMatchObject({ count: 0, value: 0, remaining: [], settled: [], all: [] }); });
+  it('marking a deal settled moves it to Settled on the chosen date, once, and every month and quarter total moves with it', () => {
+    const data = { settlements: [settlement('a', { lead_id: 'L1', settlement_date: '2027-01-20', loan_amount: 700_000 }), settlement('b', { settlement_date: '2026-12-18' }), { ...settlement('deal-L2', { lead_id: 'L2', settlement_date: '2027-02-03', loan_amount: 300_000 }), virtual: true }], lookups: lookups({ leads: { L1: lead('L1'), L2: lead('L2', { wip_status: 'lodged' }) } }) };
+    const before = buildRows(data.settlements, data.lookups, DM).rows;
+    expect(before.find(r => r.leadId === 'L1')).toMatchObject({ status: 'booked', date: '2027-01-20' });
+    const after = withSettled(data, 'L1', '2026-12-22'); const rows = buildRows(after.settlements, after.lookups, DM).rows;
+    expect(rows).toHaveLength(3); expect(rows.find(r => r.leadId === 'L1')).toMatchObject({ status: 'settled', date: '2026-12-22', amount: 700_000 });
+    expect(after.lookups.leads.L1).toMatchObject({ wip_status: 'settled', settled_date: '2026-12-22' }); expect(after.lookups.leads.L2).toEqual(data.lookups.leads.L2); expect(data.settlements[0].status).toBe('booked');
+    const dec = (list: typeof rows) => totals(list.filter(r => inPeriod(r.date, periodFor('month', '2026-12-15')))); const q3 = (list: typeof rows) => list.filter(r => inPeriod(r.date, periodFor('quarter', '2027-01-15')));
+    expect(dec(before)).toMatchObject({ settledCount: 0 }); expect(dec(rows)).toMatchObject({ settledCount: 1, settledValue: 700_000 }); expect(q3(before)).toHaveLength(2); expect(q3(rows).map(r => r.leadId)).toEqual(['L2']);
+    // A deal with no settlement row of its own still shows exactly once after settling.
+    const virtual = withSettled(data, 'L2', '2026-12-21'); expect(buildRows(virtual.settlements, virtual.lookups, DM).rows.filter(r => r.leadId === 'L2')).toMatchObject([{ status: 'settled', date: '2026-12-21' }]);
+    expect(settledDateProblem('2026-12-22', '2026-12-22')).toBeNull(); expect(settledDateProblem('2026-12-23', '2026-12-22')).toMatch(/future/); expect(settledDateProblem('', '2026-12-22')).toMatch(/Choose/); expect(settledDateProblem('2026-13-40', '2026-12-22')).toMatch(/Choose/);
+  });
   it('a deal with a projected date and no settlement row is counted once, and never when it already has a row, is settled or is shelved', () => {
     const virtual = (id: string, leadId: string) => settlement(id, { lead_id: leadId, virtual: true, settlement_date: '2027-02-01', loan_amount: 300_000 });
     const look = lookups({ leads: { est, early, done: lead('done', { wip_status: 'settled' }), gone: lead('gone', { status: 'lost/archived', wip_status: null }) } });
@@ -397,7 +410,9 @@ describe('the page and its storage', () => {
   });
   it('the Whiteboard never writes a deal directly, and writes settlements only through the tick save and the hand-entered correction', () => {
     const api = read('src/lib/whiteboardApi.ts'); const page = [read('src/components/settlements/Whiteboard.tsx'), read('src/pages/Settlements.tsx')].join('\n');
-    expect(api).not.toMatch(/from\('(leads|loan_splits|contacts|profiles|lead_statuses|wip_statuses)'\)\s*\.(update|insert|delete|upsert)/);
+    expect(api).not.toMatch(/from\('(loan_splits|contacts|profiles|lead_statuses|wip_statuses)'\)\s*\.(update|insert|delete|upsert)/); expect(api).not.toMatch(/from\('leads'\)\s*\.(insert|delete|upsert)/);
+    // The one direct write to a deal is Mark settled: the deal's own settle write, refused for a deal that already has a settled date.
+    expect(api.match(/from\('leads'\)\.update\(/g)).toHaveLength(1); expect(api).toContain("db.from('leads').update(settlementTransition('wip_status', 'settled', date)).eq('id', leadId).is('settled_date', null).select('id')");
     expect(api).not.toMatch(/\.upsert\(/);
     // The one delete clears a single quarter's target; nothing else on the page can delete.
     expect(api.match(/\.delete\(/g)).toHaveLength(1); expect(api).toContain("from('settlement_targets').delete().eq('broker_id', brokerId).eq('target_period', 'quarterly').eq('target_year', year).eq('target_month', startMonth)");

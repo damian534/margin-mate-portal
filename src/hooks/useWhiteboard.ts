@@ -3,13 +3,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
 import { whiteboardApi, type WhiteboardData } from '@/lib/whiteboardApi';
-import { SAMPLE_BROKER_ID, buildRows, money, monthLabel, quarterOf, sampleWhiteboard, shortDate, todayIso, withQuarterTarget, type Quarter, type WbRow } from '@/lib/whiteboard';
+import { SAMPLE_BROKER_ID, buildRows, money, monthLabel, quarterOf, sampleWhiteboard, shortDate, todayIso, withQuarterTarget, withSettled, settledDateProblem, type Quarter, type WbRow } from '@/lib/whiteboard';
 
 const NO_LOOKUPS = { leads: {}, splits: [], people: {}, contacts: {} };
 
 /**
  * One brokerage's settlements, shared by every Settlements tab (same cache, so a change on one tab shows on the others),
- * with the two saves the tabs share: a quarter's target and a loan's projected settlement date.
+ * with the saves the tabs share: a quarter's target, a loan's projected settlement date and marking a deal settled.
  * Reports may pass another brokerage (super admins only can read it); everything else uses the signed-in brokerage.
  */
 export function useWhiteboard(api: typeof whiteboardApi = whiteboardApi, today: string = todayIso(), brokerOverride?: string | null) {
@@ -61,6 +61,28 @@ export function useWhiteboard(api: typeof whiteboardApi = whiteboardApi, today: 
     }
   };
 
-  return { data, isLoading, error, refetch, queryKey, brokerId, isPreviewMode, built, rows: built.rows, targets, today, brokerName: data?.lookups.people[brokerId || ''] || null, changeTarget, changeDate };
+  /**
+   * Marks a deal settled on the chosen date, through the same write as the deal's own stage change. The screen changes
+   * only after the save succeeds. Returns null when done, or the reason it was not done (nothing is changed then).
+   */
+  const markSettled = async (row: WbRow, date: string, localToday: string): Promise<string | null> => {
+    if (!row.leadId) return 'This settlement has no deal behind it.';
+    if (row.status === 'settled') return 'This loan is already settled.';
+    const problem = settledDateProblem(date, localToday); if (problem) return problem;
+    try {
+      if (!isPreviewMode) await api.markSettled(row.leadId, date);
+      queryClient.setQueryData<WhiteboardData>(queryKey, old => old && withSettled(old, row.leadId!, date));
+      if (!isPreviewMode) void queryClient.invalidateQueries({ queryKey });
+      const moved = monthLabel(date) === monthLabel(row.date) ? `Counted as settled in ${monthLabel(date)}.` : `Moved from ${monthLabel(row.date)} to ${monthLabel(date)}${quarterOf(date).label === quarterOf(row.date).label ? '' : ` (${quarterOf(date).label})`}.`;
+      toast.success(`${row.name} marked settled on ${shortDate(date)}${sample}`, { description: `${moved}${isPreviewMode ? '' : ' The deal is now at Settled and its timeline is updated.'}` });
+      return null;
+    } catch (cause) {
+      console.error(cause);
+      if ((cause as Error)?.message === 'NOT_CHANGED') { if (!isPreviewMode) void queryClient.invalidateQueries({ queryKey }); return 'Nothing was changed: this deal is already settled, or you do not have access to change it. Settlements is being re-read.'; }
+      return `${row.name} could not be marked settled — nothing was changed. Please try again.`;
+    }
+  };
+
+  return { data, isLoading, error, refetch, queryKey, brokerId, isPreviewMode, built, rows: built.rows, targets, today, brokerName: data?.lookups.people[brokerId || ''] || null, changeTarget, changeDate, markSettled };
 }
 export type WhiteboardState = ReturnType<typeof useWhiteboard>;

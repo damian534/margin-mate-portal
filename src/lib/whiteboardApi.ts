@@ -1,5 +1,6 @@
 import { supabase } from '@/integrations/supabase/client';
 import { getDealDashboard } from '@/lib/crmDashboardGroups';
+import { settlementTransition } from '@/lib/settlementTransition';
 import { MANUAL_COLUMNS, TICK_COLUMNS, type ManualPatch, type TickPatch, type WbLead, type WbLookups, type WbSettlement, type WbSplit, type WbTarget } from '@/lib/whiteboard';
 
 export interface WhiteboardData { settlements: WbSettlement[]; lookups: WbLookups; targets: WbTarget[] }
@@ -91,6 +92,17 @@ export const whiteboardApi = {
     if (!target.settlementId && !target.leadId) throw new Error('Nothing to change');
     const { error } = await db.rpc('settlement_set_projected_date', { _settlement_id: target.settlementId, _lead_id: target.leadId, _new_date: date });
     if (error) throw error;
+  },
+  /**
+   * Moves a deal to Settled with its settled date: the same write the deal's own stage change makes (settlementTransition),
+   * so the database records the timeline entries and updates the one settlement row exactly as it does from the deal.
+   * A deal that already has a settled date matches nothing, so a repeat click or retry changes and records nothing twice.
+   */
+  async markSettled(leadId: string, date: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) throw new Error('Choose a date');
+    const { data, error } = await db.from('leads').update(settlementTransition('wip_status', 'settled', date)).eq('id', leadId).is('settled_date', null).select('id');
+    if (error) throw error;
+    if (!data?.length) throw new Error('NOT_CHANGED');
   },
   /** Saves one calendar quarter's target for a brokerage: changes the existing one, or adds it. `startMonth` is the quarter's first month. */
   async saveQuarterTarget(brokerId: string, year: number, startMonth: number, amount: number) {

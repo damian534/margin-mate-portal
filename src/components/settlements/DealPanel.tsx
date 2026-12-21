@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, LocateFixed, Mail, Phone, X } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, LocateFixed, Mail, Phone, X } from 'lucide-react';
 import { Sheet, SheetClose, SheetDescription, SheetOverlay, SheetPortal, SheetTitle } from '@/components/ui/sheet';
 import * as SheetPrimitive from '@radix-ui/react-dialog';
 import { Button } from '@/components/ui/button';
@@ -9,6 +9,7 @@ import { FF } from '@/lib/ffLook';
 import { useWhiteboard } from '@/hooks/useWhiteboard';
 import type { whiteboardApi } from '@/lib/whiteboardApi';
 import { ProjectedDate } from '@/components/settlements/DateEdit';
+import { MarkSettled } from '@/components/settlements/MarkSettled';
 import { StatusChip } from '@/components/settlements/TopPanels';
 import { FactFindStateBadge, useDealFactFindStates } from '@/components/standalone-fact-find/DealFactFindBadge';
 import { SendClientEmailButton } from '@/components/ConnectEmailComposer';
@@ -83,7 +84,7 @@ function DealSections({ row, data, today, sample }: { row: WbRow; data: DealPane
 
 /**
  * The deal beside Settlements: a right-hand panel over the page, opened from any loan's name. Settlements itself stays as it
- * was underneath. The projected date is changed through the same save as the grid; everything else here is read-only.
+ * was underneath. The projected date is changed through the same save as the grid, and a deal can be marked settled (the deal's own settle write); everything else here is read-only.
  */
 export function DealPanel({ api, today = todayIso(), load = loadDealPanel }: { api?: typeof whiteboardApi; today?: string; load?: typeof loadDealPanel }) {
   const wb = useWhiteboard(api, today);
@@ -93,7 +94,7 @@ export function DealPanel({ api, today = todayIso(), load = loadDealPanel }: { a
   const leadId = row?.leadId ?? null;
   const live = !!leadId && !wb.isPreviewMode;
   // Re-read when the date moves, so the timeline entry the change wrote shows at once.
-  const deal = useQuery({ queryKey: ['deal-panel', leadId, row?.date], enabled: live, staleTime: 15_000, queryFn: () => load(leadId!) });
+  const deal = useQuery({ queryKey: ['deal-panel', leadId, row?.date, row?.status], enabled: live, staleTime: 15_000, queryFn: () => load(leadId!) });
   const showInGrid = () => row && panel.patch({ [DEAL_PARAM]: null, [ROW_PARAM]: null, view: null, p: null, d: row.date, f: null, q: null, hl: row.id });
   return <Sheet open={!!wanted && !wb.isLoading} onOpenChange={open => { if (!open) panel.close(); }}>
     <SheetPortal>
@@ -122,7 +123,9 @@ export function DealPanel({ api, today = todayIso(), load = loadDealPanel }: { a
                 ...(row.leadId ? [] : [['Lender', row.lender], ['Application type', row.applicationType], ['Security address', row.address]] as [string, ReactNode][]),
               ]} />
               {row.status !== 'settled' && <Quiet>{row.leadId ? 'Changing the date here updates the deal’s estimated settlement date, its settlement record and every Settlements total, and is recorded on the deal’s timeline.' : 'Changing the date here updates this settlement record and every Settlements total.'}</Quiet>}
-              {row.status === 'settled' && <Quiet>A settled loan’s date is its actual settlement date and is not changed from Settlements.</Quiet>}
+              {row.status === 'settled' && <p className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-semibold ${FF.green}`} data-testid="panel-settled-state"><CheckCircle2 className="h-4 w-4" aria-hidden />Settled on {shortDate(row.date)}</p>}
+              {row.status === 'settled' && <Quiet>A settled loan’s date is its actual settlement date and is not changed from Settlements. To take a loan back out of Settled, open the full deal.</Quiet>}
+              {row.status !== 'settled' && row.leadId && <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border pt-3" data-testid="panel-mark-settled"><MarkSettled row={row} onConfirm={wb.markSettled} /><p className={`${FF.meta} min-w-0 flex-1`}>Has this loan settled? Mark it here — you confirm the settled date first.</p></div>}
             </Card>
             {row.leadId && (wb.isPreviewMode ? <p className={FF.empty} data-testid="deal-panel-sample">Sample mode: this is a made-up deal, so its contact details, tasks and timeline are not shown.</p>
               : deal.isLoading ? <p className="py-8 text-center text-sm text-muted-foreground" data-testid="deal-panel-loading">Loading the deal…</p>

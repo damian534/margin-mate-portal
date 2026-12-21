@@ -367,3 +367,18 @@ export function sampleWhiteboard(today: string) {
   const leads: Record<string, WbLead> = Object.fromEntries(Object.entries(STAGES).map(([id, stage]) => [id, { id, status: 'in_progress', wip_status: stage, source: 'client_referral', loan_purpose: stage === 'settled' ? 'Purchase — owner occupied' : null, assigned_to: 'sample-assistant', referral_partner_id: null, referred_by_contact_id: null, settled_date: null }]));
   return { settlements, lookups: { leads, splits: [], stageLabel: (lead: WbLead) => LABELS[lead.wip_status || ''] ?? null, people: { [SAMPLE_BROKER_ID]: 'Damian Medici', 'sample-assistant': 'Casey Assistant (Sample)' }, contacts: {} } as WbLookups, targets: withQuarterTarget([], thisQuarter, 6_000_000) };
 }
+
+/** A settled date is a real calendar date that is not after today. */
+export const settledDateProblem = (date: string, today: string) => !/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)) ? 'Choose the date the loan settled.' : date > today ? 'A settled date cannot be in the future. For a loan that has not settled yet, change its projected date instead.' : null;
+/**
+ * What Settlements shows once a deal has been marked settled: the deal reads Settled with its settled date and its row
+ * takes that date, so every total, month and quarter moves with it. A deal that had no settlement row yet keeps its one row.
+ */
+export function withSettled<T extends { settlements: WbSettlement[]; lookups: WbLookups }>(data: T, leadId: string, date: string): T {
+  const lead = data.lookups.leads[leadId];
+  return {
+    ...data,
+    settlements: data.settlements.map(s => s.lead_id === leadId ? { ...s, virtual: false, status: 'settled', settlement_date: date } : s),
+    lookups: { ...data.lookups, leads: lead ? { ...data.lookups.leads, [leadId]: { ...lead, wip_status: 'settled', settled_date: date } } : data.lookups.leads },
+  };
+}
