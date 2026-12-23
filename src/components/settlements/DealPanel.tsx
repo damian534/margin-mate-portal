@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
 import { AmountEdit, ConfirmChange, QuickNote, QuickTask, SettledDate, StageControl, type Dirty } from '@/components/settlements/PanelEdits';
@@ -106,7 +106,7 @@ export function DealPanel({ api, today = todayIso(), load = loadDealPanel }: { a
   const leadId = row?.leadId ?? null;
   const live = !!leadId && !wb.isPreviewMode;
   // Re-read when the date moves, so the timeline entry the change wrote shows at once.
-  const deal = useQuery({ queryKey: ['deal-panel', leadId, row?.date, row?.status], enabled: live, staleTime: 15_000, queryFn: () => load(leadId!) });
+  const deal = useQuery({ queryKey: ['deal-panel', leadId, row?.date, row?.status, row?.stage, row?.amount], enabled: live, staleTime: 15_000, queryFn: () => load(leadId!) });
   /** A quick note or task: saved, then the deal is re-read so it shows at once. */
   const quick = async (work: () => Promise<void>, done: string, failed: string) => { try { await work(); await deal.refetch(); toast.success(done); return null; } catch (cause) { console.error(cause); return failed; } };
   const actions: QuickActions = {
@@ -116,9 +116,12 @@ export function DealPanel({ api, today = todayIso(), load = loadDealPanel }: { a
     complete: taskId => quick(() => panelWrites.completeTask(taskId), 'Task marked done', 'The task could not be marked done. Please try again.'),
   };
   const unsaved = Object.values(dirty).some(Boolean);
+  /** Typed but unsaved amount, note or task: every way out of the panel asks first, and the browser warns on a reload or tab close. */
+  const mayLeave = () => { if (unsaved && !window.confirm('You have unsaved changes in this panel. Leave and discard them?')) return false; setDirty({}); return true; };
+  useEffect(() => { if (!unsaved) return; const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; }; window.addEventListener('beforeunload', warn); return () => window.removeEventListener('beforeunload', warn); }, [unsaved]);
   const amountLocked = !row?.leadId ? null : wb.isPreviewMode ? null : !deal.data ? 'Loading…' : deal.data.splits.length ? 'Set by its loan splits — change it on the full deal.' : null;
-  const showInGrid = () => row && panel.patch({ [DEAL_PARAM]: null, [ROW_PARAM]: null, view: null, p: null, d: row.date, f: null, q: null, hl: row.id });
-  return <Sheet open={!!wanted && !wb.isLoading} onOpenChange={open => { if (open) return; if (unsaved && !window.confirm('You have unsaved changes in this panel. Close it and discard them?')) return; setDirty({}); panel.close(); }}>
+  const showInGrid = () => row && mayLeave() && panel.patch({ [DEAL_PARAM]: null, [ROW_PARAM]: null, view: null, p: null, d: row.date, f: null, q: null, hl: row.id });
+  return <Sheet open={!!wanted && !wb.isLoading} onOpenChange={open => { if (open) return; if (!mayLeave()) return; panel.close(); }}>
     <SheetPortal>
       <SheetOverlay className="bg-black/40" data-testid="deal-panel-backdrop" />
       <SheetPrimitive.Content data-testid="deal-panel" aria-describedby="deal-panel-about"
@@ -131,7 +134,7 @@ export function DealPanel({ api, today = todayIso(), load = loadDealPanel }: { a
             {row && <div className="flex flex-wrap items-center gap-2"><StatusChip row={row} /><span className="text-sm font-semibold tabular-nums" data-testid="deal-panel-amount">{row.amount ? money(row.amount) : '—'}</span></div>}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            {row?.leadId && <Button asChild variant="outline" size="sm" className="h-9 gap-1"><Link to={fullDealPath(row.leadId, wb.isPreviewMode)} data-testid="open-full-deal">Open full deal<ArrowUpRight className="h-3.5 w-3.5" aria-hidden /></Link></Button>}
+            {row?.leadId && <Button asChild variant="outline" size="sm" className="h-9 gap-1"><Link to={fullDealPath(row.leadId, wb.isPreviewMode)} data-testid="open-full-deal" onClick={event => { if (!mayLeave()) event.preventDefault(); }}>Open full deal<ArrowUpRight className="h-3.5 w-3.5" aria-hidden /></Link></Button>}
             <SheetClose asChild><Button variant="ghost" size="icon" className="h-9 w-9" aria-label="Close the deal panel" data-testid="deal-panel-close"><X className="h-4 w-4" aria-hidden /></Button></SheetClose>
           </div>
         </header>

@@ -37,7 +37,7 @@ const data = (): WhiteboardData => ({
   lookups: { leads: { 'lead-a': { id: 'lead-a', status: 'in_progress', wip_status: 'pending_settlement', source: 'google', loan_purpose: null, assigned_to: null, referral_partner_id: null, referred_by_contact_id: null, settled_date: null }, 'lead-e': { id: 'lead-e', status: 'in_progress', wip_status: 'formal_approval', source: 'google', loan_purpose: null, assigned_to: null, referral_partner_id: null, referred_by_contact_id: null, settled_date: null } }, stageLabel: lead => ({ pending_settlement: 'Pending Settlement', formal_approval: 'Formal Approval' } as Record<string, string>)[lead.wip_status || ''] ?? null, splits: [], people: { 'dm-user': 'Damian Medici' }, contacts: {} },
   targets: [{ target_period: 'quarterly', target_year: 2026, target_month: 10, target_amount: 2_800_000 }],
 });
-const api = { load: vi.fn(), saveTick: vi.fn(), saveQuarterTarget: vi.fn(), clearQuarterTarget: vi.fn(), saveManual: vi.fn(), setProjectedDate: vi.fn() };
+const api = { load: vi.fn(), saveTick: vi.fn(), saveQuarterTarget: vi.fn(), clearQuarterTarget: vi.fn(), saveManual: vi.fn(), setProjectedDate: vi.fn(), markSettled: vi.fn(), setStage: vi.fn(), setSettledDate: vi.fn(), setAmount: vi.fn(), markLost: vi.fn(), reopen: vi.fn() };
 const block = (kind: 'current' | 'upcoming') => within(screen.getByTestId(kind === 'current' ? 'quarter-2026-10' : 'quarter-2027-1'));
 /** The Settlements tabs as the page switches them: by the view in the address. */
 function Tabs() { const [params] = useSearchParams(); const view = params.get('view'); const props = { api: api as unknown as typeof whiteboardApi, today: TODAY }; return view === 'targets' ? <TargetsTab {...props} /> : view === 'performance' ? <PerformanceTab {...props} /> : view === 'attention' ? <AttentionTab {...props} /> : <Whiteboard {...props} />; }
@@ -504,5 +504,57 @@ describe('the deal side panel', () => {
   it('a failed read of the deal says so and keeps the settlement details', async () => {
     loadDeal.mockRejectedValue(new Error('offline')); const panel = await open('Alex Pilot', '/admin/settlements');
     expect((await panel.findByTestId('deal-panel-error')).textContent).toContain('couldn’t be loaded'); expect(panel.getByTestId('panel-settlement')).toBeTruthy();
+  });
+});
+
+describe('editing a deal from the side panel', () => {
+  const STAGES = [{ name: 'formal_approval', label: 'Formal Approval' }, { name: 'pending_settlement', label: 'Pending Settlement' }, { name: 'settled', label: 'Settled' }];
+  const withStages = (patch: Partial<WhiteboardData> = {}) => { const d = data(); api.load.mockImplementation(async () => ({ ...d, lookups: { ...d.lookups, stages: STAGES, lostStatus: 'lost/archived' }, ...patch })); };
+  const open = async (deal = 'lead-a') => { show(`/admin/settlements?q=a&deal=${deal}`); const panel = within(await screen.findByTestId('deal-panel')); await panel.findByTestId('panel-loan'); return panel; };
+  beforeEach(() => { withStages(); for (const save of [api.markSettled, api.setStage, api.setSettledDate, api.setAmount, api.markLost, api.reopen]) save.mockResolvedValue(undefined); });
+  it('lender and broker are shown as plain text, with no edit control', async () => {
+    const panel = await open();
+    for (const [card, label] of [['panel-settlement', 'Broker'], ['panel-loan', 'Lender']]) { const dd = within(panel.getByTestId(card)).getByText(label, { selector: 'dt' }).nextElementSibling!; expect(dd.textContent).toBe(label === 'Broker' ? 'Damian Medici' : 'CBA'); expect(dd.querySelector('button, input, select, [role="combobox"]')).toBeNull(); }
+  });
+  it('the amount is locked with the reason when the deal has loan splits, and editable when it has none', async () => {
+    const panel = await open(); expect(panel.getByTestId('amount-locked').textContent).toBe('Set by its loan splits — change it on the full deal.'); expect(panel.queryByTestId('edit-amount')).toBeNull(); cleanup();
+    loadDeal.mockImplementation(async () => ({ ...dealData(), splits: [] })); const free = await open();
+    fireEvent.click(await free.findByTestId('edit-amount')); const box = free.getByTestId('amount-input') as HTMLInputElement;
+    fireEvent.change(box, { target: { value: '0' } }); fireEvent.click(free.getByTestId('amount-save')); expect(free.getByTestId('amount-error').textContent).toBe('Enter a loan amount above $0.'); expect(api.setAmount).not.toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: '612345' } }); expect(box.value).toBe('612,345'); fireEvent.click(free.getByTestId('amount-cancel')); expect(free.getByTestId('panel-amount').textContent).toContain('$500,000'); expect(api.setAmount).not.toHaveBeenCalled();
+    fireEvent.click(free.getByTestId('edit-amount')); fireEvent.change(free.getByTestId('amount-input'), { target: { value: '612345' } }); fireEvent.click(free.getByTestId('amount-save'));
+    await waitFor(() => expect(api.setAmount).toHaveBeenCalledWith('lead-a', 612345)); await waitFor(() => expect(free.queryByTestId('amount-input')).toBeNull()); expect(api.setAmount).toHaveBeenCalledTimes(1);
+  });
+  it('Mark lost asks first: Cancel saves nothing, and a double click on Confirm saves once', async () => {
+    const panel = await open(); fireEvent.click(panel.getByTestId('mark-lost'));
+    const text = (await screen.findByTestId('lost-dialog')).textContent!; expect(text).toContain('Alex Pilot'); expect(text).toContain('$500,000'); expect(text).toContain('Pending Settlement');
+    fireEvent.click(screen.getByTestId('lost-dialog-cancel')); expect(screen.queryByTestId('lost-dialog')).toBeNull(); expect(api.markLost).not.toHaveBeenCalled();
+    fireEvent.click(panel.getByTestId('mark-lost')); const confirm = await screen.findByTestId('lost-dialog-confirm'); fireEvent.click(confirm); fireEvent.click(confirm);
+    await waitFor(() => expect(screen.queryByTestId('lost-dialog')).toBeNull()); expect(api.markLost).toHaveBeenCalledTimes(1); expect(api.markLost).toHaveBeenCalledWith('lead-a', 'lost/archived');
+  });
+  it('a settled deal offers Change for its date and no Mark settled or Mark lost; a future date is refused', async () => {
+    const d = data(); withStages({ settlements: [settlement('b', { client_name: 'Bianca Trial', lead_id: 'lead-b', status: 'settled', settlement_date: '2026-12-03' })], lookups: { ...d.lookups, stages: STAGES, lostStatus: 'lost/archived', leads: { 'lead-b': { ...d.lookups.leads['lead-a'], id: 'lead-b', wip_status: 'settled', settled_date: '2026-12-03' } } } });
+    const panel = await open('lead-b'); expect(panel.queryByTestId('mark-settled')).toBeNull(); expect(panel.queryByTestId('mark-lost')).toBeNull(); expect(panel.getByTestId('panel-settled-state').textContent).toContain('03/12/2026');
+    fireEvent.click(panel.getByTestId('change-settled-date')); fireEvent.change(await screen.findByTestId('mark-settled-date'), { target: { value: '2099-01-01' } });
+    expect(screen.getByTestId('mark-settled-problem').textContent).toContain('cannot be in the future'); expect((screen.getByTestId('mark-settled-confirm') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByTestId('mark-settled-date'), { target: { value: '2026-11-20' } }); fireEvent.click(screen.getByTestId('mark-settled-confirm'));
+    await waitFor(() => expect(api.setSettledDate).toHaveBeenCalledWith('lead-b', '2026-11-20')); expect(api.setSettledDate).toHaveBeenCalledTimes(1);
+  });
+  it('a typed note is saved to the deal once and warns before the panel closes or leaves while it is unsaved', async () => {
+    auth.value = { ...auth.value, user: { id: 'dm-user' } } as typeof auth.value; const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const panel = await open(); fireEvent.change(panel.getByTestId('note-input'), { target: { value: 'Rang the lender' } });
+    fireEvent.click(panel.getByTestId('deal-panel-close')); fireEvent.click(panel.getByTestId('panel-show-in-grid')); fireEvent.click(panel.getByTestId('open-full-deal'));
+    expect(ask).toHaveBeenCalledTimes(3); expect(screen.getByTestId('where').textContent).toBe('/admin/settlements?q=a&deal=lead-a'); expect((panel.getByTestId('note-input') as HTMLTextAreaElement).value).toBe('Rang the lender');
+    fireEvent.click(panel.getByTestId('note-add')); await waitFor(() => expect((panel.getByTestId('note-input') as HTMLTextAreaElement).value).toBe(''));
+    expect(db.calls.filter(c => c.table === 'notes' && c.op === 'insert').map(c => c.payload)).toEqual([{ lead_id: 'lead-a', content: 'Rang the lender', author_id: 'dm-user' }]);
+    fireEvent.click(panel.getByTestId('deal-panel-close')); expect(ask).toHaveBeenCalledTimes(3); await waitFor(() => expect(screen.queryByTestId('deal-panel')).toBeNull()); ask.mockRestore();
+  });
+  it('a task is added to the deal and an open task is marked done', async () => {
+    auth.value = { ...auth.value, user: { id: 'dm-user' } } as typeof auth.value; const panel = await open();
+    fireEvent.change(panel.getByTestId('task-input'), { target: { value: 'Book settlement' } }); fireEvent.click(panel.getByTestId('task-add'));
+    await waitFor(() => expect(db.calls.some(c => c.table === 'tasks' && c.op === 'insert')).toBe(true));
+    expect(db.calls.find(c => c.table === 'tasks' && c.op === 'insert')!.payload).toMatchObject({ lead_id: 'lead-a', title: 'Book settlement', due_date: null, created_by: 'dm-user', assigned_to: 'dm-user' });
+    fireEvent.click(panel.getByTestId('task-done')); await waitFor(() => expect(db.calls.some(c => c.table === 'tasks' && c.op === 'update')).toBe(true));
+    const done = db.calls.find(c => c.table === 'tasks' && c.op === 'update')!; expect(done.payload).toMatchObject({ completed: true }); expect(done.filters).toEqual([['id', 't1'], ['completed', false]]);
   });
 });
