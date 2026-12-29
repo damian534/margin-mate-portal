@@ -22,6 +22,11 @@ describe('addresses that open a deal’s file', () => {
     expect(tab('/admin?lead=d1&section=fact-find')).toBe('fact_find'); expect(tab('/admin?lead=d1&tab=documents')).toBe('documents'); expect(tab('/admin?lead=d1#documents')).toBe('documents');
     expect(tab('/admin?lead=d1')).toBeNull(); expect(tab('/admin?lead=d1&tab=onboarding')).toBeNull();
   });
+  it('has eight tabs, and links naming the removed Structure or Privacy & consents tab fall back to Summary', () => {
+    expect(CLIENT_FILE_TABS.map(t => t.label)).toEqual(['Summary', 'Fact Find', 'Documents', 'Lending', 'Funds Position', 'E-Sign', 'Notes', 'Communications']);
+    for (const word of ['section=structure', 'section=consent', 'section=privacy-consents', 'tab=structure', 'tab=consent', 'section=unknown']) expect(tab(`/admin?lead=d1&${word}`)).toBeNull();
+    expect(tab('/admin?lead=d1#structure')).toBeNull();
+  });
   it('builds a link that opens the same tab, and closing keeps the rest of the address', () => {
     for (const { key } of CLIENT_FILE_TABS) expect(tab(dealFilePath('d1', key)) ?? 'summary').toBe(key);
     expect(withDealFile(new URLSearchParams('lead=d1&section=documents&preview=true'), null).toString()).toBe('preview=true');

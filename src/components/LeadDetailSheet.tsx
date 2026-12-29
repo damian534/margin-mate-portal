@@ -37,7 +37,6 @@ import { StatusBadge } from '@/components/StatusBadge';
 import { CoApplicantPicker } from '@/components/CoApplicantPicker';
 import { ProfessionalContactsSection } from '@/components/ProfessionalContactsSection';
 import { SubjectToFinanceSection } from '@/components/SubjectToFinanceSection';
-import { EntityMapSection } from '@/components/lead/entity-map/EntityMapSection';
 import { PreApprovalSection } from '@/components/PreApprovalSection';
 import { MeetingNotesSection } from '@/components/MeetingNotesSection';
 import { LoanSplitsEditor } from '@/components/LoanSplitsEditor';
@@ -61,7 +60,6 @@ import { ClientsTab } from '@/components/lead/tabs/ClientsTab';
 import { AddressesTab } from '@/components/lead/tabs/AddressesTab';
 import { EmploymentIdTab } from '@/components/lead/tabs/EmploymentIdTab';
 import { FinancialsTab } from '@/components/lead/tabs/FinancialsTab';
-import { ConsentTab } from '@/components/lead/tabs/ConsentTab';
 import { CommunicationsTab } from '@/components/lead/tabs/CommunicationsTab';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -2090,10 +2088,6 @@ export function LeadDetailSheet({
           </div>
           )}
 
-          {activeTab === 'structure' && (
-            <EntityMapSection leadId={lead.id} leadName={[lead.first_name, lead.last_name].filter(Boolean).join(' ')} isPreviewMode={isPreviewMode} />
-          )}
-
 
           {/* Deal Setup + Pre-Approval — side by side when Pre Approval applies */}
           <div id="sec-status" className="scroll-mt-16" />
@@ -2425,9 +2419,6 @@ export function LeadDetailSheet({
           )}
           {activeTab === 'financials' && (
             <FinancialsTab leadId={lead.id} isPreviewMode={isPreviewMode} />
-          )}
-          {activeTab === 'consent' && (
-            <ConsentTab leadId={lead.id} isPreviewMode={isPreviewMode} />
           )}
           {isOpenTab('funding') && (
             <div hidden={activeTab !== 'funding'}>

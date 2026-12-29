@@ -1,5 +1,5 @@
 // The deal file's tabs and the addresses that open them. One list, so the strip, the links and the old-link mapping agree.
-export type ClientFileTab = 'summary' | 'fact_find' | 'documents' | 'clients' | 'addresses' | 'employment' | 'financials' | 'consent' | 'lending' | 'structure' | 'funding' | 'esign' | 'notes' | 'communications';
+export type ClientFileTab = 'summary' | 'fact_find' | 'documents' | 'clients' | 'addresses' | 'employment' | 'financials' | 'lending' | 'funding' | 'esign' | 'notes' | 'communications';
 
 export const CLIENT_FILE_TABS: { key: ClientFileTab; label: string }[] = [
   { key: 'summary', label: 'Summary' },
@@ -7,11 +7,9 @@ export const CLIENT_FILE_TABS: { key: ClientFileTab; label: string }[] = [
   { key: 'documents', label: 'Documents' },
   { key: 'lending', label: 'Lending' },
   { key: 'funding', label: 'Funds Position' },
-  { key: 'structure', label: 'Structure' },
   { key: 'esign', label: 'E-Sign' },
   { key: 'notes', label: 'Notes' },
   { key: 'communications', label: 'Communications' },
-  { key: 'consent', label: 'Privacy & consents' },
 ];
 
 /** The address parameter naming the open tab, e.g. /admin?lead=…&section=documents. */
