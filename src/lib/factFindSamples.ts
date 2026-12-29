@@ -7,7 +7,7 @@ const iso = (now: number, daysAgo: number) => new Date(now - daysAgo * 86_400_00
 const ANSWERS = { jobs: [{ id: 'sample-job', type: 'full_time', employer: 'Sample Employer Pty Ltd', role: 'Sample role' }] } as never;
 
 /** Frankie answered the four mandatory position categories with a mix of items and declarations; Gia completed before they were asked. */
-const POSITION_ANSWERS = { jobs: [{ id: 'sample-job', type: 'full_time', employer: 'Sample Employer Pty Ltd', role: 'Sample role' }], asset_types: ['super'], super_fund: 'Sample Super', super_balance: 85000, accounts: [{ id: 'sample-acc', institution: 'Sample Bank everyday', balance: 3200, wages: true }], position_declared: { insurance: 'none', vehicle: 'none' } } as never;
+const POSITION_ANSWERS = { jobs: [{ id: 'sample-job', type: 'full_time', employer: 'Sample Employer Pty Ltd', role: 'Sample role' }], asset_types: ['super'], super_fund: 'Sample Super', super_balance: 85000, insurances: [{ id: 'sample-insurance', insurer: 'Sample Mutual', insured: 600000, premium: 1800 }], accounts: [{ id: 'sample-acc', institution: 'Sample Bank everyday', balance: 3200, wages: true }], position_declared: { vehicle: 'none' } } as never;
 function person(id: string, name: string, now: number, patch: Partial<FactFindApplicantRow> = {}): FactFindApplicantRow {
   return { id, name, display_order: 0, current_step: 0, revision: 1, answers: ANSWERS, updated_at: iso(now, 1), signed_at: null, signature_name: null, declaration_text: null, signature_ip: null, fact_find_consents: [], fact_find_links: [{ id: `${id}-link`, created_at: iso(now, 6), expires_at: iso(now, -24), revoked_at: null, sent_to: null }], document_requests: [], ...patch };
 }

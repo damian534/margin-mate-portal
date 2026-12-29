@@ -28,7 +28,8 @@ const answerSchema = z.object({
   super_balance: money.optional(), savings: money.optional(), home_contents: money.optional(),
   accounts: z.array(z.object({ id: rowId, institution: short(200), balance: money, wages: z.boolean().optional() }).strict()).max(20).optional(),
   super_fund: short(200).optional(),
-  insurances: z.array(z.object({ id: rowId, insurer: short(200), insured: money, premium: money }).strict()).max(10).optional(),
+  // `insured` is the estimated value. Insurer and premium remain optional so answers saved before the single-field change still load.
+  insurances: z.array(z.object({ id: rowId, insurer: short(200).optional(), insured: money, premium: money.optional() }).strict()).max(10).optional(),
   position_declared: z.object({ super: z.literal('none').optional(), insurance: z.enum(['none', 'shared']).optional(), wages: z.enum(['none', 'shared']).optional(), vehicle: z.enum(['none', 'shared']).optional() }).strict().optional(),
   shares: z.array(valued).max(20).optional(), other_assets: z.array(valued).max(20).optional(),
   asset_types: z.array(z.enum(['super', 'contents'])).max(2).optional(),

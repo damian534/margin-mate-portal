@@ -33,6 +33,17 @@ describe('signed answer pack', () => {
     const blank = employment({ employer_address: ' ' });
     expect('Employer address' in blank || 'Employer phone' in blank).toBe(false);
   });
+  it('uses Estimated value for an older insurance answer and leaves insurer and premium out of the PDF pack', () => {
+    const options = { consent: null, signature: { name: null, at: '2026-12-29T01:00:00Z' } };
+    const sections = factFindPack({ insurances: [{ id: 'old', insurer: 'NRMA', insured: 600000, premium: 1800 }], position_declared: { super: 'none', wages: 'none', vehicle: 'none' } }, options);
+    const rows = Object.fromEntries(sections.find(s => s.title === 'Superannuation, insurance, wages account and vehicle')!.rows);
+    expect(rows['Home & contents insurance']).toBe('Estimated value $600,000');
+    const wording = JSON.stringify(sections);
+    expect(wording).not.toContain('NRMA');
+    expect(wording).not.toContain('1,800');
+    expect(wording).not.toContain('Amount insured');
+    expect(wording).not.toContain('Yearly premium');
+  });
   it('spells out a declared mandatory category and adds no such section to a fact find completed before the rule', () => {
     const options = { consent: null, signature: { name: null, at: '2026-12-29T01:00:00Z' } };
     const sections = factFindPack({ asset_types: ['super'], super_balance: 80000, super_fund: 'Hostplus', accounts: [{ id: 'a', institution: 'ANZ', balance: 2000, wages: true }], position_declared: { insurance: 'none', vehicle: 'none' } }, options);

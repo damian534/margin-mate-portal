@@ -273,10 +273,18 @@ describe('four mandatory position categories (29 Dec 2026)', () => {
     expect(keptDeclarations({ position_declared: { vehicle: 'none', insurance: 'shared' } })).toEqual({ vehicle: 'none', insurance: 'shared' });
     expect(stepProblems(5, { ...items, vehicles: [], position_declared: keptDeclarations(both) }, today)).toEqual(['Vehicle: add your vehicle, or tick “I don’t have a vehicle”.']);
   });
-  it('asks for the insurer on an added policy and never accepts "shared" for super', () => {
-    expect(stepIssues(5, { ...items, insurances: [{ id: 'i', insurer: ' ', insured: null, premium: null }] }, today)).toEqual([{ field: 'insurance-insurer-i', text: 'Enter the insurer for home & contents insurance 1, or remove it.' }]);
+  it('requires an estimated value on a new policy, keeps older policies valid, and never accepts "shared" for super', () => {
+    expect(stepIssues(5, { ...items, insurances: [{ id: 'i', insured: null }] }, today)).toEqual([{ field: 'insurance-insured-i', text: 'Enter the estimated value for home & contents insurance 1, or remove it.' }]);
+    expect(stepIssues(5, { ...items, insurances: [{ id: 'old', insurer: 'NRMA', insured: null, premium: 1800 }] }, today)).toEqual([]);
     expect(requiredAnswer('super', { position_declared: { super: 'shared' as never } })).toBeNull();
     expect(requiredAnswer('vehicle', { position_declared: { vehicle: 'shared' } })).toBe('shared');
+  });
+  it('shows only Estimated value for new and older insurance answers, without insurer or premium', () => {
+    const lines = requiredLines(items, money);
+    expect(lines.find(line => line.key === 'insurance')?.text).toBe('Estimated value $600,000');
+    expect(lines.find(line => line.key === 'insurance')?.text).not.toContain('NRMA');
+    expect(lines.find(line => line.key === 'insurance')?.text).not.toContain('1,800');
+    expect(requiredLines({ ...items, insurances: [{ id: 'old', insurer: 'NRMA', insured: null, premium: 1800 }] }, money).find(line => line.key === 'insurance')?.text).toBe('Added');
   });
   it('one applicant’s answers never satisfy another’s: each is checked on their own answers only', () => {
     const main = items; const partner: FactFindAnswers = {};

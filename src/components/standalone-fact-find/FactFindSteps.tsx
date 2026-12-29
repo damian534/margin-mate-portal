@@ -284,7 +284,7 @@ export function PositionStep({ answers: a, change: save, shared = [] }: StepProp
 
   const addRequired = (key: RequiredKey) => {
     if (key === 'super') { change({ asset_types: [...picked.filter(x => x !== 'super'), 'super'] }); showField('super-balance'); }
-    else if (key === 'insurance') { const added = { id: newId(), insurer: '', insured: null, premium: null }; change({ insurances: [...insurances, added] }); showField(`insurance-insurer-${added.id}`); }
+    else if (key === 'insurance') { const added = { id: newId(), insured: null }; change({ insurances: [...insurances, added] }); showField(`insurance-insured-${added.id}`); }
     else if (key === 'wages') { const added = { id: newId(), institution: '', balance: null, wages: true }; setAccounts([...accounts, added]); showField(`account-institution-${added.id}`); }
     else { const added = newVehicle(); change({ vehicles: [...vehicles, added] }); showField(`vehicle-description-${added.id}`); }
   };
@@ -310,9 +310,7 @@ export function PositionStep({ answers: a, change: save, shared = [] }: StepProp
             sharedLabel={by || answer === 'shared' ? `It’s shared with ${by ?? 'my co-applicant'}, who has already listed it` : undefined} onAdd={() => addRequired(item.key)} onDeclare={value => declare(item.key, value)}>
             {answer === 'item' && added[item.key] && <p className="text-sm text-muted-foreground flex gap-2"><Check className="w-4 h-4 shrink-0 mt-0.5 text-success" />{added[item.key]}</p>}
             {item.key === 'insurance' && insurances.map((x, i) => <Card key={x.id} title={`Home & contents insurance ${i + 1}`} onRemove={() => change({ insurances: insurances.filter(y => y.id !== x.id) })}>
-              <Text id={`insurance-insurer-${x.id}`} label="Insurer" autoComplete="off" placeholder="e.g. NRMA, Allianz" value={x.insurer} onChange={v => setInsurance(x.id, { insurer: v })} />
-              <Money id={`insurance-insured-${x.id}`} label="Amount insured (optional)" value={x.insured} onChange={v => setInsurance(x.id, { insured: v })} />
-              <Money id={`insurance-premium-${x.id}`} label="Yearly premium (optional)" value={x.premium} onChange={v => setInsurance(x.id, { premium: v })} />
+              <Money id={`insurance-insured-${x.id}`} label="Estimated value" hint="Your best estimate is fine." value={x.insured} onChange={v => setInsurance(x.id, { insured: v })} />
             </Card>)}
             {item.key === 'insurance' && insurances.length > 0 && <AddMore onClick={() => addRequired('insurance')}>Add another policy</AddMore>}
           </RequiredRow>; })}

@@ -64,7 +64,7 @@ export function SharedPosition({ shared, own }: { shared: FactFindShared[]; own:
     ...(person.properties ?? []).map(p => `${p.address || 'Property'} — value ${money(p.value)}, loan ${money(p.loan)}`),
     person.super_balance ? `Super ${money(person.super_balance)}` : '',
     ...bankAccounts(person).map(x => `${x.institution || 'Bank account'} — ${money(x.balance)}${x.wages ? ' (wages account)' : ''}`),
-    ...(person.insurances ?? []).map(x => `Home & contents insurance — ${x.insurer || 'insurer not named'}`),
+    ...(person.insurances ?? []).map(x => `Home & contents insurance — ${(x.insured ?? null) !== null ? `Estimated value ${money(x.insured)}` : 'Added'}`),
     ...(person.shares ?? []).map(x => `${x.description || 'Shares / investments'} — ${money(x.value)}`),
     person.home_contents ? `Home contents ${money(person.home_contents)}` : '',
     ...(person.other_assets ?? []).map(x => `${x.description || 'Other asset'} — ${money(x.value)}`),

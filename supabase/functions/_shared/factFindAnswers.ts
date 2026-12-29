@@ -25,8 +25,9 @@ export const hasRentalIncome = (a: { properties?: { rented?: string }[] } | null
 export type FactFindVehicle = { id: string; description: string; value: number | null; loan?: number | null } & AssetLoan;
 /** `wages`: true on the account their wages or income are paid into. It is an ordinary bank account, so it is counted once. */
 export type FactFindAccount = { id: string; institution: string; balance: number | null; wages?: boolean };
-/** A home & contents insurance policy. It is not an asset, so it never enters the totals. */
-export type FactFindInsurance = { id: string; insurer: string; insured: number | null; premium: number | null };
+/** A home & contents insurance estimate, stored in the existing `insured` field. It is not an asset, so it never enters the totals.
+ * `insurer` and `premium` are readable only for answers saved before 29 Dec 2026; they are no longer asked or displayed. */
+export type FactFindInsurance = { id: string; insured: number | null; insurer?: string; premium?: number | null };
 export type FactFindValued = { id: string; description: string; value: number | null };
 export type FactFindLiability = { id: string; type: string; lender: string; balance: number | null; limit: number | null; repayment: number | null };
 export type FactFindAnswers = {
@@ -122,7 +123,7 @@ export function requiredLines(a: FactFindAnswers, money: (value?: number | null)
     if (answer === 'none') return [{ key, label, declared: true, text: key === 'wages' ? 'Client declared their wages are not paid into an account' : 'Client declared they don’t have one' }];
     if (answer === 'shared') return [{ key, label, declared: true, text: 'Client declared it is shared with their co-applicant, who listed it' }];
     const text = key === 'super' ? join([a.super_fund, (a.super_balance ?? null) !== null && money(a.super_balance)])
-      : key === 'insurance' ? (a.insurances ?? []).map(x => join([x.insurer, x.insured !== null && `Insured for ${money(x.insured)}`, x.premium !== null && `${money(x.premium)} a year`])).filter(Boolean).join('; ')
+      : key === 'insurance' ? (a.insurances ?? []).map(x => (x.insured ?? null) !== null ? `Estimated value ${money(x.insured)}` : 'Added').join('; ')
       : key === 'wages' ? bankAccounts(a).filter(x => x.wages).map(x => join([x.institution || 'Bank account', x.balance !== null && money(x.balance)])).join('; ')
       : (a.vehicles ?? []).map(v => v.description?.trim() || 'Vehicle').join('; ');
     return [{ key, label, declared: false, text: text || 'Added' }];
@@ -298,7 +299,11 @@ export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday
     (a.shares ?? []).forEach((x, i) => { if (x.value === null) add(`share-value-${x.id}`, `Enter the value of shares / investments ${i + 1}, or remove it.`); });
     if (picked.includes('contents') && (a.home_contents ?? null) === null) add('home-contents', 'Enter the value of your home contents, or untick Home contents.');
     (a.other_assets ?? []).forEach((x, i) => { if (!filled(x.description) || x.value === null) add(filled(x.description) ? `other-value-${x.id}` : `other-description-${x.id}`, `Enter what other asset ${i + 1} is and its value, or remove it.`); });
-    (a.insurances ?? []).forEach((x, i) => { if (!filled(x.insurer)) add(`insurance-insurer-${x.id}`, `Enter the insurer for home & contents insurance ${i + 1}, or remove it.`); });
+    (a.insurances ?? []).forEach((x, i) => {
+      // Older saved policies may have an insurer or premium but no value; keep them readable and do not invalidate them.
+      const legacy = x.insurer !== undefined || x.premium !== undefined;
+      if ((x.insured ?? null) === null && !legacy) add(`insurance-insured-${x.id}`, `Enter the estimated value for home & contents insurance ${i + 1}, or remove it.`);
+    });
     // Every applicant answers these four for themselves: something added, or an explicit declaration.
     if (!who.skipRequired) REQUIRED_POSITION.forEach(item => { if (!requiredAnswer(item.key, a)) add(`required-${item.key}`, `${item.label}${who.name ? ` (${who.name})` : ''}: ${item.prompt}, or tick “${item.none}”.`); });
     (a.liabilities ?? []).forEach(l => {
