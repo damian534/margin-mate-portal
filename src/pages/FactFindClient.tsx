@@ -4,9 +4,10 @@ import { ArrowLeft, ArrowRight, Check, ShieldCheck, Loader2, LockKeyhole, Send }
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { SCREEN_STEP, nextScreen, screenProblems, type Problem } from '@/lib/factFindScreens';
 import { factFindCall, type FactFindAnswers, type FactFindError, type FactFindTeam } from '@/lib/factFindApi';
-import { CONSENT_VERSION, consentIntro, consentProblems, consentText } from '../../supabase/functions/_shared/factFindRules';
-import { LAST_STEP, STEP_TITLES, firstIncompleteStep, jointProblems, partnerFields, stepIssues, sydneyToday } from '../../supabase/functions/_shared/factFindAnswers';
+import { CONSENT_VERSION, consentIntro, consentText } from '../../supabase/functions/_shared/factFindRules';
+import { LAST_STEP, STEP_TITLES, firstIncompleteStep, partnerFields, stepIssues, sydneyToday } from '../../supabase/functions/_shared/factFindAnswers';
 import { AboutStep, AddressStep, CheckRow, DependantsStep, EmploymentStep, InvalidFields, PositionStep, ReviewStep } from '@/components/standalone-fact-find/FactFindSteps';
 import { Pipeline } from '@/components/standalone-fact-find/FactFindLook';
 import { EMPTY_DOCS, FactFindDocuments } from '@/components/standalone-fact-find/FactFindDocuments';
@@ -15,8 +16,6 @@ import type { DocState } from '../../supabase/functions/_shared/factFindDocument
 
 /** When the applicant finished. `name` is only set on fact finds completed while they still ended with a signature. */
 type Signed = { name: string | null; at: string };
-/** Something the client still has to do; `field` is the control to highlight and scroll to. */
-type Problem = { field?: string; text: string };
 // The test preview keeps the main applicant and their co-applicant in this browser tab only.
 const PRIMARY_KEY = 'fact-find-preview'; const PARTNER_KEY = 'fact-find-preview-partner';
 const read = (key: string) => { try { return JSON.parse(sessionStorage.getItem(key) ?? 'null'); } catch { return null; } };
@@ -40,7 +39,6 @@ function demoTeam(asPartner: boolean): FactFindTeam {
 /** The journey shown in the pipeline pills: consent first, a review and Submit last. No signature and no documents step. */
 export const JOURNEY = ['Consent', 'About you', 'Address', 'Income', 'Dependants', 'Position', 'Review'] as const;
 const journeyStage = (screen: string) => screen === 'privacy' ? 0 : screen === 'about' || screen === 'joint' ? 1 : screen === 'address' ? 2 : screen === 'employment' ? 3 : screen === 'position' ? 5 : screen === 'review' ? 6 : 4;
-const SCREEN_STEP: Record<string, number> = { privacy: 0, about: 1, joint: 1, address: 2, employment: 3, dependants: 4, p_about: 4, p_address: 4, p_employment: 4, p_dependants: 4, position: 5, review: 6 };
 const EDIT_SCREEN: Record<number, string> = { 1: 'about', 2: 'address', 3: 'employment', 4: 'dependants', 5: 'position' };
 const screensFor = (team: FactFindTeam, answers: FactFindAnswers) => ['privacy', 'about', ...(team.primary ? ['joint'] : []), 'address', 'employment', 'dependants', ...(team.primary && answers.joint === 'enter' && team.partner?.editable ? ['p_about', 'p_address', 'p_employment', 'p_dependants'] : []), 'position', 'review'];
 
@@ -149,13 +147,8 @@ export default function FactFindClient() {
   // With co-applicants, the messages about the four mandatory position categories say whose answer is missing.
   const who = () => ({ primary: team.primary, name: team.team.length > 1 ? (latest.current.answers.first_name?.trim() || team.team.find(member => member.self)?.name.trim().split(' ')[0] || undefined) : undefined });
   const screens = screensFor(team, answers); const index = Math.max(0, screens.indexOf(screen));
-  const problemsFor = (name: string): Problem[] => {
-    const current = latest.current.answers;
-    if (name === 'privacy') return consented ? [] : consentProblems(current);
-    if (name === 'joint') return [...jointProblems(current).map(text => ({ field: 'joint', text })), ...(current.joint && current.joint !== 'none' && !partnerRef.current ? [{ field: 'co-name', text: 'Add their details and create their link.' }] : [])];
-    if (name.startsWith('p_')) return []; // a partner's details are checked when that person reviews them
-    return stepIssues(SCREEN_STEP[name], current, today, who());
-  };
+  const problemsFor = (name: string) => screenProblems(name, latest.current.answers, { today, name: who().name, consented, hasPartner: !!partnerRef.current });
+  const next = nextScreen(screens, screen, backToReview, answers);
   /** Says what is missing, outlines those controls and brings the first one into view, clear of the footer. */
   const reveal = (list: Problem[]) => {
     setProblems(list); const field = list.find(problem => problem.field)?.field;
@@ -277,7 +270,7 @@ export default function FactFindClient() {
       {saveError && <div role="alert" className="mb-3 flex items-center justify-between gap-3 text-sm text-destructive"><p>{saveError}</p><Button variant="outline" size="sm" className="h-11 shrink-0" disabled={busy} onClick={() => void (screen.startsWith('p_') ? savePartner() : save())}>Try again</Button></div>}
       {screen === 'review'
         ? <Button className="w-full h-14 text-base gap-2" disabled={busy} data-testid="submit-fact-find" onClick={() => void submit()}>{busy ? <Loader2 className="w-5 h-5 animate-spin"/> : <><Send className="w-4 h-4"/>Submit fact find</>}</Button>
-        : <Button className="w-full h-14 text-base gap-2" disabled={busy} onClick={() => void go(backToReview && screen !== 'privacy' ? 'review' : screens[index + 1])}>{busy ? <Loader2 className="w-5 h-5 animate-spin"/> : backToReview && screen !== 'privacy' ? <>Back to review<ArrowRight className="w-4 h-4"/></> : <>Continue<ArrowRight className="w-4 h-4"/></>}</Button>}
+        : <Button className="w-full h-14 text-base gap-2" disabled={busy} onClick={() => void go(next)}>{busy ? <Loader2 className="w-5 h-5 animate-spin"/> : backToReview && next === 'review' ? <>Back to review<ArrowRight className="w-4 h-4"/></> : <>Continue<ArrowRight className="w-4 h-4"/></>}</Button>}
     </div></footer>
   </main></InvalidFields.Provider>;
 }
