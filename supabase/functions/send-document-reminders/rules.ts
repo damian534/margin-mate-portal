@@ -7,3 +7,11 @@ export function reminderStopped(lead: { status?: string | null; wip_status?: str
   if (String(lead.wip_status || "").toLowerCase() === "settled") return true;
   return CLOSED_STATUSES.has(String(lead.status || "").trim().toLowerCase());
 }
+
+// Declined deal documents requested before 21 Dec 2026 Melbourne time are not chased.
+// Pending deal documents keep their existing behaviour regardless of request date.
+const DECLINED_DEAL_DOCUMENT_CUTOFF = Date.parse('2026-12-20T13:00:00Z');
+
+export function declinedDealDocumentChaseable(row: { status: string; requested_at: string }): boolean {
+  return row.status !== 'rejected' || Date.parse(row.requested_at) >= DECLINED_DEAL_DOCUMENT_CUTOFF;
+}

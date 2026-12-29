@@ -1,7 +1,7 @@
 import { corsHeaders } from "../_shared/cors.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { loadChecklistDuplicates } from "../_shared/dealChecklist.ts";
-import { reminderStopped } from "./rules.ts";
+import { declinedDealDocumentChaseable, reminderStopped } from "./rules.ts";
 import { CHASE_DAYS, chasePlan, chaseAuditEntry, CHASE_SELECT } from "../_shared/factFindChase.ts";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
@@ -180,7 +180,7 @@ Deno.serve(async (req) => {
     // A document that duplicates a fact-find checklist item and holds nothing is asked for through the
     // checklist, so it is not chased here as well.
     const isDuplicate = await loadChecklistDuplicates(admin, Array.from(new Set((pendingRows || []).map((r: any) => r.lead_id).filter(Boolean))));
-    const pending = (pendingRows || []).filter((r: any) => !isDuplicate(r));
+    const pending = (pendingRows || []).filter((r: any) => declinedDealDocumentChaseable(r) && !isDuplicate(r));
 
     type PendingDoc = { name: string; section: string | null; applicant_id: string | null };
     const byLead = new Map<string, { earliest: Date; docs: PendingDoc[] }>();
