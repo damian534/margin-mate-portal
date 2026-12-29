@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { SectionCard } from '@/components/lead/SectionCard';
 import { Button } from '@/components/ui/button';
@@ -39,11 +39,13 @@ const channelColor = (c: string) =>
 interface Props {
   leadId: string;
   isPreviewMode: boolean;
+  /** Whether the tab is showing. It stays in place behind other tabs, keeping a half-written entry, and re-reads the list on return. */
+  active?: boolean;
   clientEmail?: string | null;
   clientPhone?: string | null;
 }
 
-export function CommunicationsTab({ leadId, isPreviewMode, clientEmail, clientPhone }: Props) {
+export function CommunicationsTab({ leadId, isPreviewMode, active = true, clientEmail, clientPhone }: Props) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [channel, setChannel] = useState<Channel>('call');
@@ -129,6 +131,9 @@ export function CommunicationsTab({ leadId, isPreviewMode, clientEmail, clientPh
   };
 
   useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [leadId, isPreviewMode]);
+
+  const wasActive = useRef(active);
+  useEffect(() => { if (active && !wasActive.current) load(); wasActive.current = active; /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [active]);
 
   const resetForm = () => {
     setShowForm(false); setSubject(''); setBody(''); setParticipant('');

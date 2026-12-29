@@ -214,11 +214,11 @@ describe('sample mode', () => {
 describe('one shared button and dialog, never looking like delete', () => {
   const shared = read('src/components/CloseFile.tsx');
   it('every screen uses the shared buttons and the shared flow', () => {
-    for (const path of ['src/components/OnboardingBoard.tsx', 'src/pages/FactFind.tsx', 'src/pages/AdminCRM.tsx']) expect(read(path)).toMatch(/from '@\/components\/CloseFile'/);
+    for (const path of ['src/components/OnboardingBoard.tsx', 'src/pages/AdminCRM.tsx']) expect(read(path)).toMatch(/from '@\/components\/CloseFile'/);
     expect(read('src/components/OnboardingBoard.tsx').match(/<CloseFileButton /g)).toHaveLength(2); // board card and list row
     expect(read('src/pages/AdminCRM.tsx')).toMatch(/rowAction=\{stage === 'lost' \? lead => <ReopenFileButton /);
-    expect(read('src/pages/AdminCRM.tsx')).toContain('fileAction={selectedLead ?');
-    for (const path of ['src/components/OnboardingBoard.tsx', 'src/pages/FactFind.tsx', 'src/pages/AdminCRM.tsx', 'src/components/StageDashboard.tsx', 'src/components/LeadDetailSheet.tsx']) expect(read(path)).not.toMatch(/rpc\('deal_(close_to_lost|reopen_to_onboarding)'/);
+    expect(read('src/pages/AdminCRM.tsx')).toContain('fileAction={selectedLead && fileLead ?');
+    for (const path of ['src/components/OnboardingBoard.tsx', 'src/components/standalone-fact-find/DealFactFindTab.tsx', 'src/pages/AdminCRM.tsx', 'src/components/StageDashboard.tsx', 'src/components/LeadDetailSheet.tsx']) expect(read(path)).not.toMatch(/rpc\('deal_(close_to_lost|reopen_to_onboarding)'/);
   });
   it('has its own label, icon and colour', () => {
     expect(shared).toContain('>Close file</Button>'); expect(shared).toContain('FolderClosed');

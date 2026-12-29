@@ -1,3 +1,4 @@
+import { dealFilePath } from './dealFileTabs';
 import type { BrokerStatus } from './brokerDocuments';
 import { loadRequestedDealDocs } from './dealProgress';
 import { supabase } from '@/integrations/supabase/client';
@@ -7,7 +8,7 @@ import type { WbRow } from '@/lib/whiteboard';
 export const DEAL_PARAM = 'deal';
 export const ROW_PARAM = 'row';
 /** The full deal view. */
-export const fullDealPath = (leadId: string, sample = false) => `/admin?lead=${leadId}${sample ? '&preview=true' : ''}`;
+export const fullDealPath = (leadId: string, sample = false) => dealFilePath(leadId, 'summary', sample);
 /** A deal is opened by its deal id (so it stays open when its date moves); a hand-entered settlement by its own id. */
 export const panelTarget = (row: Pick<WbRow, 'id' | 'leadId'>): Record<string, string | null> => row.leadId ? { [DEAL_PARAM]: row.leadId, [ROW_PARAM]: null } : { [DEAL_PARAM]: null, [ROW_PARAM]: row.id };
 export const panelRow = (rows: WbRow[], params: URLSearchParams): WbRow | null => {

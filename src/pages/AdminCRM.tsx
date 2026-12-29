@@ -3,7 +3,7 @@ import { DEAL_DOCUMENTS_CHANGED, requestedStatus } from '@/lib/dealProgress';
 import type { BrokerStatus } from '@/lib/brokerDocuments';
 import { FACT_FIND_CHANGED } from '../../supabase/functions/_shared/factFindDocuments';
 import { ReportsTab } from '@/components/reports/ReportsTab';
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useRef, useState, useMemo } from 'react';
 import { LeadDetailSheet } from '@/components/LeadDetailSheet';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -56,7 +56,8 @@ import { Search, TrendingUp, Clock, CheckCircle, AlertCircle, Filter, ListTodo, 
 import { Briefcase, Wrench, Landmark, Settings2, LogOut } from 'lucide-react';
 import { EDMPlatform } from '@/components/EDMPlatform';
 import { Mail as MailIcon } from 'lucide-react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useLocation, useSearchParams, useNavigate } from 'react-router-dom';
+import { fileTabFrom, parseFileTab, withDealFile, type ClientFileTab } from '@/lib/dealFileTabs';
 import { isPast, isToday, isTomorrow } from 'date-fns';
 import { loadChecklistDuplicates } from '../../supabase/functions/_shared/dealChecklist';
 
@@ -150,30 +151,41 @@ export default function AdminCRM() {
   const [leadSources, setLeadSources] = useState<LeadSource[]>([]);
   const [activeTab, setActiveTab] = usePersistedState<string>('crm.activeTab', 'leads');
   const [searchParams, setSearchParams] = useSearchParams();
+  const { hash } = useLocation();
+  const urlLead = searchParams.get('lead');
+  const urlFileTab = urlLead ? fileTabFrom(searchParams, hash) : null;
   useEffect(() => {
     const t = searchParams.get('tab');
-    if (t && t !== activeTab) {
-      setActiveTab(t);
-      const next = new URLSearchParams(searchParams);
-      next.delete('tab');
-      setSearchParams(next, { replace: true });
-    }
+    if (!t) return;
+    // Beside a deal, an older ?tab= can name one of the deal file's own tabs; anything else is a dashboard.
+    if (urlLead && parseFileTab(t)) { setSearchParams(prev => { const next = withDealFile(prev, urlLead, urlFileTab ?? 'summary'); next.delete('tab'); return next; }, { replace: true }); return; }
+    if (t !== activeTab) setActiveTab(t);
+    setSearchParams(prev => { const next = new URLSearchParams(prev); next.delete('tab'); return next; }, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
-  // Deep link: /admin?lead=<id> opens that deal card once leads are loaded
+  // The address holds the open deal and its tab (/admin?lead=<id>&section=documents), so links, bookmarks, a reload and
+  // the Back button all land in the right place.
+  const openedLead = useRef<string | null>(null);
   useEffect(() => {
-    const leadParam = searchParams.get('lead');
-    if (!leadParam || !leads.length) return;
-    const found = leads.find(l => l.id === leadParam);
-    if (found) {
-      setSelectedLead(found);
-      setSheetOpen(true);
-    }
-    const next = new URLSearchParams(searchParams);
-    next.delete('lead');
-    setSearchParams(next, { replace: true });
+    if (!urlLead) { if (openedLead.current) { openedLead.current = null; setSheetOpen(false); } return; }
+    if (openedLead.current === urlLead || loading) return;
+    openedLead.current = urlLead;
+    const show = (lead: Lead) => { setSelectedLead(lead); setFocusTaskId(null); setSheetOpen(true); };
+    const found = leads.find(l => l.id === urlLead);
+    if (found) { show(found); return; }
+    // Not in this brokerage's loaded list: read that one deal, if this person may see it.
+    void (async () => {
+      const { data } = isPreviewMode ? { data: null } : await supabase.from('leads').select('*').eq('id', urlLead).maybeSingle();
+      if (openedLead.current !== urlLead) return;
+      if (data) show(data as unknown as Lead); else { toast.error('This deal could not be found.'); closeDeal(); }
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, leads]);
+  }, [urlLead, loading]);
+  /** Opens a deal's file by id, on a given tab. */
+  const openDealFile = (leadId: string, tab: ClientFileTab = 'summary') => setSearchParams(prev => withDealFile(prev, leadId, tab));
+  const closeDeal = () => { openedLead.current = null; setSheetOpen(false); setSearchParams(prev => withDealFile(prev, null), { replace: true }); };
+  /** Sample mode: fact finds deleted in a deal's file, so the board leaves them out. Nothing is saved. */
+  const [sampleDeletedFinds, setSampleDeletedFinds] = useState<string[]>([]);
 
   const [reportReferrerId, setReportReferrerId] = useState<string | null>(null);
   const [taskDueFilter, setTaskDueFilter] = usePersistedState<TaskDueFilter>('crm.leads.taskDueFilter', 'all_leads');
@@ -282,7 +294,10 @@ export default function AdminCRM() {
   const onFileChanged = async (leadId: string, entry: CloseEntry) => {
     setLeads(prev => prev.map(l => l.id === leadId ? applyEntry(l, entry, lostStatus) : l));
     setSelectedLead(prev => prev && prev.id === leadId ? applyEntry(prev, entry, lostStatus) : prev);
-    if (!isPreviewMode) await fetchLeads();
+    if (isPreviewMode) return;
+    // Closing or reopening also changes the fact find's links and history, shown in the open file.
+    window.dispatchEvent(new Event(FACT_FIND_CHANGED));
+    await fetchLeads();
   };
   const closeFile = useCloseFile({ sample: isPreviewMode, lostStatus, onChanged: onFileChanged });
   // Manual close-off: emails the client the saved Close-off final wording, then closes the file the same way.
@@ -623,9 +638,11 @@ export default function AdminCRM() {
   };
 
   const openLead = (lead: Lead, taskId?: string | null) => {
+    openedLead.current = lead.id;
     setSelectedLead(lead);
     setFocusTaskId(taskId ?? null);
     setSheetOpen(true);
+    openDealFile(lead.id);
   };
 
   const updateStatus = async (leadId: string, status: string) => {
@@ -709,14 +726,14 @@ export default function AdminCRM() {
     }
     toast.success('Lead duplicated');
     await fetchLeads();
-    setSelectedLead(data as unknown as Lead);
+    openLead(data as unknown as Lead);
   };
 
   const deleteLead = async (leadId: string) => {
     if (isPreviewMode) {
       toast.success('Lead deleted (preview)');
       setLeads(prev => prev.filter(l => l.id !== leadId));
-      setSheetOpen(false);
+      closeDeal();
       setSelectedLead(null);
       return;
     }
@@ -728,7 +745,7 @@ export default function AdminCRM() {
     }
     toast.success('Lead deleted');
     setLeads(prev => prev.filter(l => l.id !== leadId));
-    setSheetOpen(false);
+    closeDeal();
     setSelectedLead(null);
   };
 
@@ -759,6 +776,11 @@ export default function AdminCRM() {
     setReportReferrerId(referrerId);
     setActiveTab('reports');
   };
+
+  // The stage comes from the saved list, so a stage changed while the file is open is used straight away.
+  const savedLead = selectedLead ? leads.find(l => l.id === selectedLead.id) : undefined;
+  const fileLead: Lead | null = selectedLead && savedLead ? { ...selectedLead, status: savedLead.status, wip_status: savedLead.wip_status, close_history: savedLead.close_history } : selectedLead;
+  const selectedBoard = fileLead ? getDealDashboard(fileLead, statuses, wipStatuses) : null;
 
   return (
     <div className="min-h-screen bg-background">
@@ -1172,6 +1194,8 @@ export default function AdminCRM() {
               wipStatuses={wipStatuses}
               loading={loading}
               onOpenDeal={deal => openLead(deal as Lead)}
+              onOpenFile={openDealFile}
+              hiddenFinds={sampleDeletedFinds}
               onMoveDeal={updateWipStatus}
               onDealsChanged={() => { if (!isPreviewMode) return fetchLeads(); }}
               onDealDeleted={dealId => setLeads(prev => prev.filter(l => l.id !== dealId))}
@@ -1310,7 +1334,14 @@ export default function AdminCRM() {
       {/* Lead Detail Sheet */}
       <LeadDetailSheet
         open={sheetOpen}
-        onOpenChange={setSheetOpen}
+        onOpenChange={next => { if (!next) closeDeal(); }}
+        activeTab={urlFileTab ?? 'summary'}
+        onTabChange={tab => { if (selectedLead) setSearchParams(prev => withDealFile(prev, selectedLead.id, tab), { replace: true }); }}
+        dealBoard={selectedBoard}
+        onFactFindDeleted={(find, outcome) => {
+          if (isPreviewMode && outcome.factFindDeleted) setSampleDeletedFinds(ids => [...ids, find.id]);
+          if (outcome.leadDeleted) { closeDeal(); setSelectedLead(null); setLeads(prev => prev.filter(l => l.id !== find.deal_id)); }
+        }}
         lead={selectedLead}
         initialTaskId={focusTaskId}
         statuses={statuses}
@@ -1334,7 +1365,7 @@ export default function AdminCRM() {
           setLeads(prev => prev.map(l => l.id === updated.id ? { ...l, ...updated } : l));
         }}
         onOpenContact={(contactId) => {
-          setSheetOpen(false);
+          closeDeal();
           setActiveTab('contacts');
           setTimeout(() => setOpenContactId(contactId), 300);
         }}
@@ -1343,11 +1374,8 @@ export default function AdminCRM() {
         onTasksChanged={(leadId, savedTasks) => {
           setLeadTasks(current => replaceLeadTasks(current, leadId, savedTasks));
         }}
-        fileAction={selectedLead ? (() => {
-          // The stage comes from the saved list, so a stage changed while the file is open is used straight away.
-          const saved = leads.find(l => l.id === selectedLead.id);
-          const fileLead: Lead = saved ? { ...selectedLead, status: saved.status, wip_status: saved.wip_status, close_history: saved.close_history } : selectedLead;
-          const board = getDealDashboard(fileLead, statuses, wipStatuses); const closed = lastClose(fileLead);
+        fileAction={selectedLead && fileLead ? (() => {
+          const board = selectedBoard; const closed = lastClose(fileLead);
           if (board === 'onboarding') return <section className="ff-card p-4 flex flex-wrap items-center justify-between gap-3" aria-label="Close file" data-testid="deal-file-action">
             <p className="text-sm text-muted-foreground min-w-0 flex-1"><span className="font-semibold text-foreground">Close file.</span> Moves this deal to the Lost board and cancels the client’s fact-find link. Nothing is deleted and nothing is sent.</p>
             <CloseFileButton name={fileName(fileLead)} disabled={closeFile.busy || closeOff.busy} className="h-10" onClick={() => askCloseFile(fileLead)} />

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { dealFilePath, type ClientFileTab } from '@/lib/dealFileTabs';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AppHeader } from '@/components/AppHeader';
 import { Button } from '@/components/ui/button';
@@ -38,7 +39,7 @@ export default function ClientProfile() {
   const { contact, deals, primaryLeadId, tasks, timeline, documents, loading, notFound } =
     useClientProfile(contactId, isPreviewMode);
 
-  const openDeal = (leadId: string) => navigate(`/admin?lead=${leadId}`);
+  const openDeal = (leadId: string, section?: ClientFileTab) => navigate(dealFilePath(leadId, section, isPreviewMode));
 
   if (loading) {
     return (
@@ -89,10 +90,10 @@ export default function ClientProfile() {
 
       <div className="container py-6 pb-16">
         {tab === 'overview' && (
-          <ClientOverviewTab contact={contact} deals={deals} tasks={tasks} timeline={timeline} onOpenDeal={openDeal} />
+          <ClientOverviewTab contact={contact} deals={deals} tasks={tasks} timeline={timeline} onOpenDeal={id => openDeal(id)} />
         )}
 
-        {tab === 'deals' && <ClientDealsTab deals={deals} onOpenDeal={openDeal} />}
+        {tab === 'deals' && <ClientDealsTab deals={deals} onOpenDeal={id => openDeal(id)} />}
 
         {tab === 'profile' && (
           primaryLeadId ? (
@@ -115,7 +116,7 @@ export default function ClientProfile() {
           />
         )}
 
-        {tab === 'documents' && <ClientDocumentsTab deals={deals} documents={documents} onOpenDeal={openDeal} />}
+        {tab === 'documents' && <ClientDocumentsTab deals={deals} documents={documents} onOpenDeal={id => openDeal(id, 'documents')} />}
 
         {tab === 'esign' && (
           <EsignSection

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Briefcase, ChevronRight, ClipboardList, Columns3, Copy, ExternalLink, Link2, List, Mail, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
@@ -14,6 +14,7 @@ import { boardColumns, movePlan, placeCards, type BoardColumn, type BoardDeal, t
 import { FACT_FIND_SELECT, applyStageMove, consentsOf, daysSince, findName, journeyStage, lastActivity, linkState, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
 import { SplitProgress } from '@/components/DealProgress';
 import { dealDocuments } from '@/lib/dealProgress';
+import type { ClientFileTab } from '@/lib/dealFileTabs';
 import type { BrokerStatus } from '@/lib/brokerDocuments';
 import { sampleFactFinds } from '@/lib/factFindSamples';
 import { sampleOnboardingDealId } from '@/lib/leadSamples';
@@ -35,6 +36,8 @@ interface Props {
   /** All deals, for choosing one when starting a fact find and for knowing which files are closed. */ allDeals: (FactFindDealOption & Partial<CloseLead>)[];
   wipStatuses: BoardStage[]; loading: boolean;
   onOpenDeal: (deal: OnboardingDeal) => void;
+  /** Opens a deal's file on a given tab, also for a deal on another dashboard. */ onOpenFile: (dealId: string, tab: ClientFileTab) => void;
+  /** Sample mode only: fact finds deleted in a deal's file, since neither screen saves anything. */ hiddenFinds?: string[];
   /** Moves the deal's stage exactly as the CRM does everywhere else. */ onMoveDeal: (dealId: string, stage: string) => void | Promise<void>;
   onDealsChanged: () => void | Promise<void>;
   /** A deal was deleted (or, in sample mode, removed on screen): drop it from the CRM's list at once. */ onDealDeleted?: (dealId: string) => void;
@@ -77,19 +80,16 @@ function ApplicantLine({ applicant, purpose, solo, disabled, onChanged, children
 
 /**
  * The Onboarding board: every Onboarding deal as one card, in the merged deal and fact-find columns. A deal's fact find
- * rides on its card; the fact find's own page (answers, document request, emails, audit trail) opens from it.
+ * rides on its card and opens in the deal's file, on the Fact Find tab.
  */
-export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loading, onOpenDeal, onMoveDeal, onDealsChanged, onDealDeleted, tasksByLead, docsByLead, addDeal, onCloseFile, onReopenFile, fileBusy }: Props) {
+export function OnboardingBoard({ deals, allDeals, wipStatuses, loading, onOpenDeal, onOpenFile, hiddenFinds, onMoveDeal, onDealsChanged, onDealDeleted, tasksByLead, docsByLead, addDeal, onCloseFile, onReopenFile, fileBusy }: Props) {
   const { effectiveBrokerId, isPreviewMode } = useAuth(); const navigate = useNavigate(); const queryClient = useQueryClient();
-  // Sample mode only: a deletion made on the fact find's own page is carried back here, since neither screen saves anything.
-  const location = useLocation(); const carried = isPreviewMode ? (location.state as { sampleDeleted?: { findId: string; lead: boolean } } | null)?.sampleDeleted ?? null : null;
-  const deals = useMemo(() => carried?.lead ? everyDeal.filter(deal => deal.id !== sampleOnboardingDealId(carried.findId)) : everyDeal, [everyDeal, carried]);
   const [loadedFinds, setFinds] = useState<FactFindRow[]>([]); const [findsLoading, setFindsLoading] = useState(true);
   // Sample mode saves nothing, so a file closed on screen shows its fact find's links as cancelled here.
   const closedAt = useMemo(() => new Map(allDeals.flatMap(deal => { const closed = lastClose(deal); return closed ? [[deal.id, closed] as const] : []; })), [allDeals]);
   // Links cancelled by a close stay cancelled after a reopen, on screen as in the database.
   const revokedAt = useMemo(() => new Map(allDeals.flatMap(deal => { const closed = latestClose(deal); return closed ? [[deal.id, closed.at] as const] : []; })), [allDeals]);
-  const finds = useMemo(() => isPreviewMode ? loadedFinds.map(find => revokedAt.has(find.deal_id) ? withLinksRevoked(find, revokedAt.get(find.deal_id)!) : find) : loadedFinds, [loadedFinds, revokedAt, isPreviewMode]);
+  const finds = useMemo(() => isPreviewMode ? loadedFinds.filter(find => !hiddenFinds?.includes(find.id)).map(find => revokedAt.has(find.deal_id) ? withLinksRevoked(find, revokedAt.get(find.deal_id)!) : find) : loadedFinds, [loadedFinds, revokedAt, isPreviewMode, hiddenFinds]);
   const [query, setQuery] = useState(''); const [filter, setFilter] = useState('all'); const [busy, setBusy] = useState(false);
   const [view, setView] = usePersistedState<'list' | 'board'>('crm.onboarding.view', 'list');
   const [creating, setCreating] = useState(false);
@@ -97,7 +97,7 @@ export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loadi
 
   const load = async (quiet = false) => {
     // Sample mode shows made-up fact finds on the made-up deals: moves and deletions live on this screen only.
-    if (isPreviewMode) { setFinds(prev => prev.length ? prev : sampleFactFinds().filter(find => find.id !== carried?.findId).map(find => ({ ...find, deal_id: sampleOnboardingDealId(find.id) }))); setFindsLoading(false); return; }
+    if (isPreviewMode) { setFinds(prev => prev.length ? prev : sampleFactFinds().map(find => ({ ...find, deal_id: sampleOnboardingDealId(find.id) }))); setFindsLoading(false); return; }
     if (!effectiveBrokerId) { setFindsLoading(false); return; }
     const { data, error } = await supabase.from('fact_finds').select(FACT_FIND_SELECT).order('created_at', { ascending: false });
     // A failed refresh keeps what is on screen; the deals still show either way.
@@ -107,10 +107,11 @@ export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loadi
   useEffect(() => { void load(); }, [effectiveBrokerId, isPreviewMode]); // eslint-disable-line react-hooks/exhaustive-deps
   useFactFindAutoRefresh(() => load(true), !!effectiveBrokerId && !isPreviewMode);
   // A file closed or reopened (here or in the deal view) changes which deals are on the board and cancels links: read the fact finds again.
-  useEffect(() => { if (!isPreviewMode && effectiveBrokerId) void load(true); }, [everyDeal.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!isPreviewMode && effectiveBrokerId) void load(true); }, [deals.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const reload = () => load();
   const refreshDeals = () => void queryClient.invalidateQueries({ queryKey: ['deal-fact-find-states'] });
-  const openFind = (id: string) => navigate(`/fact-find?id=${id}${isPreviewMode ? '&preview=true' : ''}`);
+  /** A fact find opens in its deal's file, on the Fact Find tab. One not listed yet goes through its own address, which finds the deal. */
+  const openFind = (id: string) => { const find = finds.find(item => item.id === id); if (find) onOpenFile(find.deal_id, 'fact_find'); else navigate(`/fact-find?id=${id}`); };
 
   const columns = useMemo(() => boardColumns(wipStatuses, deals), [wipStatuses, deals]);
   const placed = useMemo(() => placeCards(deals, finds, columns), [deals, finds, columns]);

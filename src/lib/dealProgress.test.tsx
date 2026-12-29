@@ -54,13 +54,13 @@ describe('fact find and documents are measured separately', () => {
 });
 describe('every screen shows the same two figures for one client', () => {
   const wrap = (ui: React.ReactNode) => render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider>);
-  const board = (view: string) => { localStorage.setItem('crm.onboarding.view', JSON.stringify(view)); wrap(<OnboardingBoard deals={sampleOnboardingLeads() as never} allDeals={[]} wipStatuses={[{ name: 'pending_documents', label: 'Pending Documents', dashboard: 'onboarding', display_order: 1 }] as never} loading={false} onOpenDeal={vi.fn()} onMoveDeal={vi.fn()} onDealsChanged={vi.fn()} />); };
+  const board = (view: string) => { localStorage.setItem('crm.onboarding.view', JSON.stringify(view)); wrap(<OnboardingBoard deals={sampleOnboardingLeads() as never} allDeals={[]} wipStatuses={[{ name: 'pending_documents', label: 'Pending Documents', dashboard: 'onboarding', display_order: 1 }] as never} loading={false} onOpenDeal={vi.fn()} onOpenFile={vi.fn()} onMoveDeal={vi.fn()} onDealsChanged={vi.fn()} />); };
   const read = (root: HTMLElement) => ['fact-find-progress', 'documents-progress'].map(id => within(root).getByTestId(id).textContent);
   it('card, list row, deal file and documents view agree', async () => {
     const want = ['Fact find100%Completed', 'Documents25%2 of 8 checked OK · 2 to check'];
     board('board'); expect(read((await screen.findAllByTestId('kanban-card')).find(card => card.dataset.deal === 'sample-lead-ob-4')!)).toEqual(want); cleanup();
     board('list'); expect(read((await screen.findAllByTestId('onboarding-row')).find(row => row.dataset.deal === 'sample-lead-ob-4')!)).toEqual(want); expect(document.body.textContent).not.toContain('% complete'); cleanup();
-    wrap(<DealDocumentChecklist leadId="sample-lead-ob-4" isPreviewMode />); expect(read(await screen.findByTestId('deal-documents-summary'))).toEqual(want); expect(screen.getByTestId('documents-count').textContent).toBe('Documents 25% · 2 of 8 checked OK'); cleanup();
+    wrap(<DealDocumentChecklist leadId="sample-lead-ob-4" isPreviewMode />); expect(within(await screen.findByTestId('deal-documents-summary')).getByTestId('documents-progress').textContent).toBe(want[1]); expect(screen.queryByTestId('fact-find-progress')).toBeNull(); expect(screen.getByTestId('documents-count').textContent).toBe('Documents 25% · 2 of 8 checked OK'); cleanup();
     const find = sampleFactFinds()[3]; wrap(<BrokerDocuments find={find} applicant={find.fact_find_applicants[0]} />); expect(screen.getByTestId('documents-count').textContent).toBe('Documents 25% · 2 of 8 checked OK');
   });
 });

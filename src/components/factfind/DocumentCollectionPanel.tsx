@@ -65,6 +65,8 @@ interface Applicant {
 }
 
 interface DocumentCollectionPanelProps {
+  /** Whether its tab is showing. Coming back to it quietly picks up anything the client sent meanwhile. */
+  active?: boolean;
   /** Items on each applicant's fact-find checklist (by applicant order), shown above this panel. */
   checklistKeys?: Record<number, string[]>;
   leadId: string;
@@ -118,7 +120,7 @@ const applicantSchema = z.object({
   phone: z.string().trim().min(8, 'Mobile is required').max(20, 'Mobile is too long').regex(/^[+\d\s()-]+$/, 'Please enter a valid mobile'),
 });
 
-export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, primaryApplicantName, primaryApplicantEmail, primaryApplicantPhone, actionsSlot, coApplicantContact, onCoApplicantAdded, onCoApplicantRemoved }: DocumentCollectionPanelProps) {
+export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, isPreviewMode, primaryApplicantName, primaryApplicantEmail, primaryApplicantPhone, actionsSlot, coApplicantContact, onCoApplicantAdded, onCoApplicantRemoved }: DocumentCollectionPanelProps) {
   const queryClient = useQueryClient();
   const [documents, setDocuments] = useState<DocumentRequest[]>([]);
   /** Fact-find checklist items: shown in the checklist above, kept here only so Download all still includes their files. */
@@ -169,6 +171,15 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
     setActiveApplicantId(PRIMARY_APPLICANT_FALLBACK_ID);
     fetchAll();
   }, [leadId, primaryName, primaryEmail, primaryPhone]);
+
+  // The panel stays in place while another tab shows. On return, read again only if it has been a while.
+  const leftAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (!active) { leftAt.current = Date.now(); return; }
+    if (leftAt.current && !isPreviewMode && Date.now() - leftAt.current > 30_000) void fetchAll();
+    leftAt.current = null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
 
   // Sync from deal card → docs panel: when a co-applicant contact is linked on the lead,
   // ensure a lead_applicants row at display_order=1 mirroring that contact's details.

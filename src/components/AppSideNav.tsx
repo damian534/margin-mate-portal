@@ -182,8 +182,7 @@ export function AppSideNav({ activeTab, onSelectTab, pendingReferralsCount = 0 }
 
       <nav className="px-2 pb-6 space-y-1">
         {CRM_NAV_TABS.map(tab => {
-          // A fact find's own page belongs to the Onboarding board.
-          const isActive = (onCrm && activeTab === tab.value) || (tab.value === 'onboarding' && pathname === '/fact-find');
+          const isActive = onCrm && activeTab === tab.value;
           const showBadge = tab.value === 'broker_referrals' && pendingReferralsCount > 0;
           return (
             <div key={tab.value} className={rowClass(isActive)}>

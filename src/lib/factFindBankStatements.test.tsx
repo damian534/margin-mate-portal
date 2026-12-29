@@ -267,7 +267,7 @@ describe('flagging a checklist item', () => {
 
 describe('broker conveniences', () => {
   it('offers Open client view as a real link in a new tab beside Copy personal link', () => {
-    render(<FactFindApplicantPanel applicant={applicant()} purpose="refinancing" compact />);
+    render(<FactFindApplicantPanel applicant={applicant()} compact />);
     expect(screen.getByRole('button', { name: 'Copy personal link' })).toBeInTheDocument();
     const link = screen.getByRole('link', { name: 'Open client view' });
     expect(link).toHaveAttribute('href', '/fact-find/open/a1'); expect(link).toHaveAttribute('target', '_blank');

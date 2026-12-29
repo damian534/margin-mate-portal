@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { dealFilePath } from '@/lib/dealFileTabs';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { usePersistedState } from '@/hooks/usePersistedState';
@@ -130,8 +131,12 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
       })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'document_request_files' }, payload => {
         if (!settingsRef.current.dealActivity) return;
-        const f = payload.new as { file_name?: string };
-        notify('Client uploaded a document', f.file_name || 'New file', '/admin?tab=leads');
+        const f = payload.new as { file_name?: string; document_request_id?: string };
+        // The alert opens that deal's Documents tab.
+        void (async () => {
+          const { data } = f.document_request_id ? await supabase.from('document_requests').select('lead_id').eq('id', f.document_request_id).maybeSingle() : { data: null };
+          notify('Client uploaded a document', f.file_name || 'New file', data?.lead_id ? dealFilePath(data.lead_id, 'documents') : '/admin?tab=leads');
+        })();
       })
       .subscribe();
     return () => { supabase.removeChannel(channel); };

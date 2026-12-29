@@ -146,9 +146,9 @@ describe('sample mode', () => {
 });
 
 describe('one shared dialog behind every bin', () => {
-  const board = read('src/components/OnboardingBoard.tsx'); const detail = read('src/pages/FactFind.tsx');
+  const board = read('src/components/OnboardingBoard.tsx'); const detail = read('src/components/standalone-fact-find/DealFactFindTab.tsx');
   it('the board card and the list row both open it', () => { expect(board.match(/onClick=\{\(\) => deletion\.ask\(find\)\}/g)).toHaveLength(2); expect(board).toContain('{deletion.dialog}'); });
-  it('the fact find detail opens the same one and goes back to the Onboarding board', () => { expect(detail).toContain('deletion.ask(current)'); expect(detail).toContain('{deletion.dialog}'); expect(detail).toMatch(/useDeleteChoice\([\s\S]*navigate\(board/); });
+  it('the Fact Find tab opens the same one and tells the deal file what is left', () => { expect(detail).toContain('deletion.ask(find)'); expect(detail).toContain('{deletion.dialog}'); expect(detail).toMatch(/useDeleteChoice\([\s\S]*await onDeleted\(gone, outcome\)/); });
   it('no screen has a delete dialog of its own', () => {
     for (const code of [board, detail]) { expect(code).toContain("import { useDeleteChoice } from '@/components/standalone-fact-find/DeleteChoice'"); expect(code).not.toMatch(/DeleteFactFindDialog|deleteFactFind\(|deleteLeadRecords/); }
     expect(read('src/components/standalone-fact-find/FactFindStage.tsx')).not.toContain('DeleteFactFindDialog');

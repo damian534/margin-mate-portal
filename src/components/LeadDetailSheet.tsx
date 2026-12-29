@@ -45,9 +45,16 @@ import { EsignSection } from '@/components/esign/EsignSection';
 import { SectionCard } from '@/components/lead/SectionCard';
 import { FormAnswersCard } from '@/components/lead/FormAnswersCard';
 import { MarkNoShowButton } from '@/components/workflows/MarkNoShowButton';
-import { DealFactFindCard } from '@/components/standalone-fact-find/DealFactFindCard';
+import { DealFactFindTab } from '@/components/standalone-fact-find/DealFactFindTab';
+import { SplitProgress, useRequestedDealDocs } from '@/components/DealProgress';
+import { dealDocuments } from '@/lib/dealProgress';
+import { useDealFactFind } from '@/hooks/useDealFactFind';
+import { latestClose, type CloseLead } from '@/lib/closeFile';
+import type { DeleteOutcome } from '@/lib/deleteChoice';
+import type { FactFindRow } from '@/lib/factFindBroker';
+import type { ClientFileTab } from '@/lib/dealFileTabs';
 import { DealDocumentChecklist } from '@/components/standalone-fact-find/DealDocumentChecklist';
-import { ClientFileTabs, type ClientFileTab } from '@/components/lead/tabs/ClientFileTabs';
+import { ClientFileTabs } from '@/components/lead/tabs/ClientFileTabs';
 import { FundingPositionTab } from '@/components/lead/tabs/FundingPositionTab';
 import { FactFindWizardDialog } from '@/components/lead/FactFindWizardDialog';
 
@@ -232,6 +239,12 @@ interface LeadDetailSheetProps {
   onTasksChanged?: (leadId: string, tasks: Task[]) => void;
   /** Close file (Onboarding) or Reopen (Lost), supplied by the CRM so every screen shares one dialog. */
   fileAction?: ReactNode;
+  /** The open tab. It lives in the address, so links, bookmarks and a reload land on the same tab. */
+  activeTab: ClientFileTab;
+  onTabChange: (tab: ClientFileTab) => void;
+  /** The dashboard this deal sits on. */
+  dealBoard?: string | null;
+  onFactFindDeleted?: (find: FactFindRow, outcome: DeleteOutcome) => void | Promise<void>;
 }
 
 const FOLLOW_UP_OPTIONS = [
@@ -259,6 +272,7 @@ function formatDatetimeLocal(d: Date) {
 export function LeadDetailSheet({
   open, onOpenChange, lead, statuses, leadSources = [], referrerName, referrerCompany, sourceContactName,
   contacts: contactsList = [], referrers: referrersList = [], isPreviewMode, onUpdateStatus, onUpdateWipStatus, onUpdateCommission, onDeleteLead, onDuplicateLead, onLeadChange, onOpenContact, sampleNotes, onLeadSourcesChanged, initialTaskId, onTasksChanged, fileAction,
+  activeTab, onTabChange, dealBoard = null, onFactFindDeleted,
 }: LeadDetailSheetProps) {
   const { user, role, effectiveBrokerId } = useAuth();
   const { members: teamMembers } = useTeamMembers();
@@ -301,9 +315,18 @@ export function LeadDetailSheet({
       setNewTaskAssignee(user.id);
     }
   }, [showTaskForm, user?.id]);
-  const [activeTab, setActiveTab] = useState<ClientFileTab>('summary');
+  // One copy of the deal's fact find for the header and both tabs.
+  const factFindFile = useDealFactFind(lead?.id ?? '', isPreviewMode, { enabled: open && !!lead, linksCancelledAt: isPreviewMode ? latestClose(lead as unknown as CloseLead)?.at : null });
+  const requestedDealDocs = useRequestedDealDocs(lead?.id ?? '', open && !!lead && !isPreviewMode);
+  /** Raised by the Next steps on the Fact Find tab to open Request documents on the Documents tab. */
+  const [requestSignal, setRequestSignal] = useState(0);
+  // Tabs holding work in progress stay in place, hidden, once opened: leaving and coming back keeps everything typed.
+  const docContact = useRef<{ id: string; name: string; email: string | null; phone: string | null; co: ContactOption | null } | null>(null);
+  const [visited, setVisited] = useState<ClientFileTab[]>([]);
+  const isOpenTab = (tab: ClientFileTab) => activeTab === tab || visited.includes(tab);
+  useEffect(() => { if (open) setVisited(tabs => tabs.includes(activeTab) ? tabs : [...tabs, activeTab]); }, [activeTab, open, lead?.id]);
   useEffect(() => {
-    setActiveTab('summary');
+    setVisited([activeTab]); setRequestSignal(0);
     setNewNote('');
     setShowTaskForm(false);
   }, [lead?.id, open]);
@@ -1244,6 +1267,15 @@ export function LeadDetailSheet({
     ? mergedContactsList.find(c => c.id === lead.co_applicant_contact_id) ?? null
     : null;
 
+  /** The deal moves column with its fact find or a document request: read it again so the header and boards agree. */
+  const refreshLead = async () => {
+    if (isPreviewMode) return;
+    const { data, error } = await supabase.from('leads').select('*').eq('id', lead.id).single();
+    if (!error && data) onLeadChange(data as unknown as Lead);
+  };
+  // The document list reloads when the client's name or contact details change, so it is given them only while showing.
+  if (activeTab === 'documents' || !docContact.current || docContact.current.id !== lead.id) docContact.current = { id: lead.id, name: `${lead.first_name ?? ''} ${lead.last_name ?? ''}`.trim() || 'Primary Applicant', email: lead.email, phone: lead.phone, co: coApplicantContact };
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-[95vw] sm:max-w-5xl lg:max-w-[1100px] overflow-y-auto p-0">
@@ -1362,26 +1394,10 @@ export function LeadDetailSheet({
               )}
             </div>
           </div>
+          {factFindFile.loaded && !factFindFile.error && <div data-testid="deal-progress-summary"><SplitProgress showEmpty find={factFindFile.find} documents={dealDocuments(factFindFile.find, requestedDealDocs)} className="max-w-xl" /></div>}
         </div>
 
-        <DealFactFindCard key={`fact-find-${lead.id}`} leadId={lead.id} isPreviewMode={isPreviewMode} />
-        <div className="px-6 py-4">
-          <DealDocumentChecklist key={`documents-${lead.id}`} leadId={lead.id} isPreviewMode={isPreviewMode} onChecklist={setChecklistKeys} onSaved={async () => {
-            if (isPreviewMode) return;
-            const { data, error } = await supabase.from('leads').select('*').eq('id', lead.id).single();
-            if (!error && data) onLeadChange(data as unknown as Lead);
-          }} />
-        </div>
-        <ClientFileTabs
-          value={activeTab}
-          onChange={setActiveTab}
-          action={!isPreviewMode ? (
-            <Button size="sm" className="gap-1.5 h-8 text-xs" onClick={() => setFactFindOpen(true)}>
-              <ClipboardList className="w-3.5 h-3.5" />
-              Fact find (call mode)
-            </Button>
-          ) : undefined}
-        />
+        <ClientFileTabs value={activeTab} onChange={onTabChange} />
 
         <div className="p-6 pb-2" key={`tabbody-${factFindVersion}`}>
 
@@ -2416,8 +2432,10 @@ export function LeadDetailSheet({
           {activeTab === 'consent' && (
             <ConsentTab leadId={lead.id} isPreviewMode={isPreviewMode} />
           )}
-          {activeTab === 'funding' && (
-            <FundingPositionTab lead={lead as any} isPreviewMode={isPreviewMode} />
+          {isOpenTab('funding') && (
+            <div hidden={activeTab !== 'funding'}>
+              <FundingPositionTab key={lead.id} lead={lead as any} isPreviewMode={isPreviewMode} />
+            </div>
           )}
           {activeTab === 'esign' && (
             <SectionCard icon={FileSignature} title="E-Signature" tone="neutral">
@@ -2431,13 +2449,17 @@ export function LeadDetailSheet({
               />
             </SectionCard>
           )}
-          {activeTab === 'communications' && (
+          {isOpenTab('communications') && (
+            <div hidden={activeTab !== 'communications'}>
             <CommunicationsTab
+              key={lead.id}
+              active={activeTab === 'communications'}
               leadId={lead.id}
               isPreviewMode={isPreviewMode}
               clientEmail={lead.email ?? null}
               clientPhone={lead.phone ?? null}
             />
+            </div>
           )}
 
 
@@ -2445,49 +2467,47 @@ export function LeadDetailSheet({
 
 
         <div className="px-6 pb-6 space-y-5">
-          {/* Documents */}
-          {activeTab === 'documents' && (
-          <SectionCard
-
-            icon={FileText}
-            title="Documents"
-            tone="neutral"
-          >
-            <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2 mb-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium">Automatic reminder emails</p>
-                  <p className="text-xs text-muted-foreground">
-                    Sends a nudge to the client (and co-applicants) on day 2, 4, 7, 11, 16, 22, and 30 while documents are still outstanding. Stops automatically when all docs are uploaded or the deal closes.
-                  </p>
+          {/* Documents: one tab for both sources. Kept in place once opened, so a half-made request survives a tab change. */}
+          {isOpenTab('documents') && (
+          <div hidden={activeTab !== 'documents'}>
+          <div className="ff-paper !bg-transparent space-y-5" data-testid="deal-documents-tab" key={lead.id}>
+            <h2 className="text-xl font-semibold">Documents</h2>
+            <DealDocumentChecklist leadId={lead.id} isPreviewMode={isPreviewMode} file={factFindFile} requestSignal={requestSignal} onOpenFactFind={() => onTabChange('fact_find')} onChecklist={setChecklistKeys} onSaved={refreshLead} />
+            <section aria-label="Other documents on this deal" data-testid="deal-documents" className="ff-card p-5 space-y-4">
+              <div className="space-y-1"><h3 className="flex items-center gap-2 text-base font-semibold"><FileText className="h-4 w-4 text-primary" />Other documents on this deal</h3><p className="text-xs text-muted-foreground">Requested through the client’s document upload page, with their files, checklists and request tools.</p></div>
+              <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2 ">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">Automatic reminder emails</p>
+                    <p className="text-xs text-muted-foreground">
+                      Sends a nudge to the client (and co-applicants) on day 2, 4, 7, 11, 16, 22, and 30 while documents are still outstanding. Stops automatically when all docs are uploaded or the deal closes.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={!lead.doc_reminders_paused}
+                    onCheckedChange={async (checked) => {
+                      const paused = !checked;
+                      onLeadChange?.({ ...lead, doc_reminders_paused: paused });
+                      if (isPreviewMode) { toast.success(paused ? 'Reminders paused (preview)' : 'Reminders enabled (preview)'); return; }
+                      const { error } = await supabase.from('leads').update({ doc_reminders_paused: paused } as any).eq('id', lead.id);
+                      if (error) { toast.error('Failed to update reminders'); onLeadChange?.({ ...lead, doc_reminders_paused: !paused }); }
+                      else toast.success(paused ? 'Reminders paused' : 'Reminders enabled');
+                    }}
+                  />
                 </div>
-                <Switch
-                  checked={!lead.doc_reminders_paused}
-                  onCheckedChange={async (checked) => {
-                    const paused = !checked;
-                    onLeadChange?.({ ...lead, doc_reminders_paused: paused });
-                    if (isPreviewMode) { toast.success(paused ? 'Reminders paused (preview)' : 'Reminders enabled (preview)'); return; }
-                    const { error } = await supabase.from('leads').update({ doc_reminders_paused: paused } as any).eq('id', lead.id);
-                    if (error) { toast.error('Failed to update reminders'); onLeadChange?.({ ...lead, doc_reminders_paused: !paused }); }
-                    else toast.success(paused ? 'Reminders paused' : 'Reminders enabled');
-                  }}
-                />
-              </div>
-              <details open className="rounded-lg border border-border p-3" data-testid="deal-documents">
-              <summary className="cursor-pointer text-sm font-semibold">Documents requested on this deal</summary>
-              <p className="text-xs text-muted-foreground py-2">Documents asked for outside the fact-find checklist (Documents review, above), with their files, extra checklists and request tools.</p>
               <DocumentCollectionPanel
                 checklistKeys={checklistKeys}
                 leadId={lead.id}
                 isPreviewMode={isPreviewMode}
-                primaryApplicantName={`${lead.first_name ?? ''} ${lead.last_name ?? ''}`.trim() || 'Primary Applicant'}
-                primaryApplicantEmail={lead.email}
-                primaryApplicantPhone={lead.phone}
-                coApplicantContact={coApplicantContact ? {
-                  id: coApplicantContact.id,
-                  first_name: coApplicantContact.first_name,
-                  last_name: coApplicantContact.last_name,
-                  email: coApplicantContact.email,
-                  phone: coApplicantContact.phone,
+                active={activeTab === 'documents'}
+                primaryApplicantName={docContact.current.name}
+                primaryApplicantEmail={docContact.current.email}
+                primaryApplicantPhone={docContact.current.phone}
+                coApplicantContact={docContact.current.co ? {
+                  id: docContact.current.co.id,
+                  first_name: docContact.current.co.first_name,
+                  last_name: docContact.current.co.last_name,
+                  email: docContact.current.co.email,
+                  phone: docContact.current.co.phone,
                 } : null}
                 onCoApplicantAdded={async ({ firstName, lastName, email, phone }) => {
                   if (isPreviewMode) return null;
@@ -2508,8 +2528,20 @@ export function LeadDetailSheet({
                   onLeadChange?.({ ...lead, co_applicant_contact_id: null });
                 }}
               />
-              </details>
-          </SectionCard>
+            </section>
+          </div>
+          </div>
+          )}
+
+          {/* Fact find: also kept in place once opened. */}
+          {isOpenTab('fact_find') && (
+          <div hidden={activeTab !== 'fact_find'}>
+            <div className="ff-paper !bg-transparent" data-testid="deal-fact-find-tab" key={lead.id}>
+              <DealFactFindTab file={factFindFile} sample={isPreviewMode} board={dealBoard} closeHistory={(lead as unknown as CloseLead).close_history}
+                onOpenDocuments={request => { if (request) setRequestSignal(value => value + 1); onTabChange('documents'); }}
+                onCallMode={isPreviewMode ? undefined : () => setFactFindOpen(true)} onDealMoved={refreshLead} onDeleted={(find, outcome) => onFactFindDeleted?.(find, outcome)} />
+            </div>
+          </div>
           )}
 
           {/* Commission */}
