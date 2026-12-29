@@ -1,4 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { DEAL_DOC_STATUSES } from '@/components/DealProgress';
+import { DEAL_DOCUMENTS_CHANGED, requestedStatus } from '@/lib/dealProgress';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -116,6 +119,7 @@ const applicantSchema = z.object({
 });
 
 export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, primaryApplicantName, primaryApplicantEmail, primaryApplicantPhone, actionsSlot, coApplicantContact, onCoApplicantAdded, onCoApplicantRemoved }: DocumentCollectionPanelProps) {
+  const queryClient = useQueryClient();
   const [documents, setDocuments] = useState<DocumentRequest[]>([]);
   /** Fact-find checklist items: shown in the checklist above, kept here only so Download all still includes their files. */
   const [checklistDocuments, setChecklistDocuments] = useState<DocumentRequest[]>([]);
@@ -282,6 +286,14 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
     setIsLoading(false);
   };
 
+  /** After a change here: reload this list, and every progress figure for the deal. */
+  const refreshAll = async () => {
+    await fetchAll();
+    if (isPreviewMode) return;
+    void queryClient.invalidateQueries({ queryKey: [DEAL_DOC_STATUSES, leadId] });
+    window.dispatchEvent(new Event(DEAL_DOCUMENTS_CHANGED));
+  };
+
   const ensurePersistedApplicantId = async (applicantId: string | null) => {
     if (!isPrimaryFallback(applicantId) || isPreviewMode) return applicantId;
 
@@ -442,7 +454,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
       }));
       const { error } = await supabase.from('document_requests').insert(rows);
       if (error) { toast.error('Template failed: ' + error.message); return; }
-      fetchAll();
+      refreshAll();
       const applicant = applicants.find(a => a.id === persistedApplicantId);
       await logAudit(leadId, `📄 Loaded "${template.name}" checklist (${tpl.length} doc${tpl.length === 1 ? '' : 's'})${applicant ? ` for ${applicant.name}` : ''}`, { isPreview: isPreviewMode });
     }
@@ -469,7 +481,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
         applicant_id: applicantId, section,
       });
       if (error) { toast.error('Failed'); return; }
-      fetchAll();
+      refreshAll();
       const applicant = applicants.find(a => a.id === applicantId);
       await logAudit(leadId, `📄 Added document request: "${newDocName.trim()}"${section ? ` (${section})` : ''}${applicant ? ` for ${applicant.name}` : ''}`, { isPreview: isPreviewMode });
     }
@@ -498,7 +510,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
       }
       setRemoving(null);
       toast.success('Request removed. Nothing was sent to the client.');
-      await fetchAll();
+      await refreshAll();
     } finally { setBusyDoc(''); }
   };
 
@@ -547,7 +559,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
     const applicant = doc ? applicants.find(a => a.id === doc.applicant_id) : null;
     await logAudit(leadId, `📄 Uploaded ${uploadedCount} file(s) for "${doc?.name || 'document'}"${applicant ? ` — ${applicant.name}` : ''}`, { isPreview: isPreviewMode });
     toast.success(uploadedCount === 1 ? 'Uploaded' : `${uploadedCount} files uploaded`);
-    fetchAll();
+    refreshAll();
   };
 
   /** The files a request holds, including an older request that kept a single file on itself. */
@@ -571,7 +583,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
         await logAudit(leadId, `📄 ${status === 'approved' ? 'Approved' : 'Declined — needs re-upload:'} "${doc.name}"${applicant ? ` (${applicant.name})` : ''}${reason ? `\nReason: ${reason}` : ''}`, { isPreview: isPreviewMode });
       }
       if (reviewed) toast.success(status === 'approved' ? 'Approved — Checked OK.' : 'Declined — needs re-upload. No email was sent.');
-      await fetchAll();
+      await refreshAll();
     } finally { setBusyDoc(''); }
   };
 
@@ -665,7 +677,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
         uploaded_at: newest?.uploaded_at ?? null,
       }).eq('id', docId);
     }
-    fetchAll();
+    refreshAll();
   };
 
   const updateDocumentName = (docId: string, value: string) => {
@@ -684,7 +696,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
       setSavingDocId(docId);
       const { error } = await supabase.from('document_requests').update({ name: trimmed }).eq('id', docId);
       setSavingDocId(null);
-      if (error) { toast.error('Rename failed'); fetchAll(); return; }
+      if (error) { toast.error('Rename failed'); refreshAll(); return; }
     }
   };
 
@@ -719,6 +731,8 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
 
   const targetApplicantId = activeApplicantId === 'all' || activeApplicantId === 'unassigned' ? null : activeApplicantId;
 
+  // A document the client is asked for through the fact-find checklist is counted there, not twice.
+  const counted = (d: DocumentRequest) => !askedThroughChecklist(d, !!checklistItemFor(d));
   // The same groups, in the same order, as the client's upload page.
   const groups = portalGroups(visibleDocs);
   // Duplicates of a fact-find checklist item are never sent, shown or not: the client is asked for those through the checklist.
@@ -799,7 +813,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
             }).catch(() => {});
           }));
         }
-        await fetchAll();
+        await refreshAll();
       } else {
         setDocuments(prev => prev.map(d => unrequestedDocs.some(u => u.id === d.id) ? { ...d, requested_at: new Date().toISOString() } : d));
       }
@@ -885,7 +899,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
       try {
         const ids = allOutstandingDocs.map(d => d.id);
         await supabase.from('document_requests').update({ requested_at: new Date().toISOString() } as any).in('id', ids);
-        await fetchAll();
+        await refreshAll();
       } catch {}
 
       // Log to timeline
@@ -947,7 +961,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
       } catch {}
 
       toast.success('MIR resent');
-      await fetchAll();
+      await refreshAll();
     } finally {
       setResendingBatchId(null);
     }
@@ -999,7 +1013,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
         leadId={leadId}
         applicants={applicants}
         isPreviewMode={isPreviewMode}
-        onSent={() => fetchAll()}
+        onSent={() => refreshAll()}
       />
 
       {/* Applicant tabs */}
@@ -1148,11 +1162,11 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
         </p>
       )}
 
-      {visibleDocs.length > 0 && <DocumentProgress statuses={visibleDocs.map(statusFromRequest)} />}
+      {visibleDocs.length > 0 && <DocumentProgress statuses={visibleDocs.filter(counted).map(requestedStatus)} />}
 
       <div className="space-y-6" data-testid="deal-request-groups">
         {groups.map(group => (
-          <DocumentGroup key={group.title} title={group.title} statuses={group.items.map(statusFromRequest)}>
+          <DocumentGroup key={group.title} title={group.title} statuses={group.items.filter(counted).map(requestedStatus)}>
             {group.items.map(doc => {
               const files = filesOf(doc); const status = statusFromRequest(doc);
               // Marked complete by the client through a link: something has arrived, but no file is held here.

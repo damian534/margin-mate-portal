@@ -3,7 +3,9 @@ import { ClipboardList, Loader2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { FACT_FIND_SELECT, applicantUploads, auditTrail, type FactFindRow } from '@/lib/factFindBroker';
 import { dealChecklistKeys, supersededId } from '../../../supabase/functions/_shared/factFindDocuments';
-import { factFindDocumentsLine, useFactFindAutoRefresh } from './FactFindApplicantPanel';
+import { SplitProgress, useRequestedDealDocs } from '@/components/DealProgress';
+import { dealDocuments } from '@/lib/dealProgress';
+import { useFactFindAutoRefresh } from './FactFindApplicantPanel';
 import { BrokerDocuments } from './BrokerDocuments';
 import { RequestPanel, saveRequest } from './FactFindRequest';
 import { applyRequest, type Selections } from '@/lib/factFindRequest';
@@ -21,7 +23,7 @@ import { toast } from 'sonner';
 export function DealDocumentChecklist({ leadId, isPreviewMode, onChecklist, onSaved }: { leadId: string; isPreviewMode: boolean; /** Told which items each applicant's checklist holds (by applicant order), so the deal's own list can drop duplicates. */ onChecklist?: (keys: Record<number, string[]>) => void; onSaved?: () => void | Promise<void> }) {
   const [find, setFind] = useState<FactFindRow | null>(null); const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
-  const queryClient = useQueryClient();
+  const queryClient = useQueryClient(); const dealDocs = useRequestedDealDocs(leadId, !isPreviewMode);
   const load = useCallback(async () => {
     if (isPreviewMode) { setFind(sampleFactFinds().find(item => sampleOnboardingDealId(item.id) === leadId) ?? null); setLoaded(true); return; }
     const { data, error } = await supabase.from('fact_finds').select(FACT_FIND_SELECT).eq('deal_id', leadId).maybeSingle();
@@ -60,8 +62,8 @@ export function DealDocumentChecklist({ leadId, isPreviewMode, onChecklist, onSa
   return <section aria-label="Documents review" data-testid="deal-document-checklist" className="rounded-lg border border-border bg-card p-4 space-y-4">
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <ClipboardList className="h-4 w-4 text-primary" /><h3 className="text-sm font-semibold">Documents review</h3>
-      {find && <span className="text-xs text-muted-foreground" data-testid="deal-documents-summary">{factFindDocumentsLine(find)}</span>}
     </div>
+    {find && !error && <div data-testid="deal-documents-summary"><SplitProgress find={find} documents={dealDocuments(find, dealDocs)} className="max-w-xl" /></div>}
     {error ? <div role="alert" className="text-sm text-destructive">{error}<Button variant="outline" className="ml-2" onClick={() => void load()}>Retry documents</Button></div> : !find ? <p className="text-sm text-muted-foreground" data-testid="deal-documents-empty">No documents requested yet. They can’t be requested here until this deal has a fact find, because that is where the applicant and their secure upload link come from. Set up a fact find above — it does not need to be completed before you request documents. Other files and document tools remain in Documents.</p>
       : people.map(applicant => { const oldId = supersededId(applicant.doc_id_type, applicantUploads(applicant));
         return <div key={applicant.id} data-testid="deal-documents-applicant" className="space-y-2 border-t border-border pt-4 first:border-t-0 first:pt-0">

@@ -46,7 +46,7 @@ const dealData = (): DealPanelData => ({
   splits: [{ id: 's1', amount: 300_000, lender: 'CBA', security_address: '1 A St', application_id: 'X1', settled: false, settled_date: null }, { id: 's2', amount: 200_000, lender: 'CBA', security_address: '1 A St', application_id: 'X2', settled: false, settled_date: null }],
   notes: [{ id: 'n1', content: '📅 Projected settlement date changed from Settlements: 2026-12-10 → 2026-12-18', created_at: '2026-12-14T01:00:00Z', author_id: 'dm-user' }],
   tasks: [{ id: 't1', title: 'Chase discharge', due_date: '2026-12-10T00:00:00Z', completed: false }, { id: 't2', title: 'Old', due_date: null, completed: true }],
-  docs: [{ status: 'approved', superseded_at: null }, { status: 'pending', superseded_at: null }, { status: 'pending', superseded_at: '2026-12-01' }], authors: { 'dm-user': 'Damian Medici' }, coApplicants: ['Casey Pilot'],
+  docs: ['checked', 'not_uploaded'], authors: { 'dm-user': 'Damian Medici' }, coApplicants: ['Casey Pilot'],
 });
 const loadDeal = vi.fn();
 function Where() { const location = useLocation(); return <p data-testid="where">{location.pathname}{location.search}</p>; }
@@ -458,7 +458,7 @@ describe('the deal side panel', () => {
     expect(panel.getByTestId('deal-panel-name').textContent).toBe('Alex Pilot'); expect(panel.getByTestId('deal-panel-amount').textContent).toBe('$500,000'); expect(panel.getByTestId('status-chip').textContent).toBe('Booked');
     await panel.findByTestId('panel-loan'); expect(loadDeal).toHaveBeenCalledWith('lead-a');
     expect(panel.getAllByTestId('panel-split')).toHaveLength(2); expect(panel.getByTestId('panel-client').textContent).toContain('alex@example.com'); expect(panel.getByTestId('panel-client').textContent).toContain('Casey Pilot');
-    expect(panel.getByTestId('panel-doc-summary').textContent).toContain('1 approved'); expect(panel.getByTestId('panel-doc-summary').textContent).toContain('of 2 requested');
+    expect(panel.getByTestId('panel-doc-summary').textContent).toContain('50%1 of 2 checked OK');
     expect(panel.getAllByTestId('panel-task')).toHaveLength(1); expect(panel.getByTestId('panel-task').textContent).toContain('Overdue'); expect(panel.getByTestId('panel-tasks').textContent).toContain('1 completed task');
     expect(panel.getByTestId('panel-note').textContent).toContain('Damian Medici'); expect(panel.getByTestId('send-client-email')).toBeTruthy();
   });

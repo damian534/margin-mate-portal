@@ -1,3 +1,5 @@
+import { DealProgress } from '@/components/DealProgress';
+import type { BrokerStatus } from '@/lib/brokerDocuments';
 import { DealFactFindBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
 import { useMemo, useState, useEffect, type ReactNode } from 'react';
 import { supabase } from '@/integrations/supabase/client';
@@ -71,7 +73,7 @@ interface LeadsKanbanProps {
   onUpdateWipStatus?: (leadId: string, wipStatus: string) => void;
   tasksByLead?: Map<string, LeadTask[]>;
   taskDueFilter?: string;
-  docsByLead?: Map<string, { requested: number; completed: number; files: { path: string; name: string; label?: string }[] }>;
+  docsByLead?: Map<string, { statuses: BrokerStatus[]; files: { path: string; name: string; label?: string }[] }>;
   onDownloadDocs?: (leadId: string) => void;
   onAddInStage?: (statusName: string) => void;
   /** When set, column headers can be dragged to reorder; receives the new column name order. */
@@ -351,7 +353,6 @@ export function LeadsKanban({ leads, statuses, moveStatuses, persistKeyPrefix = 
                       {columnLeads.map(lead => {
                         const hasTask = getLeadHasActiveTasks(lead.id);
                         const docs = docsByLead?.get(lead.id);
-                        const docsPct = docs && docs.requested > 0 ? Math.round((docs.completed / docs.requested) * 100) : null;
                         const aging = colourMode === 'aging' ? getCardAging(lead.stage_entered_at, agingName, status) : null;
                         const overdue = colourMode === 'overdue' && hasOverdueTask(tasksByLead?.get(lead.id));
                         const dragProps = {
@@ -413,17 +414,13 @@ export function LeadsKanban({ leads, statuses, moveStatuses, persistKeyPrefix = 
                                   {lead.loan_purpose && <span className="text-muted-foreground truncate">{lead.loan_purpose}</span>}
                                 </div>
                               )}
-                              {docs && docs.requested > 0 && (<>
-                                <div className={FF.cardFigures}>
-                                  <span className={FF.cardFigure}>Docs {docsPct}%</span>
-                                  {docs.files.length > 0 && onDownloadDocs && (
-                                    <button type="button" onClick={(e) => { e.stopPropagation(); onDownloadDocs(lead.id); }} className="text-primary hover:underline underline-offset-4 inline-flex items-center gap-0.5" title="Download all uploaded documents as ZIP">
-                                      <FileDown className="w-3 h-3" /> ZIP
-                                    </button>
-                                  )}
-                                </div>
-                                <div className={FF.bar}><div className="h-full bg-primary" style={{ width: `${docsPct}%` }} /></div>
-                              </>)}
+                              <DealProgress leadId={lead.id} statuses={docs?.statuses ?? []} />
+                              {docs && docs.files.length > 0 && onDownloadDocs && (
+                                <button type="button" onClick={(e) => { e.stopPropagation(); onDownloadDocs(lead.id); }} className="text-xs text-primary hover:underline underline-offset-4 inline-flex items-center gap-0.5" title="Download all uploaded documents as ZIP">
+                                  <FileDown className="w-3 h-3" /> ZIP
+                                </button>
+                              )}
+
                               <p className={`${FF.meta} flex items-center gap-1 min-w-0`}>
                                 {(referrer || referredBy) && <Users className="w-3 h-3 shrink-0" aria-hidden />}
                                 <span className="truncate">{referrer ? <>{referrer}{getReferrerCompany?.(lead.referral_partner_id ?? null) && ` · ${getReferrerCompany(lead.referral_partner_id ?? null)}`}</> : referredBy ? `Referred by ${referredBy}` : 'Direct'}</span>
@@ -556,25 +553,11 @@ export function LeadsKanban({ leads, statuses, moveStatuses, persistKeyPrefix = 
                                 <span className="shrink-0 opacity-70 tabular-nums">{format(new Date(lead.created_at), 'dd MMM')}</span>
                               </div>
 
-                              {docs && docs.requested > 0 && (
-                                <div className="pt-0.5 border-t border-border/40 space-y-0.5">
-                                  <div className="flex items-center justify-between text-[9px]">
-                                    <span className="text-muted-foreground flex items-center gap-1"><FileText className="w-3 h-3" /> Docs {docsPct}%</span>
-                                    {docs.files.length > 0 && onDownloadDocs && (
-                                      <button
-                                        type="button"
-                                        onClick={(e) => { e.stopPropagation(); onDownloadDocs(lead.id); }}
-                                        className="text-primary hover:underline inline-flex items-center gap-0.5"
-                                        title="Download all uploaded documents as ZIP"
-                                      >
-                                        <FileDown className="w-3 h-3" /> ZIP
-                                      </button>
-                                    )}
-                                  </div>
-                                  <div className="h-1 rounded-full bg-muted overflow-hidden">
-                                    <div className="h-full bg-primary transition-all" style={{ width: `${docsPct}%` }} />
-                                  </div>
-                                </div>
+                              <DealProgress leadId={lead.id} statuses={docs?.statuses ?? []} />
+                              {docs && docs.files.length > 0 && onDownloadDocs && (
+                                <button type="button" onClick={(e) => { e.stopPropagation(); onDownloadDocs(lead.id); }} className="text-xs text-primary hover:underline underline-offset-4 inline-flex items-center gap-0.5" title="Download all uploaded documents as ZIP">
+                                  <FileDown className="w-3 h-3" /> ZIP
+                                </button>
                               )}
                             </CardContent>
                           </Card>

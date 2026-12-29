@@ -11,7 +11,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { FF } from '@/lib/ffLook';
 import { hasOverdueTask } from '@/lib/dealTaskUrgency';
 import { boardColumns, movePlan, placeCards, type BoardColumn, type BoardDeal, type BoardStage } from '@/lib/onboardingBoard';
-import { FACT_FIND_SELECT, applyStageMove, consentsOf, daysSince, documentCount, factFindPercent, findName, journeyStage, lastActivity, linkState, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
+import { FACT_FIND_SELECT, applyStageMove, consentsOf, daysSince, findName, journeyStage, lastActivity, linkState, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
+import { SplitProgress } from '@/components/DealProgress';
+import { dealDocuments } from '@/lib/dealProgress';
+import type { BrokerStatus } from '@/lib/brokerDocuments';
 import { sampleFactFinds } from '@/lib/factFindSamples';
 import { sampleOnboardingDealId } from '@/lib/leadSamples';
 import { applicantStatus } from '../../supabase/functions/_shared/factFindAnswers';
@@ -36,7 +39,7 @@ interface Props {
   onDealsChanged: () => void | Promise<void>;
   /** A deal was deleted (or, in sample mode, removed on screen): drop it from the CRM's list at once. */ onDealDeleted?: (dealId: string) => void;
   tasksByLead?: Map<string, { due_date: string | null; completed: boolean }[]>;
-  docsByLead?: Map<string, { requested: number; completed: number }>;
+  docsByLead?: Map<string, { statuses: BrokerStatus[] }>;
   /** The CRM's own "add deal" button. */ addDeal?: ReactNode;
   /** Opens the shared Close file dialog for a deal, with its fact find when it has one. */ onCloseFile?: (deal: OnboardingDeal, find: FactFindRow | null) => void;
   /** Opens the shared Reopen dialog for a closed deal. */ onReopenFile?: (dealId: string) => void;
@@ -153,7 +156,7 @@ export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loadi
     <SelectTrigger aria-label={`Stage for ${dealName(card.deal)}`} data-testid="stage-select" className={`bg-card ${className}`}><SelectValue /></SelectTrigger>
     <SelectContent className="ff-paper">{columns.map(column => <SelectItem key={column.key} value={column.key}>{column.label}</SelectItem>)}</SelectContent>
   </Select>;
-  const dealMeta = (card: Card) => { const docs = docsByLead?.get(card.deal.id); return [card.deal.loan_amount ? `$${card.deal.loan_amount.toLocaleString('en-AU')}` : '', docs?.requested ? `Docs ${docs.completed} of ${docs.requested}` : '', inStage(card.deal.stage_entered_at), `Created ${shortDate(card.deal.created_at)}`].filter(Boolean); };
+  const dealMeta = (card: Card) => { return [card.deal.loan_amount ? `$${card.deal.loan_amount.toLocaleString('en-AU')}` : '', inStage(card.deal.stage_entered_at), `Created ${shortDate(card.deal.created_at)}`].filter(Boolean); };
   const noCards = deals.length ? 'No deals match this search or filter.' : 'No deals in Onboarding yet.';
   const busyLoading = loading || (findsLoading && !deals.length);
 
@@ -176,15 +179,14 @@ export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loadi
           className={`w-[272px] ${FF.column} ${over === column.key ? 'border-primary bg-primary/5' : FF.columnIdle}`}>
           <header className={FF.columnHead}><div className="min-w-0"><h3 className={FF.columnTitle}>{column.label}</h3>{column.also && <p className="text-[10px] text-muted-foreground">{column.also}</p>}</div><span data-testid="kanban-count" className={FF.count}>{cards.length}</span></header>
           {cards.length ? <ul className="space-y-2">{cards.map(card => { const { deal, find } = card; const name = dealName(deal); const overdue = hasOverdueTask(tasksByLead?.get(deal.id));
-            const pct = find ? factFindPercent(find) : 0; const docs = find ? documentCount(find) : null; const overview = find ? factFindOverview(find) : null; const meta = dealMeta(card);
+            const docs = dealDocuments(find, docsByLead?.get(deal.id)?.statuses); const overview = find ? factFindOverview(find) : null; const meta = dealMeta(card);
             return <li key={deal.id}><article data-testid="kanban-card" data-deal={deal.id} draggable={!busy} onDragStart={event => { event.dataTransfer.setData('text/plain', deal.id); event.dataTransfer.effectAllowed = 'move'; setDragging(deal.id); }} onDragEnd={() => { setDragging(null); setOver(null); }}
               className={`${FF.card} ${busy ? '' : 'cursor-grab active:cursor-grabbing'} ${dragging === deal.id ? 'opacity-50' : ''} ${overdue ? '!bg-destructive/10 !border-destructive/50' : ''}`}>
               <div className={FF.cardHead}><h4 className={FF.cardTitle}><button type="button" className={FF.cardTitleButton} onClick={() => onOpenDeal(deal)}>{name}</button></h4>
                 {find && <Button variant="ghost" size="icon" className={`${FF.iconButton} hover:text-destructive`} disabled={busy} aria-label={`Delete options for ${name}`} title="Delete fact find, lead or both" data-testid="delete-bin" onClick={() => deletion.ask(find)}><Trash2 className="w-3.5 h-3.5" /></Button>}</div>
               <div className={FF.cardChips}>{overview ? <FactFindStatusBadge status={overview.status} /> : <span data-testid="no-fact-find" className={`${FF.chip} ${FF.neutral}`}>No fact find</span>}{overdue && <span className={`${FF.iconChip} ${FF.red}`}><ClipboardList className="w-3 h-3" aria-hidden />Overdue task</span>}</div>
-              {find && docs ? <>
-                <div className={FF.cardFigures}><span className={FF.cardFigure} data-testid="card-percent">{pct}% complete</span><span className="text-muted-foreground" data-testid="card-docs">{docs.label}</span></div>
-                <div className={FF.bar} role="progressbar" aria-label={`${name} progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}><div className="h-full bg-primary" style={{ width: `${pct}%` }} /></div>
+              {(find || docs.total > 0) && <SplitProgress find={find} documents={docs} />}
+              {find ? <>
                 {overview?.label && <p className={FF.meta}>{overview.label}</p>}
                 <p className={FF.meta}>{daysSince(lastActivity(find))}</p>
                 <Button variant="outline" size="sm" className={`${FF.openButton} w-full`} onClick={() => onOpenDeal(deal)}><Briefcase className="w-3.5 h-3.5 mr-1" />Open deal</Button>
@@ -198,9 +200,9 @@ export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loadi
     </div>) : <section className={FF.list} aria-label="Onboarding deals">
       {busyLoading ? <p className="p-5 text-muted-foreground">Loading…</p> : !visible.length ? <p className="p-5 text-muted-foreground" data-testid="no-onboarding">{noCards}</p>
         : visible.map(card => { const { deal, find } = card; const name = dealName(deal); const overdue = hasOverdueTask(tasksByLead?.get(deal.id));
-          const overview = find ? factFindOverview(find) : null; const pct = find ? factFindPercent(find) : 0; const people = find ? ordered(find) : [];
+          const overview = find ? factFindOverview(find) : null; const docs = dealDocuments(find, docsByLead?.get(deal.id)?.statuses); const people = find ? ordered(find) : [];
           const signedAt = overview?.status === 'signed' ? people.map(a => a.signed_at ?? '').sort().at(-1) : null;
-          const meta = find ? [purposeLabel(find.doc_purpose), `${pct}% complete`, daysSince(lastActivity(find)), `Created ${shortDate(find.created_at)}`].filter(Boolean) : dealMeta(card);
+          const meta = find ? [purposeLabel(find.doc_purpose), daysSince(lastActivity(find)), `Created ${shortDate(find.created_at)}`].filter(Boolean) : dealMeta(card);
           return <article key={deal.id} data-testid="onboarding-row" data-deal={deal.id} data-column={card.column} className={`${FF.row} ${overdue ? 'bg-destructive/10' : ''}`}>
             <div className={FF.rowHead}>
               <div className={FF.rowMain}>
@@ -219,7 +221,7 @@ export function OnboardingBoard({ deals: everyDeal, allDeals, wipStatuses, loadi
                 {find && <Button variant="ghost" size="icon" className={`${FF.iconButton} hover:text-destructive`} disabled={busy} aria-label={`Delete options for ${name}`} title="Delete fact find, lead or both" data-testid="delete-bin" onClick={() => deletion.ask(find)}><Trash2 className="w-3.5 h-3.5" /></Button>}
               </div>
             </div>
-            {find && <div className={FF.bar} role="progressbar" aria-label={`${name} progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}><div className="h-full bg-primary transition-all" style={{ width: `${pct}%` }} /></div>}
+            {(find || docs.total > 0) && <SplitProgress find={find} documents={docs} className="max-w-md" />}
             {find && people.map((applicant, i) => <ApplicantLine key={applicant.id} applicant={applicant} purpose={find.doc_purpose} solo={people.length === 1} disabled={busy || isPreviewMode} onChanged={reload}>{i === people.length - 1 && <AddCoApplicant findId={find.id} dense disabled={busy || isPreviewMode} onAdded={reload} />}</ApplicantLine>)}
           </article>; })}
     </section>}

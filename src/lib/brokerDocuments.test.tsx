@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { FactFindRow } from './factFindBroker';
 import { applicantDocuments, auditTrail } from './factFindBroker';
 import { applyDocRemoval, applyDocReview, clientDocState } from './brokerDocuments';
@@ -50,7 +51,7 @@ describe('broker view of the client’s document page', () => {
     cleanup(); render(<BrokerDocuments find={find} applicant={find.fact_find_applicants[0]} />);
     const broker = screen.getAllByTestId('broker-doc-group').map(group => [group.dataset.group, within(group).getAllByRole('heading', { level: 4 }).map(h => [h.textContent, h.parentElement!.nextElementSibling?.textContent])]);
     expect(broker).toEqual(client); expect(broker.length).toBeGreaterThan(1);
-    expect(screen.getByTestId('documents-count').textContent).toBe('Documents 2 of 4 in');
+    expect(screen.getByTestId('documents-count').textContent).toBe('Documents 0% · 0 of 4 checked OK');
   });
   it('offers only Remove (never Approve or Decline) while nothing is uploaded', () => {
     render(<BrokerDocuments find={dummy()} applicant={dummy().fact_find_applicants[0]} />);
@@ -61,18 +62,18 @@ describe('broker view of the client’s document page', () => {
     let now = dummy(); render(<Broker start={now} seen={find => { now = find; }} />);
     const row = (key: string) => within(screen.getByTestId(`broker-doc-${key}`));
     fireEvent.click(row('medicare').getByRole('button', { name: 'Approve' }));
-    expect(row('medicare').getByText('Checked OK')).toBeTruthy(); expect(screen.getByTestId('broker-counts').textContent).toContain('1 checked OK');
+    expect(row('medicare').getByText('Checked OK')).toBeTruthy(); expect(screen.getByTestId('documents-count').textContent).toContain('1 of 4 checked OK');
     fireEvent.click(row('payslip_recent').getByRole('button', { name: 'Decline' }));
     fireEvent.change(screen.getByLabelText('Reason the client will see'), { target: { value: 'Page 2 is missing' } }); fireEvent.click(screen.getByRole('button', { name: 'Decline document' }));
     expect(row('payslip_recent').getByText('Needs re-upload')).toBeTruthy(); expect(row('payslip_recent').getByText('Sent back to the client: Page 2 is missing')).toBeTruthy(); expect(row('payslip_recent').getByText(/payslip_recent\.pdf/)).toBeTruthy();
-    expect(screen.getByTestId('documents-count').textContent).toBe('Documents 1 of 4 in');
+    expect(screen.getByTestId('documents-count').textContent).toBe('Documents 25% · 1 of 4 checked OK');
     const before = now; fireEvent.click(row('medicare').getByRole('button', { name: 'Remove' }));
     expect(screen.getByTestId('remove-dialog').textContent).toContain('Remove “Medicare card” for Frankie Review (Sample)?');
     fireEvent.click(within(screen.getByTestId('remove-dialog')).getByRole('button', { name: 'Cancel' })); expect(now).toBe(before);
     await waitFor(() => expect(screen.queryByTestId('remove-dialog')).toBeNull());
     fireEvent.click(row('medicare').getByRole('button', { name: 'Remove' })); fireEvent.click(screen.getByRole('button', { name: 'Remove request' }));
     await waitFor(() => expect(screen.queryByTestId('broker-doc-medicare')).toBeNull());
-    expect(screen.getByTestId('documents-count').textContent).toBe('Documents 0 of 3 in');
+    expect(screen.getByTestId('documents-count').textContent).toBe('Documents 0% · 0 of 3 checked OK');
     expect(within(screen.getByTestId('removed-requests')).getByText(/medicare\.pdf/)).toBeTruthy();
     expect(auditTrail(now).some(event => event.text.includes('Document request removed — removed Medicare card — by Sample Broker · 1 uploaded file kept'))).toBe(true);
     expect(mocks.calls).toEqual([]); expect(mocks.rpc).not.toHaveBeenCalled();
@@ -107,7 +108,7 @@ describe('a removed request', () => {
 });
 describe('documents requested on the deal', () => {
   const saved = { id: 'q1', lead_id: 'd1', name: 'Most recent payslip', description: 'Showing year to date', status: 'uploaded', file_path: 'd1/q1/p.pdf', file_name: 'p.pdf', file_size: 10, uploaded_at: '2026-12-20T00:00:00Z', rejection_reason: null, created_at: '2026-12-01T00:00:00Z', applicant_id: null, section: 'Income', requested_at: '2026-12-02T00:00:00Z' };
-  const show = async () => { mocks.docs = [saved]; mocks.files = []; render(<DocumentCollectionPanel leadId="d1" isPreviewMode={false} primaryApplicantName="Dana Dummy" />); fireEvent.click(await screen.findByRole('button', { name: /^All/ })); return screen.findByTestId('deal-doc-q1'); };
+  const show = async () => { mocks.docs = [saved]; mocks.files = []; render(<QueryClientProvider client={new QueryClient()}><DocumentCollectionPanel leadId="d1" isPreviewMode={false} primaryApplicantName="Dana Dummy" /></QueryClientProvider>); fireEvent.click(await screen.findByRole('button', { name: /^All/ })); return screen.findByTestId('deal-doc-q1'); };
   it('removes a request by marking it, never deleting the record or its file, and Cancel changes nothing', async () => {
     const row = await show(); expect(within(row).getByText(/p\.pdf/)).toBeTruthy(); expect(within(row).getByText('Uploaded — awaiting check')).toBeTruthy();
     fireEvent.click(within(row).getByRole('button', { name: 'Remove' })); fireEvent.click(within(screen.getByTestId('remove-dialog')).getByRole('button', { name: 'Cancel' })); expect(mocks.updates).toEqual([]);

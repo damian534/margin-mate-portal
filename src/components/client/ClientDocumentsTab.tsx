@@ -3,6 +3,7 @@ import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
+import { DealProgress } from '@/components/DealProgress';
 import { SectionCard } from '@/components/lead/SectionCard';
 import { FileText, Download, ExternalLink } from 'lucide-react';
 import type { ClientDeal, ClientDocument } from '@/hooks/useClientProfile';
@@ -33,20 +34,20 @@ export function ClientDocumentsTab({ deals, documents, onOpenDeal }: Props) {
     <div className="space-y-4">
       {deals.map(deal => {
         const docs = documents.filter(d => d.lead_id === deal.id);
-        const uploaded = docs.filter(d => !!d.file_path);
         return (
           <SectionCard
             key={deal.id}
             icon={FileText}
             title={deal.opportunity_name || `${deal.first_name} ${deal.last_name}`}
             tone="neutral"
-            subtitle={`${uploaded.length} of ${docs.length} collected`}
+            subtitle={`${docs.length} document${docs.length === 1 ? '' : 's'}`}
             rightSlot={
               <Button variant="outline" size="sm" className="h-7 gap-1 text-xs" onClick={() => onOpenDeal(deal.id)}>
                 <ExternalLink className="w-3 h-3" /> Open deal
               </Button>
             }
           >
+            <DealProgress leadId={deal.id} className="mb-3 max-w-md" />
             {docs.length === 0 ? (
               <p className="text-sm text-muted-foreground py-3 text-center">No documents requested on this deal.</p>
             ) : (

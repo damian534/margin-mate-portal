@@ -1,3 +1,6 @@
+import { SplitProgress } from '@/components/DealProgress';
+import { dealDocuments } from '@/lib/dealProgress';
+import { dealFactFindState } from '@/lib/factFindBroker';
 import { useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
@@ -14,10 +17,10 @@ import type { whiteboardApi } from '@/lib/whiteboardApi';
 import { ProjectedDate } from '@/components/settlements/DateEdit';
 import { MarkSettled } from '@/components/settlements/MarkSettled';
 import { StatusChip } from '@/components/settlements/TopPanels';
-import { FactFindStateBadge, useDealFactFindStates } from '@/components/standalone-fact-find/DealFactFindBadge';
+import { FactFindStateBadge, useDealFactFinds } from '@/components/standalone-fact-find/DealFactFindBadge';
 import { SendClientEmailButton } from '@/components/ConnectEmailComposer';
 import { money, shortDate, todayIso, type WbRow } from '@/lib/whiteboard';
-import { DEAL_PARAM, NOTES_SHOWN, ROW_PARAM, docSummary, fullDealPath, isPlainClick, loadDealPanel, noteWhen, panelRow, panelTarget, panelWrites, plainNote, taskSummary, type DealPanelData } from '@/lib/dealPanel';
+import { DEAL_PARAM, NOTES_SHOWN, ROW_PARAM, fullDealPath, isPlainClick, loadDealPanel, noteWhen, panelRow, panelTarget, panelWrites, plainNote, taskSummary, type DealPanelData } from '@/lib/dealPanel';
 
 type Patch = Record<string, string | null>;
 /** Opens and closes the deal panel through the page address, leaving every other setting (tab, period, filters, search) as it is. */
@@ -52,8 +55,8 @@ interface QuickActions { note: (text: string) => Promise<string | null>; task: (
 function DealSections({ row, data, today, sample, actions }: { row: WbRow; data: DealPanelData; today: string; sample: boolean; actions: QuickActions }) {
   const [finishing, setFinishing] = useState<string | null>(null);
   const finish = async (taskId: string) => { if (finishing) return; setFinishing(taskId); const failed = await actions.complete(taskId); setFinishing(null); if (failed) toast.error(failed); };
-  const factFind = useDealFactFindStates()?.get(row.leadId || '');
-  const lead = data.lead; const docs = docSummary(data.docs); const tasks = taskSummary(data.tasks, today);
+  const find = useDealFactFinds()?.get(row.leadId || ''); const factFind = find && dealFactFindState(find);
+  const lead = data.lead; const docs = data.docs; const tasks = taskSummary(data.tasks, today);
   if (!lead) return <p className={FF.empty} data-testid="deal-missing">This deal could not be read. Use “Open full deal” to see it.</p>;
   const clientName = `${lead.first_name || ''} ${lead.last_name || ''}`.trim() || row.name;
   return <>
@@ -73,9 +76,7 @@ function DealSections({ row, data, today, sample, actions }: { row: WbRow; data:
     </Card>
     <Card title="Fact find and documents" testId="panel-docs">
       <div className="flex flex-wrap items-center gap-2 text-sm"><span className="text-[11px] font-semibold text-muted-foreground">Fact find</span>{factFind ? <FactFindStateBadge state={factFind} /> : <span className={FF.meta} data-testid="panel-no-fact-find">Not set up on this deal.</span>}</div>
-      {docs.total ? <div className="flex flex-wrap items-center gap-1.5" data-testid="panel-doc-summary"><span className="text-[11px] font-semibold text-muted-foreground">Documents</span>
-        <span className={`${FF.chip} ${FF.green}`}>{docs.approved} approved</span>{docs.uploaded > 0 && <span className={`${FF.chip} ${FF.neutral}`}>{docs.uploaded} uploaded, to review</span>}{docs.pending > 0 && <span className={`${FF.chip} ${FF.amber}`}>{docs.pending} waiting on client</span>}{docs.rejected > 0 && <span className={`${FF.chip} ${FF.red}`}>{docs.rejected} flagged</span>}<span className={FF.meta}>of {docs.total} requested</span></div>
-        : <Quiet>No documents have been requested on this deal.</Quiet>}
+      <div data-testid="panel-doc-summary"><SplitProgress find={find} documents={dealDocuments(find, docs)} /></div>
     </Card>
     <Card title="Open tasks" testId="panel-tasks" aside={<span className={FF.count}>{tasks.open.length}</span>}>
       {tasks.open.length ? <ul className="divide-y divide-border text-sm">{tasks.open.map(t => <li key={t.id} data-testid="panel-task" className="flex flex-wrap items-center justify-between gap-2 py-1.5"><span className="min-w-0 break-words">{t.title}</span><span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums">{t.overdue && <span className={`${FF.chip} ${FF.red} mr-1.5`}>Overdue</span>}{t.day ? shortDate(t.day) : 'No due date'}<Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={!!finishing} data-testid="task-done" aria-label={`Mark the task “${t.title}” as done`} onClick={() => void finish(t.id)}>{finishing === t.id ? 'Saving…' : 'Done'}</Button></span></li>)}</ul> : <Quiet>No open tasks.</Quiet>}

@@ -11,7 +11,8 @@ const leads = [read('src/components/LeadsPriorityList.tsx'), read('src/component
 // rows and cards from the same class strings, so the designs cannot drift apart.
 describe('the Onboarding board and the Leads cards share one card look', () => {
   it.each(Object.keys(FF))('the Onboarding board builds from the shared "%s"', name => {
-    expect(board).toContain(`FF.${name}`);
+    // The progress bars on its cards come from the shared Fact find / Documents component.
+    expect(board + read('src/components/DealProgress.tsx')).toContain(`FF.${name}`);
   });
   it('the Leads list and board take their card styles from the shared look', () => {
     for (const name of ['list', 'row', 'rowTitleButton', 'openButton', 'chip', 'tile', 'count']) expect(read('src/components/LeadsPriorityList.tsx')).toContain(`FF.${name}`);
@@ -22,7 +23,7 @@ describe('the Onboarding board and the Leads cards share one card look', () => {
     expect(leads).toContain('FF.card');
   });
   it('the stage dashboards (Parked, Lost, Pre-approved, Settled) and the WIP board build from the same look', () => {
-    const stage = read('src/components/StageDashboard.tsx'); const wip = read('src/components/WIPDashboard.tsx');
+    const stage = read('src/components/StageDashboard.tsx'); const wip = read('src/components/WIPDashboard.tsx') + read('src/components/DealProgress.tsx');
     for (const name of ['pageTitle', 'count', 'search', 'searchIcon', 'viewGroup', 'viewButton', 'viewOn', 'viewOff', 'list', 'empty']) expect(stage, name).toContain(`FF.${name}`);
     expect(stage).toContain('look="factFind"');
     for (const name of ['search', 'searchIcon', 'viewGroup', 'viewButton', 'column', 'columnIdle', 'columnHead', 'columnTitle', 'count', 'card', 'cardTitle', 'cardFigures', 'chip', 'meta', 'bar', 'empty']) expect(wip, name).toContain(`FF.${name}`);

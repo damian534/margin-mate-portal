@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { applicantDocuments, dealFactFindState, auditTrail, awaitingDocuments, factFindPercent, linkState, type FactFindApplicantRow, type FactFindRow } from './factFindBroker';
+import { applicantDocuments, dealFactFindState, auditTrail, awaitingDocuments, linkState, type FactFindApplicantRow, type FactFindRow } from './factFindBroker';
+import { factFindPercent } from './dealProgress';
 
 const NOW = new Date('2026-12-11T00:00:00Z').getTime();
 const link = (patch = {}) => ({ id: 'l1', created_at: '2026-12-10T00:00:00Z', expires_at: '2027-01-09T00:00:00Z', revoked_at: null, sent_to: null, ...patch });
@@ -30,9 +31,9 @@ describe('fact find broker document view', () => {
     expect(awaitingDocuments(find([applicant(signed)]))).toBe(true);
     expect(awaitingDocuments(find([applicant()]))).toBe(false);
   });
-  it('answers are the first half of progress and documents the second', () => {
-    expect(factFindPercent(find([applicant({ current_step: 3 })]))).toBe(25);
-    expect(factFindPercent(find([applicant(signed)]))).toBe(50);
+  it('measures the fact find on its own: documents never hold a completed one back', () => {
+    expect(factFindPercent(find([applicant({ current_step: 3 })]))).toBe(50);
+    expect(factFindPercent(find([applicant(signed)]))).toBe(100);
   });
 });
 

@@ -4,15 +4,15 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { FACT_FIND_SELECT, dealFactFindState, stateText, type DealFactFindState, type FactFindRow } from '@/lib/factFindBroker';
 
-/** Live fact-find state for every deal that has one, shared by all deal cards on screen. */
-export function useDealFactFindStates() {
+/** The live fact find of every deal that has one, shared by all deal cards on screen. */
+export function useDealFactFinds() {
   const { effectiveBrokerId, isPreviewMode } = useAuth();
   return useQuery({
     queryKey: ['deal-fact-find-states', effectiveBrokerId], enabled: !!effectiveBrokerId && !isPreviewMode, staleTime: 15_000, refetchInterval: 60_000,
     queryFn: async () => {
       const { data, error } = await supabase.from('fact_finds').select(FACT_FIND_SELECT);
       if (error) throw error;
-      return new Map((data as unknown as FactFindRow[]).map(find => [find.deal_id, dealFactFindState(find)]));
+      return new Map((data as unknown as FactFindRow[]).map(find => [find.deal_id, find]));
     },
   }).data;
 }
@@ -25,6 +25,6 @@ export function FactFindStateBadge({ state, className = '' }: { state: DealFactF
 
 /** Pending / complete fact-find flag on a deal card; renders nothing for deals without a fact find. */
 export function DealFactFindBadge({ leadId, className }: { leadId: string; className?: string }) {
-  const state = useDealFactFindStates()?.get(leadId);
+  const find = useDealFactFinds()?.get(leadId); const state = find && dealFactFindState(find);
   return state ? <FactFindStateBadge state={state} className={className} /> : null;
 }

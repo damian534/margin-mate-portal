@@ -1,0 +1,30 @@
+import { useQuery } from '@tanstack/react-query';
+import { type FactFindRow } from '@/lib/factFindBroker';
+import { type BrokerStatus } from '@/lib/brokerDocuments';
+import { DOCUMENTS_MEANING, dealDocuments, documentsLabel, factFindPercent, loadRequestedDealDocs, type DocumentsMeasure } from '@/lib/dealProgress';
+import { FF } from '@/lib/ffLook';
+import { useDealFactFinds } from './standalone-fact-find/DealFactFindBadge';
+
+export const DEAL_DOC_STATUSES = 'deal-doc-statuses';
+/** Where each document requested on the deal itself stands (fact-find items are read from the fact find). */
+export const useRequestedDealDocs = (leadId: string, enabled = true) => useQuery({ queryKey: [DEAL_DOC_STATUSES, leadId], enabled, staleTime: 15_000, queryFn: () => loadRequestedDealDocs(leadId) }).data;
+
+const Bar = ({ label, percent, tone }: { label: string; percent: number | null; tone: string }) => <div className={FF.bar} role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined} aria-valuetext={percent === null ? 'Not requested' : `${percent}%`}><div className={`h-full transition-all ${tone}`} style={{ width: `${percent ?? 0}%` }} /></div>;
+/** Fact find and Documents side by side, each with its own bar. Never one blended figure. */
+export function SplitProgress({ find, documents, className = '' }: { find?: FactFindRow | null; documents: DocumentsMeasure; className?: string }) {
+  const percent = find ? factFindPercent(find) : null; const done = percent === 100;
+  const state = !find ? '' : done ? 'Completed' : percent === 0 ? 'Not started' : 'In progress';
+  return <div className={`grid gap-3 text-xs ${find ? 'grid-cols-2' : 'grid-cols-1'} ${className}`} data-testid="split-progress">
+    {find && <div className="min-w-0 space-y-1" data-testid="fact-find-progress" title="How much of the fact find is completed. Documents do not affect it.">
+      <p className={FF.cardFigures}><span className="text-muted-foreground">Fact find</span><span className="font-semibold tabular-nums">{percent}%</span></p>
+      <Bar label="Fact find" percent={percent} tone={done ? 'bg-success' : 'bg-primary'} /><p className="text-[11px] leading-4 text-muted-foreground">{state}</p></div>}
+    <div className="min-w-0 space-y-1" data-testid="documents-progress" title={DOCUMENTS_MEANING}>
+      <p className={FF.cardFigures}><span className="text-muted-foreground">Documents</span><span className="font-semibold tabular-nums">{documents.percent === null ? '—' : `${documents.percent}%`}</span></p>
+      <Bar label="Documents" percent={documents.percent} tone={documents.percent === 100 ? 'bg-success' : 'bg-primary'} /><p className="text-[11px] leading-4 text-muted-foreground">{documentsLabel(documents)}{documents.toCheck > 0 && <span className="text-foreground"> · {documents.toCheck} to check</span>}</p></div>
+  </div>;
+}
+/** The same two measures for a deal, from the fact find every card shares. Nothing for a deal with neither. */
+export function DealProgress({ leadId, statuses, className }: { leadId: string; /** Where its own requested documents stand, when the screen already holds them. */ statuses?: BrokerStatus[]; className?: string }) {
+  const find = useDealFactFinds()?.get(leadId); const loaded = useRequestedDealDocs(leadId, !statuses); const documents = dealDocuments(find, statuses ?? loaded);
+  return find || documents.total ? <SplitProgress find={find} documents={documents} className={className} /> : null;
+}

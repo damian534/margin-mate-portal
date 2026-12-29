@@ -1,3 +1,7 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { DEAL_DOCUMENTS_CHANGED, requestedStatus } from '@/lib/dealProgress';
+import type { BrokerStatus } from '@/lib/brokerDocuments';
+import { FACT_FIND_CHANGED } from '../../supabase/functions/_shared/factFindDocuments';
 import { ReportsTab } from '@/components/reports/ReportsTab';
 import { useEffect, useState, useMemo } from 'react';
 import { LeadDetailSheet } from '@/components/LeadDetailSheet';
@@ -176,7 +180,8 @@ export default function AdminCRM() {
   const [leadTasks, setLeadTasks] = useState<LeadTask[]>([]);
   const [openContactId, setOpenContactId] = useState<string | null>(null);
   const [selectedCompanyCRM, setSelectedCompanyCRM] = useState<Company | null>(null);
-  const [docsByLead, setDocsByLead] = useState<Map<string, { requested: number; completed: number; files: { path: string; name: string; label: string }[] }>>(new Map());
+  const queryClient = useQueryClient();
+  const [docsByLead, setDocsByLead] = useState<Map<string, { statuses: BrokerStatus[]; files: { path: string; name: string; label: string }[] }>>(new Map());
   const [pendingReferralsCount, setPendingReferralsCount] = useState(0);
   const [stageAddDialog, setStageAddDialog] = useState<{ kind: 'lead' | 'wip'; name: string } | null>(null);
   const [navOpen, setNavOpen] = usePersistedState<boolean>('crm.nav.open', true);
@@ -241,6 +246,13 @@ export default function AdminCRM() {
     fetchLeadTasks();
     fetchLeadDocs();
   }, [isPreviewMode]);
+  // A document approved, declined, removed or sent on an open deal updates the cards behind it.
+  useEffect(() => {
+    if (isPreviewMode) return;
+    const deal = () => void fetchLeadDocs(); const find = () => void queryClient.invalidateQueries({ queryKey: ['deal-fact-find-states'] });
+    window.addEventListener(DEAL_DOCUMENTS_CHANGED, deal); window.addEventListener(FACT_FIND_CHANGED, find);
+    return () => { window.removeEventListener(DEAL_DOCUMENTS_CHANGED, deal); window.removeEventListener(FACT_FIND_CHANGED, find); };
+  }, [isPreviewMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const tasksByLead = useMemo(() => {
     const map = new Map<string, LeadTask[]>();
@@ -496,7 +508,7 @@ export default function AdminCRM() {
     for (let from = 0; ; from += PAGE) {
       const { data, error } = await supabase
         .from('document_requests')
-        .select('id, lead_id, name, status, requested_at, file_path, file_name, applicant_id, is_mir, fact_find_item')
+        .select('id, lead_id, name, status, requested_at, file_path, file_name, applicant_id, is_mir, fact_find_item, fact_find_applicant_id')
         .not('requested_at', 'is', null)
         .is('removed_at', null)
         .order('id')
@@ -534,14 +546,14 @@ export default function AdminCRM() {
     }
 
 
-    const map = new Map<string, { requested: number; completed: number; files: { path: string; name: string; label: string }[] }>();
+    const map = new Map<string, { statuses: BrokerStatus[]; files: { path: string; name: string; label: string }[] }>();
     // A deal document that duplicates a fact-find checklist item and holds nothing is asked for through the checklist, so it is not counted.
     const isDuplicate = await loadChecklistDuplicates(supabase);
     for (const d of requests) {
       if (isDuplicate({ ...d, files: filesByRequest.get(d.id) })) continue;
-      const entry = map.get(d.lead_id) || { requested: 0, completed: 0, files: [] };
-      entry.requested += 1;
-      if (d.status === 'uploaded' || d.status === 'approved') entry.completed += 1;
+      const entry = map.get(d.lead_id) || { statuses: [], files: [] };
+      // Fact-find items are counted from the fact find itself; here they only add their files.
+      if (!d.fact_find_applicant_id && !d.fact_find_item) entry.statuses.push(requestedStatus(d));
 
       const label = (d.name || 'Documents').replace(/[\\/:*?"<>|]/g, '-').trim() || 'Documents';
       const uploaded = filesByRequest.get(d.id) || [];

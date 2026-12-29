@@ -2,8 +2,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { PHOTO_ID, REQUEST_KEYS, awaitingRequest, checklistFor, dealChecklistKeys, documentCatalogue, documentChecklist, isBankStatementItem } from '../../supabase/functions/_shared/factFindDocuments';
-import { applicantDocuments, auditTrail, awaitingReview, dealFactFindState, stateText, derivedStage, documentCount, groupByStage, journeyStage, type FactFindApplicantRow, type FactFindRow } from './factFindBroker';
+import { applicantDocuments, auditTrail, awaitingReview, dealFactFindState, stateText, derivedStage, groupByStage, journeyStage, type FactFindApplicantRow, type FactFindRow } from './factFindBroker';
 import { applyRequest, basicPreset, fullPreset, lockedKeys, normalise, requestMessage, requestOptions, requestStatus, requestable, sampleDemoRequest, startingSelection } from './factFindRequest';
+import { dealDocuments, documentsLabel } from './dealProgress';
 import { sampleFactFinds } from './factFindSamples';
 
 const wage = { jobs: [{ type: 'full_time' }] } as never;
@@ -83,7 +84,7 @@ describe('confirming a request', () => {
     const { find: after, changed, first, stageMoved } = applyRequest({ ...find([person()]), ...atSigning }, BASIC, 'Damian Medici', '2026-12-14T04:00:00Z');
     expect([changed, first, stageMoved]).toEqual([true, true, true]);
     expect(keys(after.fact_find_applicants[0])).toEqual(['passport', 'medicare', 'payslip_recent', 'payslip_previous', 'bank_statements']);
-    expect(documentCount(after).label).toBe('Docs 0 of 5'); expect(dealChecklistKeys('buying', after.fact_find_applicants)[0]).toEqual(['passport', 'medicare', 'payslip_recent', 'payslip_previous', 'bank_statements']);
+    expect(documentsLabel(dealDocuments(after))).toBe('0 of 5 checked OK'); expect(dealChecklistKeys('buying', after.fact_find_applicants)[0]).toEqual(['passport', 'medicare', 'payslip_recent', 'payslip_previous', 'bank_statements']);
   });
   it('moves the stage to Documents requested and records who asked for what', () => {
     const { find: after } = applyRequest({ ...find([person()]), ...atSigning }, BASIC, 'Damian Medici', '2026-12-14T04:00:00Z');

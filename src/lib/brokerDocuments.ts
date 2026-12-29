@@ -15,11 +15,18 @@ export function statusFromRequest(doc: { status: string; requested_at?: string |
   if (doc.status === 'uploaded') return 'awaiting_check';
   return doc.requested_at ? 'not_uploaded' : 'not_sent';
 }
-/** Counts for the summary line. "In" matches the client's own count: received, checked or waived. */
+/**
+ * The one count of requested documents. `percent` is Checked OK out of the documents still needed: a document not sent
+ * to the client, or waived, is left out, and null means there is nothing to measure. `clientIn` of `clientTotal` is
+ * what the client's own page says, where anything they have sent counts as in.
+ */
 export function brokerSummary(statuses: BrokerStatus[]) {
   const count = (status: BrokerStatus) => statuses.filter(entry => entry === status).length;
-  const asked = statuses.filter(entry => entry !== 'not_sent').length;
-  return { total: asked, in: count('awaiting_check') + count('checked') + count('waived'), checked: count('checked'), toCheck: count('awaiting_check'), reupload: count('reupload'), outstanding: count('not_uploaded'), notSent: count('not_sent') };
+  const checked = count('checked'); const toCheck = count('awaiting_check'); const waived = count('waived'); const notSent = count('not_sent');
+  const total = statuses.length - waived - notSent;
+  // Rounding never shows 100% while something is still to be checked.
+  const percent = !total ? null : checked === total ? 100 : Math.min(99, Math.round(100 * checked / total));
+  return { total, checked, percent, toCheck, reupload: count('reupload'), outstanding: count('not_uploaded'), waived, notSent, clientIn: toCheck + checked + waived, clientTotal: total + waived };
 }
 
 // ── Client upload page grouping, shared by the client page and the broker view of it ──────────────────────────────────

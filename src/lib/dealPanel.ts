@@ -1,3 +1,5 @@
+import type { BrokerStatus } from './brokerDocuments';
+import { loadRequestedDealDocs } from './dealProgress';
 import { supabase } from '@/integrations/supabase/client';
 import type { WbRow } from '@/lib/whiteboard';
 
@@ -19,15 +21,9 @@ export interface PanelLead { id: string; first_name: string | null; last_name: s
 export interface PanelSplit { id: string; amount: number | null; lender: string | null; security_address: string | null; application_id: string | null; settled: boolean | null; settled_date: string | null }
 export interface PanelNote { id: string; content: string | null; created_at: string; author_id: string | null }
 export interface PanelTask { id: string; title: string; due_date: string | null; completed: boolean }
-export interface PanelDoc { status: string | null; superseded_at: string | null }
-export interface DealPanelData { lead: PanelLead | null; splits: PanelSplit[]; notes: PanelNote[]; tasks: PanelTask[]; docs: PanelDoc[]; authors: Record<string, string>; coApplicants: string[] }
+export interface DealPanelData { lead: PanelLead | null; splits: PanelSplit[]; notes: PanelNote[]; tasks: PanelTask[]; /** Where each document requested on the deal stands; its fact-find items come from the fact find. */ docs: BrokerStatus[]; authors: Record<string, string>; coApplicants: string[] }
 export const NOTES_SHOWN = 8;
 
-/** Requested documents by where they stand; replaced (superseded) requests are not counted. */
-export function docSummary(docs: PanelDoc[]) {
-  const live = docs.filter(d => !d.superseded_at); const n = (status: string) => live.filter(d => d.status === status).length;
-  return { total: live.length, approved: n('approved'), uploaded: n('uploaded'), pending: n('pending'), rejected: n('rejected') };
-}
 const melbourneDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 /** Open tasks soonest first (undated last), each flagged overdue by its Melbourne date, plus how many are done. */
 export function taskSummary(tasks: PanelTask[], today: string) {
@@ -48,7 +44,7 @@ export async function loadDealPanel(leadId: string): Promise<DealPanelData> {
     db.from('loan_splits').select('id, amount, lender, security_address, application_id, settled, settled_date').eq('lead_id', leadId).order('display_order').order('id').limit(50),
     db.from('notes').select('id, content, created_at, author_id').eq('lead_id', leadId).order('created_at', { ascending: false }).order('id').limit(NOTES_SHOWN),
     db.from('tasks').select('id, title, due_date, completed').eq('lead_id', leadId).order('id').limit(200),
-    db.from('document_requests').select('status, superseded_at').eq('lead_id', leadId).is('removed_at', null).order('id').limit(500),
+    loadRequestedDealDocs(leadId),
   ]);
   const deal = must<PanelLead>(lead); const noteRows = must<PanelNote[]>(notes) ?? [];
   const authorIds = [...new Set(noteRows.map(n => n.author_id).filter(Boolean) as string[])];
@@ -59,7 +55,7 @@ export async function loadDealPanel(leadId: string): Promise<DealPanelData> {
   ]);
   const names = (must<{ id: string; first_name: string | null; last_name: string | null }[]>(contacts) ?? []);
   return {
-    lead: deal, splits: must<PanelSplit[]>(splits) ?? [], notes: noteRows, tasks: must<PanelTask[]>(tasks) ?? [], docs: must<PanelDoc[]>(docs) ?? [],
+    lead: deal, splits: must<PanelSplit[]>(splits) ?? [], notes: noteRows, tasks: must<PanelTask[]>(tasks) ?? [], docs,
     authors: Object.fromEntries((must<{ user_id: string; full_name: string | null }[]>(people) ?? []).map(p => [p.user_id, p.full_name || ''])),
     coApplicants: coIds.map(id => { const c = names.find(x => x.id === id); return c ? `${c.first_name || ''} ${c.last_name || ''}`.trim() : ''; }).filter(Boolean),
   };

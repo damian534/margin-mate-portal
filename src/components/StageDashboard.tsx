@@ -1,3 +1,4 @@
+import type { BrokerStatus } from '@/lib/brokerDocuments';
 import { DealFactFindBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Search, ChevronRight, PauseCircle, CircleX, BadgeCheck, CheckCircle2, List, LayoutGrid } from 'lucide-react';
@@ -25,7 +26,7 @@ interface StageLead {
 }
 
 interface StageTask { id: string; lead_id: string; due_date: string | null; completed: boolean }
-interface StageDocs { requested: number; completed: number; files: { path: string; name: string; label?: string }[] }
+interface StageDocs { statuses: BrokerStatus[]; files: { path: string; name: string; label?: string }[] }
 
 interface Props<T extends StageLead> {
   stage: 'parked' | 'lost' | 'preapproved' | 'settled'; leads: T[]; loading: boolean; onOpenLead: (lead: T) => void;

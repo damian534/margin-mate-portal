@@ -1,6 +1,6 @@
 // Pure helpers behind the broker Fact Finds list, detail and deal card: link state, document states,
 // overall progress and the audit trail are all derived from saved records, never stored separately.
-import { LAST_STEP, dealProgress, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
+import { dealProgress, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
 import { entryText, type CloseEntry } from './closeFile';
 import { formatDeadline, formatWhen } from '../../supabase/functions/_shared/melbourneTime';
 import { BANKSTATEMENTS_RECEIVED, checklistFor, documentCatalogue, documentProgress, hasRequest, isManualMode, itemState, stateWaiting, type DocItem, type DocRequest, type DocStateKey, type DocUpload } from '../../supabase/functions/_shared/factFindDocuments';
@@ -65,15 +65,6 @@ export function linkState(links: FactFindLinkRow[] | undefined, now = Date.now()
   return lapsed ? { state: 'expired', reissued, expires: lapsed, label: `Expired ${day(lapsed)}` } : { state: 'cancelled', reissued, expires: null, label: 'Cancelled — issue a new link' };
 }
 
-/** Overall progress: answering the fact find is the first half, collecting documents the second, averaged across applicants. */
-export function factFindPercent(find: FactFindRow) {
-  const parts = find.fact_find_applicants.map(applicant => {
-    if (!applicant.signed_at) return 50 * Math.min(applicant.current_step, LAST_STEP) / LAST_STEP * (consentsOf(applicant).length ? 1 : 0);
-    const documents = applicantDocuments(applicant, find.doc_purpose);
-    return 50 + (documents && documents.total ? 50 * documents.complete / documents.total : 0);
-  });
-  return parts.length ? Math.round(parts.reduce((sum, part) => sum + part, 0) / parts.length) : 0;
-}
 /** True once someone has signed but something on their checklist is still outstanding (or not yet started). */
 export function awaitingDocuments(find: FactFindRow) {
   return find.fact_find_applicants.some(applicant => { if (!applicant.signed_at) return false; const documents = applicantDocuments(applicant, find.doc_purpose); return !documents || documents.complete < documents.total; });
@@ -125,13 +116,6 @@ export function applyStageMove(find: FactFindRow, to: JourneyStage, byName: stri
   const from = journeyStage(find);
   if (from === to) return find;
   return { ...find, stage: to, stage_basis: derivedStage(find), stage_set_at: at, stage_history: [...(find.stage_history ?? []), { at, by_name: byName, from, to }] };
-}
-/** Documents collected across every applicant who has a checklist, for cards and rows. */
-export function documentCount(find: FactFindRow) {
-  const all = find.fact_find_applicants.map(applicant => applicantDocuments(applicant, find.doc_purpose)).filter(Boolean) as NonNullable<ReturnType<typeof applicantDocuments>>[];
-  const complete = all.reduce((sum, docs) => sum + docs.complete, 0); const total = all.reduce((sum, docs) => sum + docs.total, 0);
-  const idReceived = all.length === find.fact_find_applicants.length && all.length > 0 && all.every(docs => docs.idReceived);
-  return { complete, total, idReceived, label: all.length ? `Docs ${complete} of ${total}` : find.fact_find_applicants.some(applicant => applicant.signed_at) ? 'No docs requested yet' : 'No docs requested yet' };
 }
 /** What deleting a fact find takes with it, for the confirmation wording. */
 export function deletionSummary(find: FactFindRow) {

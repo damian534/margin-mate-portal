@@ -51,15 +51,6 @@ export function AddCoApplicant({ findId, disabled, dense = false, onAdded }: { f
     {link && <div className="flex gap-2 max-w-2xl"><Input readOnly aria-label="New co-applicant personal link" value={link} onFocus={e => e.target.select()} /><Button variant="outline" size="icon" title="Copy link" onClick={() => void navigator.clipboard.writeText(link).then(() => toast.success('Link copied'))}><Copy className="w-4 h-4" /></Button></div>}
   </div>;
 }
-/** One-line summary for lists: documents and ID across every applicant on the fact find. */
-export function factFindDocumentsLine(find: FactFindRow) {
-  const all = find.fact_find_applicants.map(a => applicantDocuments(a, find.doc_purpose)).filter(Boolean) as NonNullable<ReturnType<typeof applicantDocuments>>[];
-  const waiting = find.fact_find_applicants.length - all.length;
-  if (!all.length) return find.fact_find_applicants.some(a => a.signed_at) ? 'Documents not requested yet' : '';
-  const total = all.reduce((n, p) => n + p.total, 0); const complete = all.reduce((n, p) => n + p.complete, 0);
-  return `Documents ${complete} of ${total}${waiting ? ` (${waiting} applicant${waiting > 1 ? 's' : ''} yet to start)` : ''} · ID ${!waiting && all.every(p => p.idReceived) ? 'received' : 'not received'}`;
-}
-
 export function FactFindStatusBadge({ status }: { status: string }) {
   const tone = status === 'signed' || status === 'submitted' ? 'bg-success/10 text-success' : status === 'in_progress' || status === 'awaiting_review' ? 'bg-warning/10 text-warning' : 'bg-muted text-muted-foreground';
   return <span data-testid="fact-find-status" className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${tone}`}>{STATUS_LABEL[status] ?? status}</span>;

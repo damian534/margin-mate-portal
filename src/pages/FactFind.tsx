@@ -7,10 +7,12 @@ import { useAuth } from '@/hooks/useAuth';
 import { AppHeader } from '@/components/AppHeader';
 import { AppSideNav } from '@/components/AppSideNav';
 import { Button } from '@/components/ui/button';
-import { FACT_FIND_SELECT, JOURNEY_LABEL, applyStageMove, awaitingReview, journeyStage, type JourneyStage, auditTrail, dealFactFindState, awaitingDocuments, consentsOf, daysSince, applicantRequested, factFindPercent, findName, lastActivity, linkState, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
+import { FACT_FIND_SELECT, JOURNEY_LABEL, applyStageMove, awaitingReview, journeyStage, type JourneyStage, auditTrail, dealFactFindState, awaitingDocuments, consentsOf, daysSince, applicantRequested, findName, lastActivity, linkState, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
 import { purposeLabel } from '../../supabase/functions/_shared/factFindDocuments';
 import { AddCoApplicant, CombinedPosition, FactFindApplicantPanel, FactFindStatusBadge, factFindOverview, useFactFindAutoRefresh } from '@/components/standalone-fact-find/FactFindApplicantPanel';
 import { BrokerDocuments } from '@/components/standalone-fact-find/BrokerDocuments';
+import { SplitProgress, useRequestedDealDocs } from '@/components/DealProgress';
+import { dealDocuments } from '@/lib/dealProgress';
 import { Pipeline } from '@/components/standalone-fact-find/FactFindLook';
 import { FactFindStateBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
 import { StagePanel, saveStage } from '@/components/standalone-fact-find/FactFindStage';
@@ -69,6 +71,7 @@ export default function FactFind() {
   useEffect(() => { void load(); }, [effectiveBrokerId, isPreviewMode]); // eslint-disable-line react-hooks/exhaustive-deps
   useFactFindAutoRefresh(() => load(true), !!effectiveBrokerId && !isPreviewMode);
   const current = items.find(item => item.id === selected);
+  const dealDocs = useRequestedDealDocs(current?.deal_id ?? '', !!current && !isPreviewMode);
   const reload = () => load();
   const refreshDeals = () => void queryClient.invalidateQueries({ queryKey: ['deal-fact-find-states'] });
   /** One stage-move path for the selector, the detail buttons and the board: shows the move at once, saves it, and puts it back if the save fails. */
@@ -140,9 +143,10 @@ export default function FactFind() {
         <header className="space-y-4">
           <p className="ff-eyebrow">Fact find</p>
           <div className="flex flex-wrap items-center gap-3"><h1 className="text-3xl leading-tight break-words min-w-0">{findName(current)}</h1><FactFindStatusBadge status={factFindOverview(current).status} /><FactFindStateBadge state={dealFactFindState(current)} className="!text-xs !px-2" />{factFindOverview(current).label && <span className="text-sm text-muted-foreground" data-testid="applicants-signed">{factFindOverview(current).label}</span>}</div>
-          <p className="text-sm text-muted-foreground">{[purposeLabel(current.doc_purpose), `${factFindPercent(current)}% complete`, daysSince(lastActivity(current)), `Created ${shortDate(current.created_at)}`].filter(Boolean).join(' · ')}</p>
+          <p className="text-sm text-muted-foreground">{[purposeLabel(current.doc_purpose), daysSince(lastActivity(current)), `Created ${shortDate(current.created_at)}`].filter(Boolean).join(' · ')}</p>
           {fileBoard === 'lost' && <p className="ff-card border-warning/60 px-3 py-2 text-sm" data-testid="file-closed-banner"><span className="font-semibold">This file is closed and sits on the Lost board.</span>{closed ? ` ${entryText(closed)}.` : ''} Old personal links no longer open the fact find.</p>}
           <Button variant="outline" className="h-11 sm:h-10 gap-2" data-testid="email-client" onClick={() => setEmailing('general')}><Mail className="w-4 h-4" />Send email</Button>
+          <SplitProgress find={current} documents={dealDocuments(current, dealDocs)} className="max-w-xl" />
           <Pipeline stages={BROKER_STAGES} current={brokerStage(current)} label="Fact find progress" />
         </header>
         {factFindOverview(current).status === 'signed' && <NextStepsPanel find={current} sample={isPreviewMode} disabled={busy} onOpen={step => openStep(current, step)} onChanged={() => load(true)}

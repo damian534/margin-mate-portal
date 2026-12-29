@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {} }));
-import { docSummary, fullDealPath, isPlainClick, panelRow, panelTarget, plainNote, taskSummary } from '@/lib/dealPanel';
+import { fullDealPath, isPlainClick, panelRow, panelTarget, plainNote, taskSummary } from '@/lib/dealPanel';
 import type { WbRow } from '@/lib/whiteboard';
 
 const row = (id: string, leadId: string | null) => ({ id, leadId }) as WbRow;
@@ -19,9 +19,6 @@ describe('the deal panel rules', () => {
     for (const other of [{ button: 1 }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) expect(isPlainClick(other)).toBe(false);
   });
   it('the full deal link carries sample mode', () => { expect(fullDealPath('x')).toBe('/admin?lead=x'); expect(fullDealPath('x', true)).toBe('/admin?lead=x&preview=true'); });
-  it('documents are counted by where they stand, leaving out replaced requests', () => {
-    expect(docSummary([{ status: 'approved', superseded_at: null }, { status: 'uploaded', superseded_at: null }, { status: 'pending', superseded_at: null }, { status: 'rejected', superseded_at: null }, { status: 'pending', superseded_at: '2026-12-01' }])).toEqual({ total: 4, approved: 1, uploaded: 1, pending: 1, rejected: 1 });
-  });
   it('open tasks come soonest first, undated last, overdue by the Melbourne date, with done counted apart', () => {
     const out = taskSummary([{ id: 'a', title: 'A', due_date: null, completed: false }, { id: 'b', title: 'B', due_date: '2026-12-15T13:30:00Z', completed: false }, { id: 'c', title: 'C', due_date: '2026-12-14T02:00:00Z', completed: false }, { id: 'd', title: 'D', due_date: '2026-12-01T00:00:00Z', completed: true }], '2026-12-16');
     expect(out.open.map(t => t.id)).toEqual(['c', 'b', 'a']); expect(out.open.map(t => t.overdue)).toEqual([true, false, false]); expect(out.open[1].day).toBe('2026-12-16'); expect(out.done).toBe(1); expect(out.overdue).toBe(1);

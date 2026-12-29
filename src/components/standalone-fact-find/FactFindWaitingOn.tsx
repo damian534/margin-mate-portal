@@ -1,6 +1,8 @@
 import { CircleCheck, IdCard, Landmark } from 'lucide-react';
 import { applicantDocuments, type FactFindApplicantRow } from '@/lib/factFindBroker';
 import { BANKSTATEMENTS_CHIP, awaitingRequest, purposeLabel } from '../../../supabase/functions/_shared/factFindDocuments';
+import { brokerSummary } from '@/lib/brokerDocuments';
+import { applicantStatuses, documentsLabel } from '@/lib/dealProgress';
 import { StateChip } from './FactFindLook';
 
 /** Shown on bank-statement items: these are requested through the brokerage's BankStatements link, and the broker records their arrival. */
@@ -12,12 +14,13 @@ export const IdIndicator = ({ received }: { received: boolean }) => <span data-t
 /** "Waiting on" for one applicant: documents collected x of y, ID received and every outstanding item by name with its state. The reviewable list is BrokerDocuments. */
 export function WaitingOn({ applicant, purpose, limit, dense = false }: { applicant: FactFindApplicantRow; purpose?: string | null; /** One wrapped line for the compact list. */ dense?: boolean; /** Most outstanding items to name before "+ n more". */ limit?: number }) {
   const documents = applicantDocuments(applicant, purpose);
+  const measure = brokerSummary(applicantStatuses(applicant, purpose));
   if (dense) {
     const waiting = documents?.waiting ?? []; const first = limit ? waiting.slice(0, limit) : waiting; const rest = waiting.length - first.length;
     return <div className="contents" data-testid="waiting-on">
-      <span className="font-medium" data-testid="documents-count">{documents ? `Docs ${documents.complete} of ${documents.total}` : applicant.signed_at ? 'No docs requested yet' : 'No docs requested yet'}</span>
+      <span className="font-medium" data-testid="documents-count">{documents ? `Documents: ${documentsLabel(measure)}` : 'No docs requested yet'}</span>
       {documents && (waiting.length ? <><span className="text-muted-foreground">Waiting on:</span><ul className="contents" data-testid="waiting-items">{first.map(line => <li key={line.item.key} className="inline-flex items-center gap-1 min-w-0 list-none"><span className="break-words">{line.item.name}</span><StateChip state={line.state} /></li>)}{rest > 0 && <li className="list-none text-muted-foreground">+{rest} more</li>}</ul></>
-        : <span className="inline-flex items-center gap-1 text-success font-medium"><CircleCheck className="w-3.5 h-3.5" />Nothing outstanding</span>)}
+        : <span className="inline-flex items-center gap-1 text-success font-medium"><CircleCheck className="w-3.5 h-3.5" />Nothing outstanding from the client</span>)}
     </div>;
   }
   if (!documents) return <div className="space-y-1.5 text-sm" data-testid="waiting-on">
@@ -27,7 +30,7 @@ export function WaitingOn({ applicant, purpose, limit, dense = false }: { applic
   const shown = limit ? documents.waiting.slice(0, limit) : documents.waiting; const more = documents.waiting.length - shown.length;
   return <div className="space-y-3 text-sm" data-testid="waiting-on">
     <div className="flex flex-wrap items-center gap-2">
-      <span className="font-medium" data-testid="documents-count">Documents {documents.complete} of {documents.total} in</span>
+      <span className="font-medium" data-testid="documents-count">Documents: {documentsLabel(measure)}</span>
       <IdIndicator received={documents.idReceived} />
       {purpose && <span className="text-xs text-muted-foreground">{purposeLabel(purpose)}</span>}
     </div>

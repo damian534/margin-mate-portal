@@ -6,6 +6,7 @@ import { factFindCall } from '@/lib/factFindApi';
 import { applicantDocuments, type DocLine, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
 import { applyDocRemoval, applyDocReview, canReview, removalName, removedRequests, requestedOn, statusFromState, type ReviewState } from '@/lib/brokerDocuments';
 import { FACT_FIND_CHANGED, awaitingRequest, groupedChecklist, isBankStatementItem, purposeLabel, requestKey } from '../../../supabase/functions/_shared/factFindDocuments';
+import { applicantStatuses } from '@/lib/dealProgress';
 import { DeclineDialog, DocumentCard, DocumentGroup, DocumentProgress, RemoveDialog, RemovedRequests } from '@/components/documents/DocumentCard';
 import { BankStatementsChip, IdIndicator } from './FactFindWaitingOn';
 import { toast } from 'sonner';
@@ -39,12 +40,12 @@ export function BrokerDocuments({ find, applicant, onChanged, onSample }: { find
     if (ok) setRemoving(null);
   };
   const groups = groupedChecklist(documents.lines.map(line => line.item));
-  const statusOf = (line: DocLine) => statusFromState(line.state); const counted = documents.lines.filter(line => !line.item.optional);
+  const statusOf = (line: DocLine) => statusFromState(line.state); const counted = applicantStatuses(applicant, find.doc_purpose);
   const quiet = 'h-11 sm:h-9 gap-1.5 text-muted-foreground';
   return <div className="space-y-5" data-testid="waiting-on">
     <div className="flex flex-wrap items-start justify-between gap-2">{heading}<span className="flex flex-wrap items-center gap-2"><IdIndicator received={documents.idReceived} />{find.doc_purpose && <span className="text-xs text-muted-foreground">{purposeLabel(find.doc_purpose)}</span>}</span></div>
     {awaitingRequest({ mode: applicant.doc_mode, request: applicant.doc_request }) && none}
-    {counted.length > 0 && <DocumentProgress statuses={counted.map(statusOf)} />}
+    {counted.length > 0 && <DocumentProgress statuses={counted} />}
     {groups.length > 0 && <div className="space-y-6" data-testid="document-checklist">{groups.map(group => { const lines = group.items.map(item => documents.lines.find(line => line.item.key === item.key)!);
       return <DocumentGroup key={group.title} title={group.title} statuses={lines.filter(line => !line.item.optional).map(statusOf)}>{lines.map(line => { const review = canReview(line) && line.state !== 'waived'; const bank = isBankStatementItem(line.item);
         return <DocumentCard key={line.item.key} testId={`broker-doc-${line.item.key}`} name={`${line.item.name}${line.item.optional ? ' · only if it applies' : ''}`} description={line.item.hint} status={statusOf(line)} state={line.state} sample={sample}

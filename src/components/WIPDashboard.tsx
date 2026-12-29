@@ -1,3 +1,5 @@
+import { DealProgress } from '@/components/DealProgress';
+import type { BrokerStatus } from '@/lib/brokerDocuments';
 import { FF, FF_AGING } from '@/lib/ffLook';
 import { settlementTransition } from '@/lib/settlementTransition';
 import { DealFactFindBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
@@ -112,7 +114,7 @@ interface WIPDashboardProps {
   onOpenLead: (lead: any) => void;
   onLocalUpdate: (leadId: string, wip_status: string | null) => void;
   onSendBackToLead?: (leadId: string, leadStatus: string) => void;
-  docsByLead?: Map<string, { requested: number; completed: number; files: { path: string; name: string; label?: string }[] }>;
+  docsByLead?: Map<string, { statuses: BrokerStatus[]; files: { path: string; name: string; label?: string }[] }>;
   onDownloadDocs?: (leadId: string) => void;
   leadSources?: LeadSource[];
   getReferrerName?: (partnerId: string | null) => string | null;
@@ -717,7 +719,6 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
                       <div className="space-y-2">
                         {stageLeads.map(lead => {
                           const docs = docsByLead?.get(lead.id);
-                          const docsPct = docs && docs.requested > 0 ? Math.round((docs.completed / docs.requested) * 100) : null;
                           const displayTitle = lead.opportunity_name?.trim() || `${lead.first_name} ${lead.last_name}`;
                           const fullName = `${lead.first_name} ${lead.last_name}`;
                           const hasOpportunity = !!lead.opportunity_name?.trim();
@@ -847,25 +848,11 @@ export function WIPDashboard({ statusManagement, dashboard = 'wip', leads, leadS
                                 <p className={FF.meta}>
                                   {lead.created_at ? format(new Date(lead.created_at), 'dd MMM') : ''}
                                 </p>
-                                {docs && docs.requested > 0 && (
-                                  <div className="space-y-1">
-                                    <div className={FF.cardFigures}>
-                                      <span className="text-muted-foreground flex items-center gap-1"><FileText className="w-3 h-3" /> Docs {docsPct}%</span>
-                                      {docs.files.length > 0 && onDownloadDocs && (
-                                        <button
-                                          type="button"
-                                          onClick={(e) => { e.stopPropagation(); onDownloadDocs(lead.id); }}
-                                          className="text-primary hover:underline inline-flex items-center gap-0.5"
-                                          title="Download all uploaded documents as ZIP"
-                                        >
-                                          <FileDown className="w-3 h-3" /> ZIP
-                                        </button>
-                                      )}
-                                    </div>
-                                    <div className={FF.bar}>
-                                      <div className="h-full bg-primary transition-all" style={{ width: `${docsPct}%` }} />
-                                    </div>
-                                  </div>
+                                <DealProgress leadId={lead.id} statuses={docs?.statuses ?? []} />
+                                {docs && docs.files.length > 0 && onDownloadDocs && (
+                                  <button type="button" onClick={(e) => { e.stopPropagation(); onDownloadDocs(lead.id); }} className="text-xs text-primary hover:underline underline-offset-4 inline-flex items-center gap-0.5" title="Download all uploaded documents as ZIP">
+                                    <FileDown className="w-3 h-3" /> ZIP
+                                  </button>
                                 )}
                               </CardContent>
                             </Card>
