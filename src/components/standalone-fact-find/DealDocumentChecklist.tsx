@@ -4,7 +4,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { FACT_FIND_SELECT, applicantUploads, auditTrail, type FactFindRow } from '@/lib/factFindBroker';
 import { dealChecklistKeys, supersededId } from '../../../supabase/functions/_shared/factFindDocuments';
 import { factFindDocumentsLine, useFactFindAutoRefresh } from './FactFindApplicantPanel';
-import { WaitingOn } from './FactFindWaitingOn';
+import { BrokerDocuments } from './BrokerDocuments';
 import { RequestPanel, saveRequest } from './FactFindRequest';
 import { applyRequest, type Selections } from '@/lib/factFindRequest';
 import { sampleFactFinds } from '@/lib/factFindSamples';
@@ -66,8 +66,7 @@ export function DealDocumentChecklist({ leadId, isPreviewMode, onChecklist, onSa
       : people.map(applicant => { const oldId = supersededId(applicant.doc_id_type, applicantUploads(applicant));
         return <div key={applicant.id} data-testid="deal-documents-applicant" className="space-y-2 border-t border-border pt-4 first:border-t-0 first:pt-0">
           {people.length > 1 && <p className="text-sm font-semibold">{applicant.name}<span className="font-normal text-muted-foreground"> · {applicant.display_order === 0 ? 'Primary applicant' : 'Co-applicant'}</span></p>}
-          <div className="flex flex-wrap gap-x-2 gap-y-1 text-sm"><WaitingOn applicant={applicant} purpose={find.doc_purpose} dense /></div>
-          <details className="rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">Review checklist and received files{people.length > 1 ? ` — ${applicant.name}` : ''}</summary><div className="pt-3"><WaitingOn applicant={applicant} purpose={find.doc_purpose} review={!isPreviewMode} onChanged={load} /></div></details>
+          <BrokerDocuments find={find} applicant={applicant} onChanged={load} onSample={isPreviewMode ? change => setFind(current => current && change(current)) : undefined} />
           {oldId && <p className="text-xs text-muted-foreground">Superseded ID: {oldId.label} — {oldId.files} file{oldId.files === 1 ? '' : 's'} kept, not counted</p>}
         </div>; })}
     {find && !error && <RequestPanel find={find} onConfirm={confirm} composer={{ target: { factFindId: find.id }, onSent: () => { void load(); window.dispatchEvent(new Event(FACT_FIND_CHANGED)); },

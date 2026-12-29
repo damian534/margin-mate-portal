@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { extractFirstUrl } from '@/lib/extractUrl';
+import { portalGroups } from '@/lib/brokerDocuments';
 import { BANKSTATEMENTS_BUTTON, bankStatementsHref, isBankStatementRequest } from '../../supabase/functions/_shared/factFindDocuments';
 
 // Render text with URLs (and bare domains like bankstatements.com.au) as clickable links
@@ -56,18 +57,6 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.
   uploaded: { label: 'Uploaded', color: 'bg-blue-100 text-blue-700', icon: <CheckCircle2 className="w-3 h-3" /> },
   approved: { label: 'Approved', color: 'bg-green-100 text-green-700', icon: <CheckCircle2 className="w-3 h-3" /> },
   rejected: { label: 'Resubmit', color: 'bg-red-100 text-red-700', icon: <XCircle className="w-3 h-3" /> },
-};
-
-const SECTION_ORDER = ['Identity', 'Income', 'Bank Statements', 'Tax Returns', 'Additional', 'Other'];
-
-const getDocumentSection = (doc: DocumentRequest) => {
-  if (doc.section?.trim()) return doc.section.trim();
-  const text = `${doc.name} ${doc.description || ''}`.toLowerCase();
-  if (/(driver|licence|license|passport|medicare|identity|id\b)/.test(text)) return 'Identity';
-  if (/(payslip|pay slip|income statement|salary|employment|mygov)/.test(text)) return 'Income';
-  if (/(bank|statement|savings|everyday|account)/.test(text)) return 'Bank Statements';
-  if (/(tax|ato|return)/.test(text)) return 'Tax Returns';
-  return 'Other';
 };
 
 export default function ClientPortal() {
@@ -222,22 +211,13 @@ export default function ClientPortal() {
             </Card>
           ) : (
             (() => {
-              const grouped = documents.reduce<Record<string, DocumentRequest[]>>((acc, d) => {
-                const sec = getDocumentSection(d);
-                (acc[sec] ||= []).push(d);
-                return acc;
-              }, {});
-              const orderedSections = [
-                ...SECTION_ORDER.filter(s => grouped[s]),
-                ...Object.keys(grouped).filter(s => !SECTION_ORDER.includes(s)),
-              ];
               return (
                 <div className="space-y-6">
-                  {orderedSections.map(section => (
+                  {portalGroups(documents).map(({ title: section, items }) => (
                     <div key={section} className="space-y-3">
                       <h2 className="text-sm font-semibold uppercase tracking-wider text-primary px-1">{section}</h2>
                       <div className="space-y-3">
-                        {grouped[section].map(doc => {
+                        {items.map(doc => {
                 const statusCfg = STATUS_CONFIG[doc.status] || STATUS_CONFIG.pending;
                 // Bank statements go through the brokerage's BankStatements link, with uploading kept as the fallback.
                 const bankHref = isBankStatementRequest(doc) ? (bankLink ?? bankStatementsHref(extractFirstUrl(doc.description))) : null;
@@ -272,7 +252,7 @@ export default function ClientPortal() {
                         </p>
                       ) : null}
 
-                      {doc.rejection_reason && (
+                      {doc.status === 'rejected' && doc.rejection_reason && (
                         <p className="text-xs text-destructive bg-destructive/10 rounded p-2">
                           Please resubmit: {doc.rejection_reason}
                         </p>

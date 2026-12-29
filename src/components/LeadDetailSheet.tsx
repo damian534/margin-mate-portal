@@ -2472,9 +2472,9 @@ export function LeadDetailSheet({
                   }}
                 />
               </div>
-              <details className="rounded-lg border border-border p-3">
-              <summary className="cursor-pointer text-sm font-semibold">Other files and legacy document tools</summary>
-              <p className="text-xs text-muted-foreground py-2">Use Documents review above for the fact-find checklist. Existing files, extra checklists, downloads and request tools are kept here.</p>
+              <details open className="rounded-lg border border-border p-3" data-testid="deal-documents">
+              <summary className="cursor-pointer text-sm font-semibold">Documents requested on this deal</summary>
+              <p className="text-xs text-muted-foreground py-2">Documents asked for outside the fact-find checklist (Documents review, above), with their files, extra checklists and request tools.</p>
               <DocumentCollectionPanel
                 checklistKeys={checklistKeys}
                 leadId={lead.id}

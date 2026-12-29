@@ -26,7 +26,7 @@ export function basicPreset(applicant: FactFindApplicantRow) {
 }
 /** Request keys that already hold something from the client or a broker's mark, so they can never be dropped. */
 export function lockedKeys(applicant: FactFindApplicantRow) {
-  return unique((applicant.document_requests ?? []).filter(row => row.fact_find_item && !row.superseded_at).map(row => ['licence_front', 'licence_back', 'passport'].includes(row.fact_find_item!) ? PHOTO_ID : row.fact_find_item!));
+  return unique((applicant.document_requests ?? []).filter(row => row.fact_find_item && !row.superseded_at && !row.removed_at).map(row => ['licence_front', 'licence_back', 'passport'].includes(row.fact_find_item!) ? PHOTO_ID : row.fact_find_item!));
 }
 /** Everything the broker can tick for one applicant, in checklist order, with any extra items they added last. */
 export function requestOptions(applicant: FactFindApplicantRow, purpose?: string | null, custom: CustomDoc[] = applicant.doc_request?.custom ?? [], years: Record<string, string> | null | undefined = applicant.doc_request?.years): RequestOption[] {
@@ -45,7 +45,7 @@ export function requestOptions(applicant: FactFindApplicantRow, purpose?: string
  */
 export function startingSelection(applicant: FactFindApplicantRow, purpose?: string | null): Selection {
   const custom = (applicant.doc_request?.custom ?? []).filter(entry => isCustomKey(entry.key));
-  const base = hasRequest(applicant.doc_request) ? applicant.doc_request.items ?? [] : applicant.doc_mode === 'manual' ? [PHOTO_ID, 'medicare'] : !applicant.signed_at ? [] : fullPreset(applicant, purpose);
+  const base = hasRequest(applicant.doc_request) ? applicant.doc_request.items ?? [] : applicant.doc_mode === 'manual' ? [PHOTO_ID, 'medicare'] : !applicant.signed_at ? [] : fullPreset(applicant, purpose).filter(key => !applicant.doc_request?.removed?.includes(key));
   return normalise(applicant, { items: base, custom, years: applicant.doc_request?.years ?? undefined }, purpose);
 }
 /** Keeps only known keys, in checklist order, drops unticked extra items and always keeps held items. */
@@ -73,7 +73,7 @@ export const factFindComplete = (find: FactFindRow) => find.fact_find_applicants
  * the same selection again changes nothing. The deal's own move is the database's to make.
  */
 export function applyRequest(find: FactFindRow, selections: Selections, byName: string, at = new Date().toISOString()): { find: FactFindRow; changed: boolean; first: boolean; stageMoved: boolean; from: JourneyStage } {
-  const from = journeyStage(find); const first = !find.fact_find_applicants.some(applicant => applicant.doc_request != null);
+  const from = journeyStage(find); const first = !find.fact_find_applicants.some(applicant => hasRequest(applicant.doc_request));
   const summary: NonNullable<RequestEntry['applicants']> = []; let anyAdded = false;
   const people = find.fact_find_applicants.map(applicant => {
     const chosen = selections[applicant.id];
@@ -82,11 +82,11 @@ export function applyRequest(find: FactFindRow, selections: Selections, byName: 
     // A changed year on an item that was already requested is a change in its own right, recorded with both years.
     const before = yearsOf(applicant.doc_request?.years); const kept = next.items.filter(key => isYearKey(key) && savedItems(applicant).includes(key));
     const years = kept.filter(key => before[key] !== (next.years?.[key] ?? '')).map(key => `${YEAR_ITEM_NAME[key] ?? key}: ${before[key] || 'no year'} → ${next.years?.[key] || 'no year'}`);
-    if (applicant.doc_request != null && !diff.added.length && !diff.removed.length && !years.length) return applicant;
+    if (hasRequest(applicant.doc_request) && !diff.added.length && !diff.removed.length && !years.length) return applicant;
     const names = new Map(requestOptions(applicant, find.doc_purpose, [...(applicant.doc_request?.custom ?? []), ...next.custom], next.years).map(option => [option.key, option.name]));
     summary.push({ applicant: applicant.name, added: diff.added.map(key => names.get(key) ?? key), removed: diff.removed.map(key => names.get(key) ?? key), ...(years.length ? { years } : {}) });
     if (diff.added.length) anyAdded = true;
-    const request: DocRequest = { items: next.items, custom: next.custom, years: Object.fromEntries(Object.entries(next.years ?? {}).filter(([key]) => next.items.includes(key))), requested_at: applicant.doc_request?.requested_at ?? at, updated_at: at };
+    const request: DocRequest = { items: next.items, custom: next.custom, years: Object.fromEntries(Object.entries(next.years ?? {}).filter(([key]) => next.items.includes(key))), removed: (applicant.doc_request?.removed ?? []).filter(key => !next.items.includes(key)), requested_at: applicant.doc_request?.requested_at ?? at, updated_at: at };
     return { ...applicant, doc_mode: 'manual', doc_request: request };
   });
   if (!summary.length) return { find, changed: false, first, stageMoved: false, from };

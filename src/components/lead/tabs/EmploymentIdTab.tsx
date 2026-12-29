@@ -54,6 +54,7 @@ export function EmploymentIdTab({ leadId, isPreviewMode }: Props) {
       .from('document_requests')
       .select('id, name, status')
       .eq('lead_id', leadId)
+      .is('removed_at', null)
       .then(({ data }) => {
         if (cancelled) return;
         const rows = ((data as any[]) || []).filter(d =>

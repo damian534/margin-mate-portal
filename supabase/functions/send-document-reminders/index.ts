@@ -172,6 +172,7 @@ Deno.serve(async (req) => {
       .from("document_requests")
       .select("lead_id, name, status, requested_at, section, applicant_id, file_name, is_mir, fact_find_item")
       .eq("status", "pending")
+      .is("removed_at", null)
       .not("requested_at", "is", null);
 
     if (pendingErr) throw pendingErr;

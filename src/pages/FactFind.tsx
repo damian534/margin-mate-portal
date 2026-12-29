@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { FACT_FIND_SELECT, JOURNEY_LABEL, applyStageMove, awaitingReview, journeyStage, type JourneyStage, auditTrail, dealFactFindState, awaitingDocuments, consentsOf, daysSince, applicantRequested, factFindPercent, findName, lastActivity, linkState, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
 import { purposeLabel } from '../../supabase/functions/_shared/factFindDocuments';
 import { AddCoApplicant, CombinedPosition, FactFindApplicantPanel, FactFindStatusBadge, factFindOverview, useFactFindAutoRefresh } from '@/components/standalone-fact-find/FactFindApplicantPanel';
+import { BrokerDocuments } from '@/components/standalone-fact-find/BrokerDocuments';
 import { Pipeline } from '@/components/standalone-fact-find/FactFindLook';
 import { FactFindStateBadge } from '@/components/standalone-fact-find/DealFactFindBadge';
 import { StagePanel, saveStage } from '@/components/standalone-fact-find/FactFindStage';
@@ -152,7 +153,8 @@ export default function FactFind() {
           sample: isPreviewMode ? { clientEmail: ordered(current)[0]?.email || 'sample.client@example.com', firstName: (ordered(current)[0]?.name ?? '').split(' ')[0], brokerName: 'Sample Broker', linkAvailable: linkState(ordered(current)[0]?.fact_find_links).state === 'active' } : null }} />
         <CombinedPosition find={current} />
         <div id="fact-find-answers" className="scroll-mt-24" />
-        {ordered(current).map(applicant => <FactFindApplicantPanel key={applicant.id} applicant={applicant} purpose={current.doc_purpose} enteredByName={current.fact_find_applicants.find(other => other.id === applicant.entered_by_applicant_id)?.name} onChanged={reload} disabled={busy} readOnly={isPreviewMode} />)}
+        {ordered(current).map(applicant => <FactFindApplicantPanel key={applicant.id} applicant={applicant} purpose={current.doc_purpose} enteredByName={current.fact_find_applicants.find(other => other.id === applicant.entered_by_applicant_id)?.name} onChanged={reload} disabled={busy} readOnly={isPreviewMode}
+          documents={<BrokerDocuments find={current} applicant={applicant} onChanged={() => load(true)} onSample={isPreviewMode ? change => setItems(list => list.map(item => item.id === current.id ? change(item) : item)) : undefined} />} />)}
         <AddCoApplicant findId={current.id} disabled={busy || isPreviewMode} onAdded={reload} />
         <section className="ff-card p-5 space-y-3" aria-label="Audit trail" data-testid="audit-trail">
           <h2 className="text-lg font-semibold">Audit trail</h2>

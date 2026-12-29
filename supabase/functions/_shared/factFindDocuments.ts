@@ -11,7 +11,7 @@ export const purposeLabel = (value?: string | null) => PURPOSES.find(p => p[0] =
 
 export type DocItem = { key: string; group: 'id' | 'docs'; name: string; hint: string; section: string; multiple: boolean; placeholder?: boolean; /** Asked for only if it applies; never counted as missing. */ optional?: boolean };
 export type DocUpload = { item: string | null; status?: string | null; rejection_reason?: string | null; /** The broker marked it received through the BankStatements link: no file is held. */ external?: boolean; files: { id: string; file_name?: string; uploaded_at?: string; test?: boolean }[] };
-export type DocState = { purpose: string | null; id_type: string | null; /** 'manual' when documents are asked for only after a broker's request. */ mode?: string | null; /** What the broker has requested, once they have. */ request?: { items?: string[] | null; custom?: { key: string; name: string }[] | null; years?: Record<string, string> | null } | null; /** The brokerage's own BankStatements link, when it has one. */ bank_link?: string | null; uploads: DocUpload[]; /** Items the broker has said are not needed. */ waived?: string[] };
+export type DocState = { purpose: string | null; id_type: string | null; /** 'manual' when documents are asked for only after a broker's request. */ mode?: string | null; /** What the broker has requested, once they have. */ request?: { items?: string[] | null; custom?: { key: string; name: string }[] | null; years?: Record<string, string> | null; removed?: string[] | null } | null; /** The brokerage's own BankStatements link, when it has one. */ bank_link?: string | null; uploads: DocUpload[]; /** Items the broker has said are not needed. */ waived?: string[] };
 type Job = { type?: string; also_other?: string; structure?: string; bas_registered?: string };
 type Answers = { addresses?: { living?: string }[]; jobs?: Job[]; properties?: { rented?: string }[] };
 /**
@@ -153,7 +153,7 @@ export const REQUEST_KEYS = [PHOTO_ID, 'medicare', 'payslip_recent', 'payslip_pr
 export const MAX_CUSTOM_ITEMS = 10; export const CUSTOM_NAME_MAX = 120;
 export const isCustomKey = (key: string) => /^custom_[a-z0-9]{6,20}$/.test(key);
 export type CustomDoc = { key: string; name: string };
-export type DocRequest = { items?: string[] | null; custom?: CustomDoc[] | null; /** The year or period chosen for year-bearing items, by item key. */ years?: Record<string, string> | null; requested_at?: string | null; updated_at?: string | null };
+export type DocRequest = { items?: string[] | null; custom?: CustomDoc[] | null; /** The year or period chosen for year-bearing items, by item key. */ years?: Record<string, string> | null; /** Request keys a broker took off the list, so nothing brings them back by itself. */ removed?: string[] | null; requested_at?: string | null; updated_at?: string | null };
 export const isManualMode = (mode: string | null | undefined) => mode === 'manual';
 export const hasRequest = (request: DocRequest | null | undefined): request is DocRequest => !!request && Array.isArray(request.items);
 /** The key a checklist item is requested under: the photo ID items share one. */
@@ -171,8 +171,11 @@ export type ChecklistSource = { purpose?: string | null; idType?: string | null;
  * that already holds a file (or a received mark) is never dropped, whatever the request says.
  */
 export function checklistFor(source: ChecklistSource): DocItem[] | null {
-  if (!isManualMode(source.mode)) return documentChecklist(source.purpose, source.idType, source.answers);
   const kept = new Set((source.uploads ?? []).filter(upload => held(upload)).map(upload => upload.item));
+  if (!isManualMode(source.mode)) {
+    const removed = new Set(source.request?.removed ?? []);
+    return documentChecklist(source.purpose, source.idType, source.answers)?.filter(entry => !removed.has(requestKey(entry)) || kept.has(entry.key)) ?? null;
+  }
   const all = documentCatalogue(source.idType, source.answers, source.request);
   // Nothing is asked for — not even ID — until the broker sends a request after reviewing the fact find.
   if (!hasRequest(source.request)) return all.filter(entry => kept.has(entry.key));
@@ -269,7 +272,8 @@ export function dealChecklistKeys(purpose: string | null | undefined, applicants
   const keys: ChecklistKeys = {};
   for (const person of applicants) {
     const items = person.signed_at || hasRequest(person.doc_request) ? checklistFor({ purpose, idType: person.doc_id_type, answers: person.answers as Answers, mode: person.doc_mode, request: person.doc_request }) : null;
-    if (items) keys[person.display_order] = items.filter(i => !i.placeholder).map(i => i.key);
+    // A removed item still counts here, so an older deal document asking for the same thing does not take its place.
+    if (items) keys[person.display_order] = [...new Set([...items.filter(i => !i.placeholder).map(i => i.key), ...(person.doc_request?.removed ?? []).flatMap(key => key === PHOTO_ID ? ['licence_front', 'licence_back', 'passport'] : [key])])];
   }
   return keys;
 }

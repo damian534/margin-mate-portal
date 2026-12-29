@@ -1,0 +1,111 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { BadgeCheck, Check, CircleAlert, CircleDashed, Clock, Download, ExternalLink, FileText, Loader2, RotateCcw, Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { BROKER_STATUS_LABEL, brokerSummary, type BrokerStatus } from '@/lib/brokerDocuments';
+import { openClientFile } from '@/lib/openClientFile';
+import { toast } from 'sonner';
+
+const CHIP: Record<BrokerStatus, string> = {
+  not_sent: 'bg-card text-muted-foreground border-dashed border-border', not_uploaded: 'bg-muted text-foreground border-border', awaiting_check: 'bg-warning/15 text-foreground border-warning/50',
+  checked: 'bg-success/10 text-success border-success/30', reupload: 'bg-destructive/10 text-destructive border-destructive/40', waived: 'bg-card text-muted-foreground border-dashed border-border',
+};
+const FRAME: Record<BrokerStatus, string> = { not_sent: 'border-dashed border-border bg-card', not_uploaded: 'border-border bg-card', awaiting_check: 'border-warning/50 bg-card', checked: 'border-success/30 bg-success/5', reupload: 'border-destructive/50 bg-card', waived: 'border-border bg-card' };
+const icon = (status: BrokerStatus) => { const c = 'h-5 w-5 shrink-0 mt-0.5';
+  return status === 'checked' ? <Check className={`${c} text-success`} aria-hidden /> : status === 'reupload' ? <CircleAlert className={`${c} text-destructive`} aria-hidden /> : status === 'awaiting_check' ? <Clock className={`${c} text-warning`} aria-hidden /> : <CircleDashed className={`${c} text-muted-foreground`} aria-hidden />; };
+const day = (iso: string) => new Date(iso).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
+
+export type CardFile = { id: string; file_name: string; file_path?: string | null; uploaded_at?: string | null };
+export type DocumentCardProps = {
+  testId?: string; name: string; description?: string | null; who?: string | null; status: BrokerStatus; /** The saved state behind the chip. */ state?: string;
+  requestedAt?: string | null; uploadedAt?: string | null; files: CardFile[]; reason?: string | null; note?: ReactNode; badges?: ReactNode; sample?: boolean; busy?: boolean; disabled?: boolean;
+  /** The client has not been asked for this yet, so they cannot see it. */ unsent?: boolean; /** Left out when there is nothing to check yet. */ onApprove?: () => void; onDecline?: () => void; onRemove?: () => void;
+  onDeleteFile?: (file: CardFile) => void; /** Quieter actions that already existed, such as Undo. */ more?: ReactNode; children?: ReactNode;
+};
+
+/** The private file links of one document: open in a new tab, or download. */
+export function DocumentFiles({ files, sample, onDelete }: { files: CardFile[]; sample?: boolean; onDelete?: (file: CardFile) => void }) {
+  const open = async (file: CardFile, download = false) => { if (!(await openClientFile(file, { download, sample }))) toast.error('Could not open this file. Please try again.'); };
+  return <ul className="space-y-1.5">{files.map(file => <li key={file.id} className="flex flex-wrap items-center gap-x-2 rounded-lg border border-border bg-card pl-3 pr-1 min-h-11 text-sm" data-testid="document-file">
+    <FileText className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden /><span className="min-w-0 flex-1 break-all">{file.file_name}{file.uploaded_at && <span className="text-xs text-muted-foreground"> · {day(file.uploaded_at)}</span>}</span>
+    <Button type="button" variant="ghost" size="sm" className="h-10 gap-1.5 text-primary" aria-label={`Open ${file.file_name}`} onClick={() => void open(file)}><ExternalLink className="h-4 w-4" />Open</Button>
+    <Button type="button" variant="ghost" size="icon" className="h-10 w-10 text-muted-foreground" aria-label={`Download ${file.file_name}`} title="Download" onClick={() => void open(file, true)}><Download className="h-4 w-4" /></Button>
+    {onDelete && <Button type="button" variant="ghost" size="icon" className="h-10 w-10 text-muted-foreground" aria-label={`Delete file ${file.file_name}`} title="Delete this file" onClick={() => onDelete(file)}><Trash2 className="h-4 w-4" /></Button>}
+  </li>)}</ul>;
+}
+
+/** One requested document as the broker sees it: the client's own wording, where it stands, the files, and what can be done. */
+export function DocumentCard(p: DocumentCardProps) {
+  const stop = p.busy || p.disabled; const button = 'h-11 sm:h-9 gap-1.5';
+  return <li className={`list-none rounded-xl border p-4 space-y-3 ${FRAME[p.status]}`} data-testid={p.testId} data-status={p.status}>
+    <div className="flex items-start gap-3">
+      {icon(p.status)}
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5"><h4 className="min-w-0 text-base font-semibold leading-6 break-words">{p.name}</h4>
+          <span data-testid="doc-state" data-state={p.state ?? p.status} className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${CHIP[p.status]}`}>{BROKER_STATUS_LABEL[p.status]}</span></div>
+        {p.description && <p className="text-sm leading-6 text-muted-foreground whitespace-pre-wrap break-words">{p.description}</p>}
+        <p className="pt-0.5 text-xs text-muted-foreground" data-testid="document-dates">{[p.who ? `For ${p.who}` : '', p.requestedAt ? `Requested ${day(p.requestedAt)}` : '', p.uploadedAt ? `Uploaded ${day(p.uploadedAt)}` : ''].filter(Boolean).join(' · ')}</p>
+        {p.badges && <div className="flex flex-wrap gap-1.5 pt-1.5 empty:hidden">{p.badges}</div>}
+      </div>
+    </div>
+    <div className="space-y-3 sm:pl-8">
+      {p.status === 'reupload' && <p className="rounded-lg bg-destructive/10 p-3 text-sm font-medium text-destructive" data-testid="decline-reason">{p.unsent ? 'Declined' : 'Sent back to the client'}{p.reason ? `: ${p.reason}` : '.'}{p.unsent && <span className="block font-normal">The client can’t see this yet — it goes on their list when you press Request Documents.</span>}</p>}
+      {p.note}
+      {p.files.length > 0 && <DocumentFiles files={p.files} sample={p.sample} onDelete={p.onDeleteFile} />}
+      {p.children}
+      <div className="flex flex-wrap items-center gap-2">
+        {p.onApprove && <Button type="button" size="sm" className={`${button} bg-success text-success-foreground hover:bg-success/90`} disabled={stop} onClick={p.onApprove}>{p.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <BadgeCheck className="h-4 w-4" />}Approve</Button>}
+        {p.onDecline && <Button type="button" size="sm" variant="outline" className={`${button} border-destructive/50 text-destructive hover:bg-destructive/10 hover:text-destructive`} disabled={stop} onClick={p.onDecline}><RotateCcw className="h-4 w-4" />Decline</Button>}
+        {p.more}
+        {p.onRemove && <Button type="button" size="sm" variant="ghost" className={`${button} ml-auto text-muted-foreground hover:text-destructive`} disabled={stop} onClick={p.onRemove}><Trash2 className="h-4 w-4" />Remove</Button>}
+      </div>
+    </div>
+  </li>;
+}
+
+/** Progress in the client's own terms (x of y in), with what is left for the broker to do beside it. */
+export function DocumentProgress({ statuses, countTestId = 'documents-count' }: { statuses: BrokerStatus[]; countTestId?: string }) {
+  const s = brokerSummary(statuses);
+  return <div className="space-y-2" data-testid="broker-progress">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><span className="text-sm font-medium" data-testid={countTestId}>Documents <span className="text-xl font-bold tabular-nums">{s.in} of {s.total}</span> in</span>
+      <span className="flex flex-wrap gap-x-3 text-sm" data-testid="broker-counts"><span className="text-success">{s.checked} checked OK</span><span>{s.toCheck} to check</span>{s.reupload > 0 && <span className="text-destructive">{s.reupload} need{s.reupload === 1 ? 's' : ''} re-upload</span>}<span className="text-muted-foreground">{s.outstanding} not yet uploaded</span>{s.notSent > 0 && <span className="text-muted-foreground">{s.notSent} not sent yet</span>}</span></div>
+    <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label="Documents in" aria-valuemin={0} aria-valuemax={s.total} aria-valuenow={s.in}><div className="h-full bg-primary transition-all" style={{ width: `${s.total ? s.in / s.total * 100 : 0}%` }} /></div>
+  </div>;
+}
+
+export function DocumentGroup({ title, statuses, children }: { title: string; statuses: BrokerStatus[]; children: ReactNode }) {
+  const s = brokerSummary(statuses);
+  return <section className="space-y-3" data-testid="broker-doc-group" data-group={title}>
+    <div className="flex items-baseline justify-between gap-3 border-b-2 border-foreground pb-2"><h3 className="text-xs font-bold uppercase tracking-wider">{title}</h3>{s.total > 0 && <span className="text-xs text-muted-foreground" data-testid="group-count">{s.in} of {s.total} in</span>}</div>
+    <ul className="space-y-3">{children}</ul>
+  </section>;
+}
+
+/** Keeps the last document's words on a dialog while it fades out. */
+function useLast<T>(value: T | null) { const last = useRef(value); if (value) last.current = value; return last.current; }
+export const REASON_MAX = 500;
+/** Asks why, in the app's own dialog: a browser pop-up can be suppressed, which would silently cancel the decline. */
+export function DeclineDialog({ name, onCancel, onConfirm }: { name: string | null; onCancel: () => void; onConfirm: (reason: string) => void }) {
+  const shown = useLast(name); const [reason, setReason] = useState(''); const [missing, setMissing] = useState(false);
+  useEffect(() => { setReason(''); setMissing(false); }, [name]);
+  return <Dialog open={!!name} onOpenChange={next => { if (!next) onCancel(); }}><DialogContent className="ff-paper sm:max-w-md" data-testid="decline-dialog">
+    <DialogHeader><DialogTitle>Decline “{shown}”</DialogTitle><DialogDescription>It is marked Needs re-upload and the client sees your reason on their page. The file they sent is kept. No email or message is sent by this.</DialogDescription></DialogHeader>
+    <div className="space-y-1.5"><label htmlFor="decline-reason" className="text-sm font-medium">Reason the client will see</label><Textarea id="decline-reason" rows={3} maxLength={REASON_MAX} placeholder="e.g. Page 2 is missing — please send all pages" aria-invalid={missing} value={reason} onChange={e => { setReason(e.target.value); setMissing(false); }} />{missing && <p role="alert" className="text-sm font-medium text-destructive">Enter a short reason so the client knows what to send again.</p>}</div>
+    <DialogFooter className="gap-2"><Button variant="ghost" onClick={onCancel}>Cancel</Button><Button variant="destructive" onClick={() => { const text = reason.trim(); if (!text) { setMissing(true); return; } onConfirm(text); }}>Decline document</Button></DialogFooter>
+  </DialogContent></Dialog>;
+}
+export function RemoveDialog({ target: current, busy, onCancel, onConfirm }: { target: { name: string; who?: string | null; files: number } | null; busy?: boolean; onCancel: () => void; onConfirm: () => void }) {
+  const target = useLast(current);
+  return <AlertDialog open={!!current} onOpenChange={next => { if (!next && !busy) onCancel(); }}><AlertDialogContent data-testid="remove-dialog">
+    <AlertDialogHeader><AlertDialogTitle>Remove “{target?.name}”{target?.who ? ` for ${target.who}` : ''}?</AlertDialogTitle><AlertDialogDescription>The client is no longer asked for it, and it leaves this list and the counts. {target?.files ? `The ${target.files} uploaded file${target.files === 1 ? ' is' : 's are'} kept under Removed requests.` : 'Nothing has been uploaded for it.'} The removal is recorded, and nothing is sent to the client.</AlertDialogDescription></AlertDialogHeader>
+    <AlertDialogFooter><AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={busy} onClick={onConfirm}>{busy && <Loader2 className="h-4 w-4 animate-spin" />}Remove request</Button></AlertDialogFooter>
+  </AlertDialogContent></AlertDialog>;
+}
+/** Requests a broker took off the list. Closed by default; the files stay openable for the record. */
+export function RemovedRequests({ rows, sample }: { rows: { id: string; name: string; who?: string | null; removedAt?: string | null; files: CardFile[] }[]; sample?: boolean }) {
+  if (!rows.length) return null;
+  return <details className="rounded-xl border border-dashed border-border p-3" data-testid="removed-requests"><summary className="cursor-pointer text-sm font-medium text-muted-foreground">Removed requests ({rows.length}) — kept on record, not shown to the client</summary>
+    <ul className="space-y-3 pt-3">{rows.map(row => <li key={row.id} className="space-y-1.5"><p className="text-sm font-medium break-words">{row.name}{row.who ? ` — ${row.who}` : ''}{row.removedAt && <span className="font-normal text-muted-foreground"> · removed {day(row.removedAt)}</span>}</p>{row.files.length ? <DocumentFiles files={row.files} sample={sample} /> : <p className="text-xs text-muted-foreground">No file was uploaded.</p>}</li>)}</ul></details>;
+}

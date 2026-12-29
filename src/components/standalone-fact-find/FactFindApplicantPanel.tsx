@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Copy, Download, ExternalLink, Link2, Mail, MessageSquare, PenLine, RefreshCw, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -83,7 +83,7 @@ export async function mintLink(applicant: FactFindApplicantRow, replace: boolean
   } catch (e) { toast.error((e as Error).message); return null; }
 }
 /** One applicant's status, personal link controls and (in full mode) their consent, signature and answers. */
-export function FactFindApplicantPanel({ applicant, purpose, enteredByName, onChanged, compact = false, disabled: off = false, readOnly = false }: { applicant: FactFindApplicantRow; purpose?: string | null; enteredByName?: string; onChanged?: () => void | Promise<void>; compact?: boolean; disabled?: boolean; /** Sample records: nothing can be sent, issued or reviewed. */ readOnly?: boolean }) {
+export function FactFindApplicantPanel({ applicant, purpose, enteredByName, onChanged, compact = false, disabled: off = false, readOnly = false, documents }: { applicant: FactFindApplicantRow; purpose?: string | null; enteredByName?: string; onChanged?: () => void | Promise<void>; compact?: boolean; disabled?: boolean; /** Sample records: nothing can be sent, issued or reviewed. */ readOnly?: boolean; /** The broker's document view; without it only what is outstanding is named. */ documents?: ReactNode }) {
   const disabled = off || readOnly;
   const [link, setLink] = useState(''); const [sms, setSms] = useState(''); const [busy, setBusy] = useState(false);
   const consents = consentsOf(applicant); const entered = !!applicant.entered_by_applicant_id && !!applicant.partner_entered_at;
@@ -134,7 +134,7 @@ export function FactFindApplicantPanel({ applicant, purpose, enteredByName, onCh
     {entered && (applicant.signed_at ? <p className="text-xs text-muted-foreground">Details were first entered by {enteredByName ?? 'their partner'}, then personally reviewed and {applicant.signature_name ? 'signed' : 'submitted'} by {applicant.name}.</p> : <div className="space-y-1"><PartnerFlag by={enteredByName} /><p className="text-xs text-muted-foreground">{consents.length ? `${applicant.name} has opened their link and is reviewing.` : `${applicant.name} hasn’t opened their link yet. Not completed — only they can submit it.`}</p></div>)}
     <p className="text-xs text-muted-foreground" data-testid="link-state">Personal link: {linkState(applicant.fact_find_links).label}</p>
     <div data-testid="document-status" className="space-y-2">
-      <WaitingOn applicant={applicant} purpose={purpose} review={!compact && !readOnly} onChanged={onChanged} />
+      {documents ?? <WaitingOn applicant={applicant} purpose={purpose} />}
       {oldId && <p className="text-xs text-muted-foreground" data-testid="superseded-id">Superseded ID: {oldId.label} — {oldId.files} file{oldId.files === 1 ? '' : 's'} kept, not counted</p>}
     </div>
     {!compact && (consents.length ? consents.map(consent => <div key={consent.accepted_at} className="space-y-2 text-sm bg-success/5 border-l-2 border-success p-4"><p className="font-medium flex gap-2 items-center"><ShieldCheck className="w-4 h-4 text-success"/>Consent recorded</p><dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-2"><dt className="text-muted-foreground">Name typed</dt><dd className="break-words">{consent.typed_name}</dd><dt className="text-muted-foreground">Accepted</dt><dd>{new Date(consent.accepted_at).toLocaleString('en-AU')}</dd><dt className="text-muted-foreground">IP address</dt><dd>{consent.ip || 'Not available'}</dd><dt className="text-muted-foreground">Version</dt><dd>{consent.privacy_version}</dd></dl><details><summary className="cursor-pointer py-2">Accepted wording & device</summary><p className="whitespace-pre-wrap leading-6">{consent.privacy_text}</p><p className="text-xs text-muted-foreground break-words mt-3">{consent.user_agent}</p></details></div>) : <p className="text-sm text-muted-foreground">Consent not yet recorded. Each applicant must accept using their own name.</p>)}

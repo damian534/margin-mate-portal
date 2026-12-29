@@ -182,7 +182,7 @@ export function useClientProfile(contactId: string | undefined, isPreviewMode: b
         supabase.from('tasks').select('id, title, due_date, completed, lead_id').in('lead_id', leadIds).order('due_date', { ascending: true }),
         supabase.from('notes').select('id, lead_id, content, created_at').in('lead_id', leadIds).order('created_at', { ascending: false }).limit(200),
         supabase.from('lead_communications').select('id, lead_id, channel, direction, subject, body, participant_name, occurred_at').in('lead_id', leadIds).order('occurred_at', { ascending: false }).limit(200),
-        supabase.from('document_requests').select('id, lead_id, name, section, status, file_path, file_name, uploaded_at').in('lead_id', leadIds).order('created_at', { ascending: true }),
+        supabase.from('document_requests').select('id, lead_id, name, section, status, file_path, file_name, uploaded_at').in('lead_id', leadIds).is('removed_at', null).order('created_at', { ascending: true }),
       ]);
 
       if (cancelled) return;

@@ -1222,6 +1222,8 @@ export type Database = {
           mir_requested_at: string | null
           name: string
           rejection_reason: string | null
+          removed_at: string | null
+          removed_by: string | null
           requested_at: string | null
           reviewed_at: string | null
           reviewed_by: string | null
@@ -1248,6 +1250,8 @@ export type Database = {
           mir_requested_at?: string | null
           name: string
           rejection_reason?: string | null
+          removed_at?: string | null
+          removed_by?: string | null
           requested_at?: string | null
           reviewed_at?: string | null
           reviewed_by?: string | null
@@ -1273,6 +1277,8 @@ export type Database = {
           mir_requested_at?: string | null
           name?: string
           rejection_reason?: string | null
+          removed_at?: string | null
+          removed_by?: string | null
           requested_at?: string | null
           reviewed_at?: string | null
           reviewed_by?: string | null
@@ -4994,6 +5000,10 @@ export type Database = {
       fact_find_delete: { Args: { _fact_find_id: string }; Returns: Json }
       fact_find_next_step: {
         Args: { _done: boolean; _fact_find_id: string; _step: string }
+        Returns: Json
+      }
+      fact_find_remove_document: {
+        Args: { _applicant_id: string; _key: string }
         Returns: Json
       }
       fact_find_request_documents: {

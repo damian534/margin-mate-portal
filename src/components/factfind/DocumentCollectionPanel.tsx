@@ -3,9 +3,11 @@ import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { DeclineDialog, DocumentCard, DocumentGroup, DocumentProgress, RemoveDialog, RemovedRequests } from '@/components/documents/DocumentCard';
+import { BROKER_STATUS_LABEL, PORTAL_SECTIONS, portalGroups, statusFromRequest } from '@/lib/brokerDocuments';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
-import { Plus, Upload, FileText, CheckCircle2, XCircle, Clock, Trash2, Download, UserPlus, Users, Sparkles, Send, Mail, AlertTriangle, FileDown } from 'lucide-react';
+import { Plus, Upload, CheckCircle2, Trash2, UserPlus, Users, Sparkles, Send, Mail, AlertTriangle, FileDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { z } from 'zod';
 import { RequestMirDialog } from './RequestMirDialog';
@@ -33,6 +35,7 @@ interface DocumentRequest {
   requested_at: string | null;
   fact_find_applicant_id?: string | null;
   superseded_at?: string | null;
+  removed_at?: string | null;
   is_mir?: boolean;
   mir_batch_id?: string | null;
   mir_requested_at?: string | null;
@@ -75,15 +78,6 @@ interface DocumentCollectionPanelProps {
   onCoApplicantRemoved?: () => Promise<void> | void;
 }
 
-const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.ReactNode }> = {
-  pending: { label: 'Not Collected', color: 'bg-slate-100 text-slate-600 border-slate-200', icon: <span className="w-1.5 h-1.5 rounded-full bg-slate-400" /> },
-  uploaded: { label: 'Uploaded', color: 'bg-blue-50 text-blue-700 border-blue-200', icon: <span className="w-1.5 h-1.5 rounded-full bg-blue-500" /> },
-  approved: { label: 'Approved', color: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> },
-  rejected: { label: 'Rejected', color: 'bg-red-50 text-red-700 border-red-200', icon: <span className="w-1.5 h-1.5 rounded-full bg-red-500" /> },
-};
-
-const SECTION_ORDER = ['Identity', 'Income', 'Bank Statements', 'Tax Returns', 'Additional', 'Other'];
-
 type TemplateItem = { section: string; name: string; description?: string; /** The name without its year, and the year or period, when the item carries one. `name` is always the full wording. */ label?: string; year?: string };
 type Template = { id: string; name: string; items: TemplateItem[] };
 
@@ -125,6 +119,12 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
   const [documents, setDocuments] = useState<DocumentRequest[]>([]);
   /** Fact-find checklist items: shown in the checklist above, kept here only so Download all still includes their files. */
   const [checklistDocuments, setChecklistDocuments] = useState<DocumentRequest[]>([]);
+  /** Requests a broker took off the list: never asked for or counted, but their files stay openable. */
+  const [removedDocuments, setRemovedDocuments] = useState<DocumentRequest[]>([]);
+  const [declining, setDeclining] = useState<DocumentRequest | null>(null);
+  const [removing, setRemoving] = useState<DocumentRequest | null>(null);
+  const [busyDoc, setBusyDoc] = useState('');
+  const [editingDoc, setEditingDoc] = useState('');
   const [applicants, setApplicants] = useState<Applicant[]>([]);
   const [templates, setTemplates] = useState<Template[]>(FALLBACK_TEMPLATES);
   const [isLoading, setIsLoading] = useState(true);
@@ -161,6 +161,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
       { id: PRIMARY_APPLICANT_FALLBACK_ID, lead_id: leadId, name: primaryName, employment_type: 'PAYG', display_order: 0, email: primaryEmail, phone: primaryPhone },
     ]);
     setDocuments([]);
+    setRemovedDocuments([]);
     setActiveApplicantId(PRIMARY_APPLICANT_FALLBACK_ID);
     fetchAll();
   }, [leadId, primaryName, primaryEmail, primaryPhone]);
@@ -275,8 +276,9 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
       }
     }
     const withFiles = docList.map(d => ({ ...d, files: filesByDoc[d.id] || [] }));
-    setDocuments(withFiles.filter(d => !onChecklist(d)));
-    setChecklistDocuments(withFiles.filter(onChecklist));
+    setDocuments(withFiles.filter(d => !d.removed_at && !onChecklist(d)));
+    setChecklistDocuments(withFiles.filter(d => !d.removed_at && onChecklist(d)));
+    setRemovedDocuments(withFiles.filter(d => d.removed_at && !d.fact_find_applicant_id));
     setIsLoading(false);
   };
 
@@ -475,26 +477,29 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
     setNewDocName(''); setNewDocDescription(''); setAddingTo(null);
   };
 
-  const deleteDocumentRequest = async (id: string) => {
+  /** Takes one request off the client's list and the counts. The row and its files are kept, and nothing is sent. */
+  const removeDocumentRequest = async (doc: DocumentRequest) => {
+    const removedAt = new Date().toISOString();
     if (isPreviewMode) {
-      setDocuments(prev => prev.filter(d => d.id !== id));
+      setDocuments(prev => prev.filter(d => d.id !== doc.id));
+      setRemovedDocuments(prev => [...prev, { ...doc, removed_at: removedAt }]);
+      setRemoving(null);
+      toast.success('Request removed. Sample — nothing saved or sent.');
       return;
     }
-    const doc = documents.find(d => d.id === id);
-    // Remove all uploaded files for this request
-    const pathsToRemove = [
-      ...(doc?.files?.map(f => f.file_path) || []),
-      ...(doc?.file_path && !doc.files?.some(f => f.file_path === doc.file_path) ? [doc.file_path] : []),
-    ];
-    if (pathsToRemove.length > 0) {
-      await supabase.storage.from('client-documents').remove(pathsToRemove);
-    }
-    await supabase.from('document_requests').delete().eq('id', id);
-    if (doc) {
-      const applicant = applicants.find(a => a.id === doc.applicant_id);
-      await logAudit(leadId, `📄 Removed document: "${doc.name}"${applicant ? ` (${applicant.name})` : ''}`, { isPreview: isPreviewMode });
-    }
-    fetchAll();
+    setBusyDoc(doc.id);
+    try {
+      const { data: auth } = await supabase.auth.getUser();
+      const { data, error } = await supabase.from('document_requests').update({ removed_at: removedAt, removed_by: auth?.user?.id ?? null }).eq('id', doc.id).is('removed_at', null).select('id');
+      if (error) { toast.error('Could not remove this request. Please try again.'); return; }
+      if (data?.length) {
+        const applicant = applicants.find(a => a.id === doc.applicant_id); const kept = filesOf(doc).length;
+        await logAudit(leadId, `📄 Document request removed: "${doc.name}"${applicant ? ` (${applicant.name})` : ''}${kept ? ` — ${kept} uploaded file${kept === 1 ? '' : 's'} kept on record` : ''}. Nothing was sent to the client.`, { isPreview: isPreviewMode });
+      }
+      setRemoving(null);
+      toast.success('Request removed. Nothing was sent to the client.');
+      await fetchAll();
+    } finally { setBusyDoc(''); }
   };
 
   const handleFileUpload = async (docId: string, files: FileList | File[]) => {
@@ -509,7 +514,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
         files: [...(d.files || []), ...list.map((f, i) => ({
           id: `prev-${Date.now()}-${i}`,
           document_request_id: docId,
-          file_path: `preview/${f.name}`,
+          file_path: URL.createObjectURL(f),
           file_name: f.name,
           file_size: f.size,
           uploaded_at: new Date().toISOString(),
@@ -545,38 +550,29 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
     fetchAll();
   };
 
+  /** The files a request holds, including an older request that kept a single file on itself. */
+  const filesOf = (doc: DocumentRequest) => doc.files?.length ? doc.files : doc.file_path ? [{ id: doc.id, document_request_id: doc.id, file_path: doc.file_path, file_name: doc.file_name || 'Document', file_size: doc.file_size, uploaded_at: doc.uploaded_at || '' }] : [];
+
   const updateStatus = async (docId: string, status: string, rejectionReason?: string) => {
+    const reviewed = status === 'approved' || status === 'rejected';
+    const reason = status === 'rejected' ? rejectionReason || null : null;
     if (isPreviewMode) {
-      setDocuments(prev => prev.map(d => d.id === docId ? { ...d, status, rejection_reason: rejectionReason || null } : d));
+      setDocuments(prev => prev.map(d => d.id === docId ? { ...d, status, rejection_reason: reason } : d));
       return;
     }
-    const updates: any = { status };
-    if (rejectionReason) updates.rejection_reason = rejectionReason;
-    if (status === 'approved' || status === 'rejected') {
-      const { data } = await supabase.auth.getUser();
-      updates.reviewed_by = data?.user?.id;
-      updates.reviewed_at = new Date().toISOString();
-    }
-    await supabase.from('document_requests').update(updates).eq('id', docId);
-    const doc = documents.find(d => d.id === docId);
-    if (doc && (status === 'approved' || status === 'rejected')) {
-      const applicant = applicants.find(a => a.id === doc.applicant_id);
-      const verb = status === 'approved' ? 'Approved' : 'Rejected';
-      await logAudit(leadId, `📄 ${verb} "${doc.name}"${applicant ? ` (${applicant.name})` : ''}${rejectionReason ? `\nReason: ${rejectionReason}` : ''}`, { isPreview: isPreviewMode });
-    }
-    fetchAll();
-  };
-
-  const downloadFile = async (doc: DocumentRequest) => {
-    if (!doc.file_path || isPreviewMode) return;
-    const { data } = await supabase.storage.from('client-documents').createSignedUrl(doc.file_path, 60);
-    if (data?.signedUrl) window.open(data.signedUrl, '_blank');
-  };
-
-  const downloadFileByPath = async (path: string) => {
-    if (isPreviewMode) return;
-    const { data } = await supabase.storage.from('client-documents').createSignedUrl(path, 60);
-    if (data?.signedUrl) window.open(data.signedUrl, '_blank');
+    setBusyDoc(docId);
+    try {
+      const { data: auth } = await supabase.auth.getUser();
+      const { error } = await supabase.from('document_requests').update({ status, rejection_reason: reason, reviewed_by: reviewed ? auth?.user?.id ?? null : null, reviewed_at: reviewed ? new Date().toISOString() : null }).eq('id', docId);
+      if (error) { toast.error('Could not save this. Please try again.'); return; }
+      const doc = documents.find(d => d.id === docId);
+      if (doc && reviewed) {
+        const applicant = applicants.find(a => a.id === doc.applicant_id);
+        await logAudit(leadId, `📄 ${status === 'approved' ? 'Approved' : 'Declined — needs re-upload:'} "${doc.name}"${applicant ? ` (${applicant.name})` : ''}${reason ? `\nReason: ${reason}` : ''}`, { isPreview: isPreviewMode });
+      }
+      if (reviewed) toast.success(status === 'approved' ? 'Approved — Checked OK.' : 'Declined — needs re-upload. No email was sent.');
+      await fetchAll();
+    } finally { setBusyDoc(''); }
   };
 
   /** Every uploaded file across all document requests. */
@@ -649,6 +645,7 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
 
 
   const deleteUploadedFile = async (docId: string, file: DocumentRequestFile) => {
+    if (!confirm(`Delete the file “${file.file_name}”? This cannot be undone.`)) return;
     if (isPreviewMode) {
       setDocuments(prev => prev.map(d => d.id === docId ? { ...d, files: (d.files || []).filter(f => f.id !== file.id) } : d));
       return;
@@ -722,33 +719,13 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
 
   const targetApplicantId = activeApplicantId === 'all' || activeApplicantId === 'unassigned' ? null : activeApplicantId;
 
-  // Group by section
-  const sections: Record<string, DocumentRequest[]> = {};
-  visibleDocs.forEach(d => {
-    const s = d.section || 'Other';
-    if (!sections[s]) sections[s] = [];
-    sections[s].push(d);
-  });
-  const orderedSections = [
-    ...SECTION_ORDER.filter(s => sections[s]),
-    ...Object.keys(sections).filter(s => !SECTION_ORDER.includes(s)),
-  ];
-  // Always show standard sections even if empty (when filtering by applicant)
-  if (activeApplicantId !== 'all') {
-    SECTION_ORDER.forEach(s => { if (!sections[s]) sections[s] = []; });
-  }
-  const finalSections = activeApplicantId !== 'all' ? SECTION_ORDER : orderedSections;
-
-  const requestedCount = documents.filter(d => !!d.requested_at).length;
+  // The same groups, in the same order, as the client's upload page.
+  const groups = portalGroups(visibleDocs);
   // Duplicates of a fact-find checklist item are never sent, shown or not: the client is asked for those through the checklist.
   const toSend = requestsToSend(documents, d => !!checklistItemFor(d));
   const unrequestedDocs = toSend.fresh;
-  const outstandingRequestedDocs = documents.filter(d => !!d.requested_at && (d.status === 'pending' || d.status === 'rejected'));
   // All outstanding docs (never-requested + previously-requested-but-still-pending/rejected). Approved/uploaded are excluded.
   const allOutstandingDocs = toSend.all;
-  const pendingCount = visibleDocs.filter(d => d.status === 'pending').length;
-  const uploadedCount = visibleDocs.filter(d => d.status === 'uploaded').length;
-  const approvedCount = visibleDocs.filter(d => d.status === 'approved').length;
 
   const requestDocuments = async () => {
     if (unrequestedDocs.length === 0) {
@@ -978,21 +955,11 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
 
   return (
     <div className="space-y-4">
-      {/* Premium top bar: Request action + compact KPI pills */}
+      {/* What this is, and the request actions */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2 text-xs">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-medium">
-            <FileText className="w-3 h-3" /> {listedDocs.length} total
-          </span>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50 text-slate-600 border border-slate-200">
-            <span className="w-1.5 h-1.5 rounded-full bg-slate-400" /> {pendingCount} not collected
-          </span>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-            <span className="w-1.5 h-1.5 rounded-full bg-blue-500" /> {uploadedCount} uploaded
-          </span>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> {approvedCount} approved
-          </span>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold">What the client sees — broker view</p>
+          <p className="text-xs text-muted-foreground">The same list, order and instructions as their upload page.</p>
         </div>
         <div className="flex items-center gap-2">
           <Button
@@ -1156,12 +1123,12 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
                     </div>
                     <ul className="space-y-0.5">
                       {docs.map(d => {
-                        const cfg = STATUS_CONFIG[d.status] || STATUS_CONFIG.pending;
+                        
                         return (
                           <li key={d.id} className="flex items-center gap-2 text-xs text-foreground/80">
                             <span className={cn("inline-flex items-center justify-center w-1.5 h-1.5 rounded-full", d.status === 'approved' ? 'bg-emerald-500' : d.status === 'uploaded' ? 'bg-blue-500' : 'bg-slate-400')} />
                             <span className="flex-1 truncate">{d.name}</span>
-                            <span className="text-[10px] text-muted-foreground">{cfg.label}</span>
+                            <span className="text-[10px] text-muted-foreground">{BROKER_STATUS_LABEL[statusFromRequest(d)]}</span>
                           </li>
                         );
                       })}
@@ -1181,190 +1148,80 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
         </p>
       )}
 
-      {/* Sections — premium table cards */}
-      <div className="space-y-3">
-        {finalSections.map(section => {
-          const docs = sections[section] || [];
-          if (activeApplicantId === 'all' && docs.length === 0) return null;
-          return (
-            <div key={section} className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
-              <div className="flex items-center justify-between px-4 py-2.5 bg-muted/30 border-b border-border">
-                <div className="flex items-center gap-2">
-                  <h4 className="text-sm font-semibold text-foreground">{section}</h4>
-                  <span className="text-xs text-muted-foreground">{docs.length} {docs.length === 1 ? 'item' : 'items'}</span>
-                </div>
-                {activeApplicantId !== 'all' && (
-                  <Button variant="ghost" size="sm" className="h-7 text-xs gap-1" onClick={() => {
-                    // For Bank Statements, pre-fill with the broker's saved
-                    // bankstatements.com.au share link (Settings → Bank Statements Link).
-                    // Fall back to scanning existing rows on this lead if no broker URL is set.
-                    if (section === 'Bank Statements') {
-                      if (brokerBankUrl) {
-                        setNewDocDescription(`Use ${brokerBankUrl}`);
-                      } else {
-                        const urlRegex = /(https?:\/\/[^\s]*bankstatements\.com\.au[^\s]*)/i;
-                        const existing = documents
-                          .map(d => d.description || '')
-                          .map(desc => desc.match(urlRegex)?.[1])
-                          .find(Boolean);
-                        if (existing) setNewDocDescription(existing);
-                      }
-                    }
-                    setAddingTo({ section, applicantId: targetApplicantId });
-                  }}>
-                    <Plus className="w-3 h-3" /> Add document
-                  </Button>
-                )}
-              </div>
+      {visibleDocs.length > 0 && <DocumentProgress statuses={visibleDocs.map(statusFromRequest)} />}
 
-              {addingTo?.section === section && addingTo.applicantId === targetApplicantId && (
-                <div className="bg-muted/50 rounded-lg p-2 space-y-2">
-                  <Input placeholder="Document name" value={newDocName} onChange={e => setNewDocName(e.target.value)} className="h-8 text-sm" autoFocus />
-                  <Input placeholder="Description (optional)" value={newDocDescription} onChange={e => setNewDocDescription(e.target.value)} className="h-8 text-sm" />
-                  <div className="flex gap-2">
-                    <Button size="sm" className="h-7 text-xs" onClick={addDocumentRequest} disabled={!newDocName.trim()}>Add</Button>
-                    <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => { setAddingTo(null); setNewDocName(''); setNewDocDescription(''); }}>Cancel</Button>
-                  </div>
-                </div>
-              )}
-
-              {docs.length === 0 ? (
-                <p className="text-xs text-muted-foreground italic px-4 py-3">No documents in this section</p>
-              ) : (
-                <div className="divide-y divide-border">
-                  {docs.map(doc => {
-                    const cfg = STATUS_CONFIG[doc.status] || STATUS_CONFIG.pending;
-                    const applicant = applicants.find(a => a.id === doc.applicant_id);
-                    return (
-                      <div key={doc.id} className="px-4 py-3 hover:bg-muted/20 transition-colors space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-start gap-2 flex-1 min-w-0">
-                            <FileText className="w-4 h-4 text-muted-foreground mt-0.5 shrink-0" />
-                            <div className="min-w-0 flex-1">
-                              <Input
-                                value={doc.name}
-                                onChange={e => updateDocumentName(doc.id, e.target.value)}
-                                onBlur={() => saveDocumentName(doc.id)}
-                                onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-                                disabled={savingDocId === doc.id}
-                                aria-label="Document name"
-                                className="h-8 text-sm font-medium border-transparent bg-transparent hover:bg-background hover:border-border focus:bg-background focus:border-border px-2 -mx-2"
-                              />
-                              <Input
-                                value={doc.description ?? ''}
-                                onChange={e => updateDocumentDescription(doc.id, e.target.value)}
-                                onBlur={() => saveDocumentDescription(doc.id)}
-                                onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-                                placeholder="Add a note (e.g. John signed 12 May, Jane pending)"
-                                aria-label="Internal note"
-                                className="h-7 text-xs italic text-muted-foreground border-transparent bg-transparent hover:bg-background hover:border-border focus:bg-background focus:border-border focus:not-italic px-2 -mx-2 mt-0.5"
-                              />
-                              {activeApplicantId === 'all' && applicant && (
-                                <p className="text-[10px] text-muted-foreground mt-0.5">For: {applicant.name}</p>
-                              )}
-                            </div>
-                          </div>
-                          <Badge variant="outline" className={cn("shrink-0 text-[10px] gap-1.5 font-medium", cfg.color)}>
-                            {cfg.icon} {cfg.label}
-                          </Badge>
-                          {checklistItemFor(doc) && (
-                            <Badge variant="outline" data-testid="also-on-checklist" className="shrink-0 text-[10px] bg-muted text-muted-foreground border-muted">{doc.requested_at && askedThroughChecklist(doc, true) ? 'Asked for on the checklist above — not chased here' : 'Also on checklist above'}</Badge>
-                          )}
-                          {doc.is_mir && (
-                            <Badge variant="outline" className="shrink-0 text-[10px] gap-1 bg-amber-50 text-amber-800 border-amber-200 font-semibold uppercase tracking-wide">
-                              <AlertTriangle className="w-2.5 h-2.5" /> MIR
-                            </Badge>
-                          )}
-                          {!doc.requested_at && doc.status === 'pending' && (
-                            <Badge variant="outline" className="shrink-0 text-[10px] gap-1 bg-muted text-muted-foreground border-muted">
-                              Not requested
-                            </Badge>
-                          )}
-                        </div>
-
-                        {isBankStatementRequest(doc) && <div><BankStatementsChip /></div>}
-                        {doc.requested_at && (
-                          <p className="text-[10px] text-muted-foreground">
-                            {doc.is_mir ? 'MIR sent' : 'Requested'} {new Date(doc.mir_requested_at || doc.requested_at).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })}
-                          </p>
-                        )}
-
-                        {(doc.files && doc.files.length > 0) ? (
-                          <div className="space-y-1">
-                            {doc.files.map(f => (
-                              <div key={f.id} className="flex items-center gap-2 bg-muted/50 rounded p-2">
-                                <FileText className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                                <span className="text-xs truncate flex-1">{f.file_name}</span>
-                                {f.file_size && <span className="text-xs text-muted-foreground shrink-0">{(f.file_size / 1024).toFixed(0)} KB</span>}
-                                <Button variant="ghost" size="sm" className="h-6 w-6 p-0" onClick={() => downloadFileByPath(f.file_path)}>
-                                  <Download className="w-3 h-3" />
-                                </Button>
-                                <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-destructive hover:text-destructive" onClick={() => deleteUploadedFile(doc.id, f)}>
-                                  <Trash2 className="w-3 h-3" />
-                                </Button>
-                              </div>
-                            ))}
-                          </div>
-                        ) : doc.file_name ? (
-                          <div className="flex items-center gap-2 bg-muted/50 rounded p-2">
-                            <FileText className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                            <span className="text-xs truncate flex-1">{doc.file_name}</span>
-                            {doc.file_size && <span className="text-xs text-muted-foreground shrink-0">{(doc.file_size / 1024).toFixed(0)} KB</span>}
-                            <Button variant="ghost" size="sm" className="h-6 w-6 p-0" onClick={() => downloadFile(doc)}>
-                              <Download className="w-3 h-3" />
-                            </Button>
-                          </div>
-                        ) : null}
-
-                        {doc.rejection_reason && (
-                          <p className="text-xs text-destructive bg-destructive/10 rounded p-2">Rejection: {doc.rejection_reason}</p>
-                        )}
-
-                        <div className="flex gap-1.5 flex-wrap">
-                          {(doc.status === 'pending' || doc.status === 'rejected' || doc.status === 'uploaded') && (
-                            <>
-                              <input type="file" multiple className="hidden" ref={el => { fileInputRefs.current[doc.id] = el; }}
-                                onChange={e => { const fs = e.target.files; if (fs && fs.length > 0) handleFileUpload(doc.id, fs); e.target.value = ''; }} />
-                              <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => fileInputRefs.current[doc.id]?.click()}>
-                                <Upload className="w-3 h-3" /> {doc.status === 'rejected' ? 'Re-upload' : ((doc.files && doc.files.length > 0) || doc.file_name ? 'Add file' : 'Upload')}
-                              </Button>
-                              {doc.status !== 'uploaded' && (
-                                <Button variant="outline" size="sm" className="h-7 text-xs gap-1 text-emerald-700 border-emerald-200 hover:bg-emerald-50" onClick={() => updateStatus(doc.id, 'approved')}>
-                                  <CheckCircle2 className="w-3 h-3" /> Mark Provided
-                                </Button>
-                              )}
-                            </>
-                          )}
-                          {doc.status === 'uploaded' && (
-                            <>
-                              <Button variant="outline" size="sm" className="h-7 text-xs gap-1 text-green-700 border-green-200 hover:bg-green-50" onClick={() => updateStatus(doc.id, 'approved')}>
-                                <CheckCircle2 className="w-3 h-3" /> Approve
-                              </Button>
-                              <Button variant="outline" size="sm" className="h-7 text-xs gap-1 text-red-700 border-red-200 hover:bg-red-50" onClick={() => {
-                                const r = window.prompt('Rejection reason:'); if (r) updateStatus(doc.id, 'rejected', r);
-                              }}>
-                                <XCircle className="w-3 h-3" /> Reject
-                              </Button>
-                            </>
-                          )}
-                          {doc.status === 'approved' && !doc.file_path && (
-                            <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => updateStatus(doc.id, 'pending')}>
-                              Undo
-                            </Button>
-                          )}
-                          <Button variant="ghost" size="sm" className="h-7 text-xs gap-1 text-destructive hover:text-destructive ml-auto" onClick={() => deleteDocumentRequest(doc.id)}>
-                            <Trash2 className="w-3 h-3" />
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          );
-        })}
+      <div className="space-y-6" data-testid="deal-request-groups">
+        {groups.map(group => (
+          <DocumentGroup key={group.title} title={group.title} statuses={group.items.map(statusFromRequest)}>
+            {group.items.map(doc => {
+              const files = filesOf(doc); const status = statusFromRequest(doc);
+              // Marked complete by the client through a link: something has arrived, but no file is held here.
+              const marked = !files.length && !!doc.file_name && doc.status !== 'pending';
+              const provided = files.length > 0 || marked;
+              const quiet = 'h-11 sm:h-9 gap-1.5 text-muted-foreground';
+              return <DocumentCard key={doc.id} testId={`deal-doc-${doc.id}`} name={doc.name} description={doc.description} who={applicants.find(a => a.id === doc.applicant_id)?.name}
+                status={status} unsent={!doc.requested_at} requestedAt={doc.mir_requested_at || doc.requested_at} uploadedAt={provided ? doc.uploaded_at : null} files={files} reason={doc.rejection_reason} sample={isPreviewMode}
+                busy={busyDoc === doc.id} disabled={!!busyDoc}
+                badges={<>
+                  {isBankStatementRequest(doc) && <BankStatementsChip />}
+                  {doc.is_mir && <Badge variant="outline" className="text-[11px] gap-1 bg-warning/10 border-warning/40"><AlertTriangle className="w-3 h-3" /> MIR</Badge>}
+                  {checklistItemFor(doc) && <Badge variant="outline" data-testid="also-on-checklist" className="text-[11px] text-muted-foreground">{doc.requested_at && askedThroughChecklist(doc, true) ? 'Asked for on the checklist above — not chased here' : 'Also on checklist above'}</Badge>}
+                </>}
+                note={marked ? <p className="text-sm text-muted-foreground">{doc.file_name} — no file is held in Connect.</p> : undefined}
+                onDeleteFile={doc.files?.length ? file => void deleteUploadedFile(doc.id, file as DocumentRequestFile) : undefined}
+                onApprove={provided && status !== 'checked' ? () => void updateStatus(doc.id, 'approved') : undefined}
+                onDecline={provided && status !== 'reupload' ? () => setDeclining(doc) : undefined}
+                onRemove={() => setRemoving(doc)}
+                more={<>
+                  {doc.status !== 'approved' && <>
+                    <input type="file" multiple className="hidden" aria-label={`Upload ${doc.name}`} ref={el => { fileInputRefs.current[doc.id] = el; }}
+                      onChange={e => { const fs = e.target.files; if (fs && fs.length > 0) void handleFileUpload(doc.id, fs); e.target.value = ''; }} />
+                    <Button variant="outline" size="sm" className="h-11 sm:h-9 gap-1.5" onClick={() => fileInputRefs.current[doc.id]?.click()}><Upload className="w-4 h-4" />{provided ? 'Add file' : 'Upload'}</Button>
+                    {!provided && <Button variant="ghost" size="sm" className={quiet} disabled={!!busyDoc} title="You already have it another way" onClick={() => void updateStatus(doc.id, 'approved')}><CheckCircle2 className="w-4 h-4" />Mark provided</Button>}
+                  </>}
+                  {doc.status === 'approved' && !doc.file_path && <Button variant="ghost" size="sm" className={quiet} disabled={!!busyDoc} onClick={() => void updateStatus(doc.id, 'pending')}>Undo</Button>}
+                  <Button variant="ghost" size="sm" className={quiet} aria-expanded={editingDoc === doc.id} onClick={() => setEditingDoc(current => current === doc.id ? '' : doc.id)}>{editingDoc === doc.id ? 'Done' : 'Edit wording'}</Button>
+                </>}>
+                {editingDoc === doc.id && <div className="grid gap-2 rounded-lg bg-muted/50 p-3">
+                  <Input value={doc.name} onChange={e => updateDocumentName(doc.id, e.target.value)} onBlur={() => saveDocumentName(doc.id)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} disabled={savingDocId === doc.id} aria-label="Document name" />
+                  <Input value={doc.description ?? ''} onChange={e => updateDocumentDescription(doc.id, e.target.value)} onBlur={() => saveDocumentDescription(doc.id)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} placeholder="Note or instructions" aria-label="Note or instructions, shown to the client" />
+                  <p className="text-xs text-muted-foreground">The client sees both of these on their upload page.</p>
+                </div>}
+              </DocumentCard>;
+            })}
+          </DocumentGroup>
+        ))}
+        {!isLoading && visibleDocs.length === 0 && <p className="text-sm text-muted-foreground">No documents here yet. Add a checklist or a single document below.</p>}
       </div>
+
+      <RemovedRequests sample={isPreviewMode} rows={removedDocuments.filter(d => activeApplicantId === 'all' || d.applicant_id === targetApplicantId).map(d => ({ id: d.id, name: d.name, who: applicants.find(a => a.id === d.applicant_id)?.name, removedAt: d.removed_at, files: filesOf(d) }))} />
+
+      {activeApplicantId !== 'all' && (
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs text-muted-foreground">Add one document to:</span>
+            {PORTAL_SECTIONS.map(section => (
+              <Button key={section} variant="outline" size="sm" className="h-8 text-xs gap-1" onClick={() => {
+                // Bank Statements starts with the broker's saved BankStatements link, or one already used on this deal.
+                const existing = documents.map(d => (d.description || '').match(/(https?:\/\/[^\s]*bankstatements\.com\.au[^\s]*)/i)?.[1]).find(Boolean);
+                setNewDocDescription(section !== 'Bank Statements' ? '' : brokerBankUrl ? `Use ${brokerBankUrl}` : existing ?? '');
+                setAddingTo({ section, applicantId: targetApplicantId });
+              }}><Plus className="w-3 h-3" /> {section}</Button>
+            ))}
+          </div>
+          {addingTo && addingTo.applicantId === targetApplicantId && (
+            <div className="bg-muted/50 rounded-lg p-3 space-y-2">
+              <p className="text-xs font-medium">New document in {addingTo.section}</p>
+              <Input placeholder="Document name" value={newDocName} onChange={e => setNewDocName(e.target.value)} className="h-9 text-sm" autoFocus />
+              <Input placeholder="Instructions for the client (optional)" value={newDocDescription} onChange={e => setNewDocDescription(e.target.value)} className="h-9 text-sm" />
+              <div className="flex gap-2">
+                <Button size="sm" className="h-8 text-xs" onClick={addDocumentRequest} disabled={!newDocName.trim()}>Add</Button>
+                <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => { setAddingTo(null); setNewDocName(''); setNewDocDescription(''); }}>Cancel</Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Templates quick-add — moved to bottom for less clutter */}
       <div className="flex items-center gap-2 flex-wrap bg-muted/30 rounded-lg p-2.5">
@@ -1421,6 +1278,8 @@ export function DocumentCollectionPanel({ checklistKeys, leadId, isPreviewMode, 
           <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction data-testid="request-documents-go" onClick={() => void resendDocumentsLink()}>Send request</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <DeclineDialog name={declining?.name ?? null} onCancel={() => setDeclining(null)} onConfirm={reason => { const doc = declining; setDeclining(null); if (doc) void updateStatus(doc.id, 'rejected', reason); }} />
+      <RemoveDialog target={removing ? { name: removing.name, who: applicants.find(a => a.id === removing.applicant_id)?.name, files: filesOf(removing).length } : null} busy={!!busyDoc} onCancel={() => setRemoving(null)} onConfirm={() => { if (removing) void removeDocumentRequest(removing); }} />
       <TemplateYearDialog open={!!yearCheck} templateName={yearCheck?.template.name ?? ''} clientName={primaryName} items={yearCheck?.template.items ?? []} onCancel={() => setYearCheck(null)} onConfirm={years => void confirmYears(years)} />
     </div>
   );

@@ -82,6 +82,7 @@ serve(async (req) => {
         .select("id, name, description, status, file_name, rejection_reason, section, applicant_id, is_mir, fact_find_item")
         .eq("lead_id", tokenData.lead_id)
         .not("requested_at", "is", null)
+        .is("removed_at", null)
         .order("created_at", { ascending: true });
       if (normalisedApplicantParam) {
         docsQuery = docsQuery.eq("applicant_id", normalisedApplicantParam);

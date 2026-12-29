@@ -86,7 +86,8 @@ Deno.serve(async (req) => {
     const { data: reqs } = await admin
       .from('document_requests')
       .select('id, name, file_path, file_name')
-      .eq('lead_id', leadId);
+      .eq('lead_id', leadId)
+      .is('removed_at', null);
 
     const requests = reqs ?? [];
     const ids = requests.map((r: any) => r.id);

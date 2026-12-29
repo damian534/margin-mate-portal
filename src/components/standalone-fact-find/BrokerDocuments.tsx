@@ -1,0 +1,66 @@
+import { useState } from 'react';
+import { Ban, Inbox, Undo2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { supabase } from '@/integrations/supabase/client';
+import { factFindCall } from '@/lib/factFindApi';
+import { applicantDocuments, type DocLine, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
+import { applyDocRemoval, applyDocReview, canReview, removalName, removedRequests, requestedOn, statusFromState, type ReviewState } from '@/lib/brokerDocuments';
+import { FACT_FIND_CHANGED, awaitingRequest, groupedChecklist, isBankStatementItem, purposeLabel, requestKey } from '../../../supabase/functions/_shared/factFindDocuments';
+import { DeclineDialog, DocumentCard, DocumentGroup, DocumentProgress, RemoveDialog, RemovedRequests } from '@/components/documents/DocumentCard';
+import { BankStatementsChip, IdIndicator } from './FactFindWaitingOn';
+import { toast } from 'sonner';
+
+/**
+ * The broker's view of what one applicant sees on their document page: same groups, order, titles and instructions,
+ * with each item's status, files and Approve / Decline / Remove. Nothing here ever emails or messages the client.
+ */
+export function BrokerDocuments({ find, applicant, onChanged, onSample }: { find: Pick<FactFindRow, 'doc_purpose' | 'request_history'>; applicant: FactFindApplicantRow; onChanged?: () => void | Promise<void>; /** Sample mode: applies the change on screen instead of saving it. */ onSample?: (change: (find: FactFindRow) => FactFindRow) => void }) {
+  const [busy, setBusy] = useState(''); const [declining, setDeclining] = useState<DocLine | null>(null); const [removing, setRemoving] = useState<DocLine | null>(null);
+  const documents = applicantDocuments(applicant, find.doc_purpose); const sample = !!onSample;
+  const removed = <RemovedRequests sample={sample} rows={removedRequests(applicant).map((row, i) => ({ id: row.id ?? String(i), name: row.name ?? 'Document', removedAt: row.removed_at, files: row.document_request_files }))} />;
+  const heading = <div><p className="text-sm font-semibold break-words" data-testid="broker-view-label">What {applicant.name} sees — broker view</p><p className="text-xs text-muted-foreground">The same list, order and instructions as their document page.</p></div>;
+  const none = <p className="text-sm text-muted-foreground" data-testid="awaiting-request">No documents requested yet. Staff can manually select and request documents now, before this applicant completes their fact find.</p>;
+  if (!documents) return <div className="space-y-3" data-testid="waiting-on">{heading}{none}{removed}</div>;
+  const save = async (key: string, work: () => Promise<unknown>, done: string) => {
+    setBusy(key);
+    try { await work(); await onChanged?.(); window.dispatchEvent(new Event(FACT_FIND_CHANGED)); toast.success(done); return true; }
+    catch (e) { toast.error((e as Error).message); return false; } finally { setBusy(''); }
+  };
+  const mark = (line: DocLine, state: ReviewState, done: string, reason?: string) => onSample
+    ? (onSample(current => applyDocReview(current, applicant.id, line.item, state, reason)), toast.success(`${done} Sample — nothing saved or sent.`))
+    : void save(line.item.key, () => factFindCall({ action: 'doc_review', applicant_id: applicant.id, item: line.item.key, state, reason }), done);
+  const remove = async (line: DocLine) => {
+    const done = 'Request removed. Nothing was sent to the client.';
+    if (onSample) { onSample(current => applyDocRemoval(current, applicant.id, line.item, 'Sample Broker')); setRemoving(null); toast.success(`${done} Sample — nothing saved.`); return; }
+    const ok = await save(line.item.key, async () => {
+      const { error } = await supabase.rpc('fact_find_remove_document', { _applicant_id: applicant.id, _key: requestKey(line.item) });
+      if (error) throw new Error(error.code === '42501' ? 'You don’t have access to change documents on this fact find.' : error.code === '22023' ? error.message : 'Could not remove this request. Please try again.');
+    }, done);
+    if (ok) setRemoving(null);
+  };
+  const groups = groupedChecklist(documents.lines.map(line => line.item));
+  const statusOf = (line: DocLine) => statusFromState(line.state); const counted = documents.lines.filter(line => !line.item.optional);
+  const quiet = 'h-11 sm:h-9 gap-1.5 text-muted-foreground';
+  return <div className="space-y-5" data-testid="waiting-on">
+    <div className="flex flex-wrap items-start justify-between gap-2">{heading}<span className="flex flex-wrap items-center gap-2"><IdIndicator received={documents.idReceived} />{find.doc_purpose && <span className="text-xs text-muted-foreground">{purposeLabel(find.doc_purpose)}</span>}</span></div>
+    {awaitingRequest({ mode: applicant.doc_mode, request: applicant.doc_request }) && none}
+    {counted.length > 0 && <DocumentProgress statuses={counted.map(statusOf)} />}
+    {groups.length > 0 && <div className="space-y-6" data-testid="document-checklist">{groups.map(group => { const lines = group.items.map(item => documents.lines.find(line => line.item.key === item.key)!);
+      return <DocumentGroup key={group.title} title={group.title} statuses={lines.filter(line => !line.item.optional).map(statusOf)}>{lines.map(line => { const review = canReview(line) && line.state !== 'waived'; const bank = isBankStatementItem(line.item);
+        return <DocumentCard key={line.item.key} testId={`broker-doc-${line.item.key}`} name={`${line.item.name}${line.item.optional ? ' · only if it applies' : ''}`} description={line.item.hint} status={statusOf(line)} state={line.state} sample={sample}
+          requestedAt={requestedOn(find, applicant, line.item)} uploadedAt={line.files.map(file => file.uploaded_at).sort().at(-1)} files={line.files} reason={line.reason} busy={busy === line.item.key} disabled={!!busy}
+          badges={bank ? <BankStatementsChip /> : undefined}
+          note={line.external && !line.files.length ? <p className="text-sm text-muted-foreground" data-testid="bank-received-note">Marked received through BankStatements — no file is held in Connect.</p> : undefined}
+          onApprove={review && line.state !== 'checked' ? () => mark(line, 'checked', 'Approved — Checked OK.') : undefined}
+          onDecline={review && line.state !== 'flagged' ? () => setDeclining(line) : undefined}
+          onRemove={() => setRemoving(line)}
+          more={line.item.placeholder ? undefined : <>
+            {bank && (line.state === 'needed' || line.state === 'requested') && <Button size="sm" variant="outline" className="h-11 sm:h-9 gap-1.5" disabled={!!busy} title="Statements arrived through the BankStatements link" onClick={() => mark(line, 'received', 'Marked received.')}><Inbox className="h-4 w-4" />Mark received</Button>}
+            {(['checked', 'flagged', 'waived'].includes(line.state) || (line.state === 'received' && line.external && !line.files.length)) && <Button size="sm" variant="ghost" className={quiet} disabled={!!busy} aria-label={`Undo ${line.item.name}`} onClick={() => mark(line, 'clear', 'Undone.')}><Undo2 className="h-4 w-4" />Undo</Button>}
+            {(line.state === 'needed' || line.state === 'requested') && <Button size="sm" variant="ghost" className={quiet} disabled={!!busy} title="Not needed, but keep it on the list" onClick={() => mark(line, 'waived', 'Waived.')}><Ban className="h-4 w-4" />Waive</Button>}
+          </>} />; })}</DocumentGroup>; })}</div>}
+    {removed}
+    <DeclineDialog name={declining?.item.name ?? null} onCancel={() => setDeclining(null)} onConfirm={reason => { const line = declining; setDeclining(null); if (line) mark(line, 'flagged', 'Declined — needs re-upload. No email was sent.', reason); }} />
+    <RemoveDialog target={removing ? { name: removalName(removing.item), who: applicant.name, files: documents.lines.filter(line => requestKey(line.item) === requestKey(removing.item)).reduce((sum, line) => sum + line.files.length, 0) } : null} busy={!!busy} onCancel={() => setRemoving(null)} onConfirm={() => { if (removing) void remove(removing); }} />
+  </div>;
+}

@@ -84,10 +84,10 @@ async function documentsState(db: Db, applicantId: string, purpose: string | nul
   const { data: who } = await db.from('fact_find_applicants').select('doc_waived,doc_mode,doc_request,fact_finds(broker_id)').eq('id', applicantId).maybeSingle();
   const brokerId = one(who?.fact_finds)?.broker_id;
   const { data: broker } = brokerId ? await db.from('profiles').select('bankstatements_url').eq('user_id', brokerId).maybeSingle() : { data: null };
-  const { data } = await db.from('document_requests').select('fact_find_item,status,rejection_reason,file_name,document_request_files(id,file_name,uploaded_at)').eq('fact_find_applicant_id', applicantId);
+  const { data } = await db.from('document_requests').select('fact_find_item,status,rejection_reason,file_name,document_request_files(id,file_name,uploaded_at)').eq('fact_find_applicant_id', applicantId).is('removed_at', null);
   // deno-lint-ignore no-explicit-any
   const uploads = (data ?? []).map((row: any) => ({ item: row.fact_find_item, status: row.status, rejection_reason: row.rejection_reason, external: row.file_name === BANKSTATEMENTS_RECEIVED, files: [...(row.document_request_files ?? [])].sort((x, y) => String(x.uploaded_at).localeCompare(String(y.uploaded_at))) }));
-  return { purpose, id_type: idType, mode: who?.doc_mode ?? null, request: who?.doc_request ? { items: who.doc_request.items ?? [], custom: who.doc_request.custom ?? [], years: who.doc_request.years ?? {} } : null, bank_link: bankStatementsHref(broker?.bankstatements_url), uploads, waived: Object.keys(who?.doc_waived ?? {}) };
+  return { purpose, id_type: idType, mode: who?.doc_mode ?? null, request: who?.doc_request ? { items: who.doc_request.items ?? null, custom: who.doc_request.custom ?? [], years: who.doc_request.years ?? {}, removed: who.doc_request.removed ?? [] } : null, bank_link: bankStatementsHref(broker?.bankstatements_url), uploads, waived: Object.keys(who?.doc_waived ?? {}) };
 }
 /**
  * The item a file or review may be saved against. Automatic records: their tailored checklist. Manual records: any
@@ -303,7 +303,7 @@ Deno.serve(async req => {
           if (body.purpose) { check(await db.from('fact_finds').update({ doc_purpose: body.purpose }).eq('id', find.id)); purpose = body.purpose; }
           if (body.id_type) { check(await db.from('fact_find_applicants').update({ doc_id_type: body.id_type }).eq('id', applicant.id)); idType = body.id_type; await markSupersededId(db, applicant.id, body.id_type); }
         } else {
-          const { data: target } = await db.from('document_request_files').select('id,file_path,document_request_id,document_requests!inner(status,fact_find_applicant_id)').eq('id', body.file_id).eq('document_requests.fact_find_applicant_id', applicant.id).maybeSingle();
+          const { data: target } = await db.from('document_request_files').select('id,file_path,document_request_id,document_requests!inner(status,fact_find_applicant_id)').eq('id', body.file_id).eq('document_requests.fact_find_applicant_id', applicant.id).is('document_requests.removed_at', null).maybeSingle();
           if (!target) return reply({ error: 'File not found.' }, 404);
           if (one(target.document_requests)?.status === 'approved') return reply({ error: 'Your broker has already accepted this document.' }, 409);
           await removeFiles(db, target.document_request_id, [{ id: target.id, file_path: target.file_path }]);

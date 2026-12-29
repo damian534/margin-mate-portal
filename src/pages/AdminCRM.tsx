@@ -498,6 +498,7 @@ export default function AdminCRM() {
         .from('document_requests')
         .select('id, lead_id, name, status, requested_at, file_path, file_name, applicant_id, is_mir, fact_find_item')
         .not('requested_at', 'is', null)
+        .is('removed_at', null)
         .order('id')
         .range(from, from + PAGE - 1);
       if (error) break;

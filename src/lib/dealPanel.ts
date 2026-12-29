@@ -48,7 +48,7 @@ export async function loadDealPanel(leadId: string): Promise<DealPanelData> {
     db.from('loan_splits').select('id, amount, lender, security_address, application_id, settled, settled_date').eq('lead_id', leadId).order('display_order').order('id').limit(50),
     db.from('notes').select('id, content, created_at, author_id').eq('lead_id', leadId).order('created_at', { ascending: false }).order('id').limit(NOTES_SHOWN),
     db.from('tasks').select('id, title, due_date, completed').eq('lead_id', leadId).order('id').limit(200),
-    db.from('document_requests').select('status, superseded_at').eq('lead_id', leadId).order('id').limit(500),
+    db.from('document_requests').select('status, superseded_at').eq('lead_id', leadId).is('removed_at', null).order('id').limit(500),
   ]);
   const deal = must<PanelLead>(lead); const noteRows = must<PanelNote[]>(notes) ?? [];
   const authorIds = [...new Set(noteRows.map(n => n.author_id).filter(Boolean) as string[])];

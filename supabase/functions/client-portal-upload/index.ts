@@ -68,6 +68,7 @@ serve(async (req) => {
       .select("id")
       .eq("id", documentId)
       .eq("lead_id", tokenData.lead_id)
+      .is("removed_at", null)
       .single();
 
     if (!docData) {
