@@ -1,6 +1,6 @@
 // The content of an applicant's signed answer pack, as plain sections of label/value rows.
 // Dependency-free so the PDF writer and the tests share one definition of what the pack says.
-import { BUSINESS_STRUCTURES, JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, assetLoans, bankAccounts, labelOf, liabilityKind, liabilityType, loanAnswer, monthLabel, positionTotals, requiredLines, runsBusiness, type FactFindAnswers } from './factFindAnswers.ts';
+import { BUSINESS_STRUCTURES, GENDERS, JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, RESIDENCY, TITLES, assetLoans, bankAccounts, labelOf, liabilityKind, liabilityType, loanAnswer, monthLabel, positionTotals, requiredLines, runsBusiness, vehicleOwing, type FactFindAnswers } from './factFindAnswers.ts';
 
 export type PackSection = { title: string; rows: [string, string][] };
 export type PackMeta = {
@@ -16,8 +16,15 @@ export function factFindPack(a: FactFindAnswers, meta: PackMeta): PackSection[] 
   const totals = positionTotals(a); const loans = assetLoans(a);
   const row = (label: string, value?: string | null): [string, string] => [label, value?.toString().trim() || '—'];
   return [
-    { title: 'About', rows: [row('Full name', `${a.first_name ?? ''} ${a.last_name ?? ''}`), row('Date of birth', date(a.dob)), row('Email', a.email), row('Mobile', a.phone), row('Marital status', labelOf(MARITAL, a.marital_status))] },
-    { title: 'Address history', rows: (a.addresses ?? []).map((x, i) => row(i === 0 ? 'Current address' : `Previous address ${i}`, join([x.address, labelOf(LIVING, x.living), `${monthLabel(x.from)} – ${i === 0 ? 'now' : monthLabel(x.to)}`]))) },
+    { title: 'About', rows: [
+      // Title, middle name, gender and residency are listed only when answered, so fact finds completed before they were asked read as before.
+      ...(labelOf(TITLES, a.title) ? [row('Title', labelOf(TITLES, a.title))] : []),
+      row('Full name', `${a.first_name ?? ''} ${a.last_name ?? ''}`), ...(a.middle_name?.trim() ? [row('Middle name', a.middle_name)] : []),
+      row('Date of birth', date(a.dob)), row('Email', a.email), row('Mobile', a.phone), row('Marital status', labelOf(MARITAL, a.marital_status)),
+      ...(labelOf(GENDERS, a.gender) ? [row('Gender', labelOf(GENDERS, a.gender))] : []), ...(labelOf(RESIDENCY, a.residency) ? [row('Residency status', labelOf(RESIDENCY, a.residency))] : []),
+    ] },
+    { title: 'Address history', rows: [...(a.addresses ?? []).map((x, i) => row(i === 0 ? 'Current address' : `Previous address ${i}`, join([x.address, labelOf(LIVING, x.living), `${monthLabel(x.from)} – ${i === 0 ? 'now' : monthLabel(x.to)}`]))),
+      ...(a.postal_same === 'yes' ? [row('Postal address', 'Same as current address')] : a.postal_same === 'no' ? [row('Postal address', a.postal_address)] : [])] },
     {
       title: 'Employment and income', rows: (a.jobs ?? []).flatMap((job, i): [string, string][] => {
         const self = job.type === 'self_employed'; const name = i === 0 ? 'Current employment' : `Previous employment ${i}`;
@@ -44,7 +51,7 @@ export function factFindPack(a: FactFindAnswers, meta: PackMeta): PackSection[] 
         ...(a.shares ?? []).map((x, i) => row(`Shares / investments ${i + 1}`, join([x.description, money(x.value)]))),
         ...((a.home_contents ?? null) !== null ? [row('Home contents', money(a.home_contents))] : []),
         ...(a.other_assets ?? []).map((x, i) => row(`Other asset ${i + 1}`, join([x.description, money(x.value)]))),
-        ...(a.vehicles ?? []).map((v, i) => row(`Vehicle ${i + 1}`, join([v.description, `Value ${money(v.value)}`, loanAnswer(v) === 'yes' ? 'Has a loan' : 'No loan']))),
+        ...(a.vehicles ?? []).map((v, i) => row(`Vehicle ${i + 1}`, join([v.description, `Estimated value ${money(v.value)}`, vehicleOwing(v) !== null ? `Owing ${money(vehicleOwing(v))}` : 'No loan']))),
       ],
     },
     {

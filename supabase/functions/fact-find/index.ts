@@ -2,7 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { CONSENT_VERSION, consentIntro, consentText, validConsent } from '../_shared/factFindRules.ts';
-import { DECLARATION, LAST_STEP, LINK_TOKEN, PARTNER_FIELDS, firstIncompleteStep, stepProblems, sydneyToday } from '../_shared/factFindAnswers.ts';
+import { DECLARATION, LAST_STEP, LINK_TOKEN, PARTNER_FIELDS, STEP_TITLES, firstIncompleteStep, stepProblems, sydneyToday } from '../_shared/factFindAnswers.ts';
 import { BANKSTATEMENTS_RECEIVED, ID_ITEMS, MAX_FILES_PER_ITEM, SUPERSEDED_SUFFIX, bankStatementsHref, documentCatalogue, documentChecklist, hasRequest, isBankStatementItem, isManualMode } from '../_shared/factFindDocuments.ts';
 import { factFindPack, sydneyDateTime } from '../_shared/factFindPack.ts';
 import { PENDING_FACT_FIND_STAGE, movesToPendingFactFind } from '../_shared/factFindStage.ts';
@@ -21,6 +21,7 @@ const answerSchema = z.object({
   privacy: z.boolean().optional(), credit: z.boolean().optional(), typed_name: short(200).optional(),
   first_name: short(100).optional(), last_name: short(100).optional(), email: z.union([z.string().email().max(254), z.literal('')]).optional(), phone: short(30).optional(),
   dob: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal('')]).optional(), marital_status: short(20).optional(),
+  title: short(20).optional(), middle_name: short(100).optional(), gender: short(20).optional(), residency: short(20).optional(), postal_same: z.enum(['', 'yes', 'no']).optional(), postal_address: short(300).optional(),
   addresses: z.array(z.object({ id: rowId, address: short(300), living: short(10), from: month, to: month }).strict()).max(15).optional(),
   jobs: z.array(z.object({ id: rowId, type: short(20), employer: short(200), role: short(200), abn: short(20), years_trading: z.number().min(0).max(100).nullable(), from: month, to: month, base_income: money, other_income: money, accountant_firm: short(200).optional(), accountant_contact: short(200).optional(), accountant_details: short(254).optional(), employer_address: short(300).optional(), employer_phone: short(30).optional(), also_other: short(20).optional(), structure: short(20).optional(), bas_registered: short(20).optional() }).strict()).max(15).optional(),
   dependants: z.number().int().min(0).max(15).nullable().optional(), dependant_ages: z.array(z.number().int().min(0).max(99).nullable()).max(15).optional(),
@@ -44,7 +45,7 @@ const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('load'), token: z.string().regex(LINK_TOKEN) }),
   z.object({ action: z.literal('save'), token: z.string().regex(LINK_TOKEN), revision: z.number().int().nonnegative(), step: z.number().int().min(0).max(LAST_STEP), answers: answerSchema }),
   z.object({ action: z.literal('sign'), token: z.string().regex(LINK_TOKEN), revision: z.number().int().nonnegative(), answers: answerSchema }),
-  z.object({ action: z.literal('submit'), token: z.string().regex(LINK_TOKEN), revision: z.number().int().nonnegative(), answers: answerSchema, /** Sent by pages that ask the four mandatory position categories; a page loaded before they existed cannot answer them. */ position_required: z.boolean().optional() }),
+  z.object({ action: z.literal('submit'), token: z.string().regex(LINK_TOKEN), revision: z.number().int().nonnegative(), answers: answerSchema, /** Sent by pages that ask the four mandatory position categories; a page loaded before they existed cannot answer them. */ position_required: z.boolean().optional(), /** 2 on pages that also ask the 29 Dec 2026 basics (title, gender, residency, postal address, super fund name, wages bank). */ rules: z.number().int().min(1).max(99).optional() }),
   z.object({ action: z.literal('consent'), token: z.string().regex(LINK_TOKEN), answers: answerSchema, version: z.string().min(1).max(100) }),
   z.object({ action: z.literal('doc_setup'), token: z.string().regex(LINK_TOKEN), purpose: z.enum(['buying', 'refinancing', 'building', 'investing', 'other']).optional(), id_type: z.enum(['licence', 'passport']).optional() }),
   z.object({ action: z.literal('doc_remove'), token: z.string().regex(LINK_TOKEN), file_id: z.string().uuid() }),
@@ -375,9 +376,9 @@ Deno.serve(async req => {
       if (body.action === 'submit') {
         // The fact find ends with a review and a Submit button: no declaration tick and no typed signature.
         if (!consent) return reply({ error: 'Consent is required before submitting.' }, 400);
-        const who = { primary: isPrimary, skipRequired: body.position_required !== true };
+        const who = { primary: isPrimary, skipRequired: body.position_required !== true, skipBasic: (body.rules ?? 1) < 2 };
         const missing = firstIncompleteStep(body.answers, sydneyToday(), who);
-        if (missing !== null) return reply({ error: missing === 5 ? `Assets & liabilities still needs an answer. ${stepProblems(5, body.answers, sydneyToday(), who)[0]}` : 'Some answers are still missing. Please review each section before submitting.', step: missing }, 400);
+        if (missing !== null) return reply({ error: missing >= 1 && missing <= 5 ? `${STEP_TITLES[missing]} still needs an answer. ${stepProblems(missing, body.answers, sydneyToday(), who)[0]}` : 'Some answers are still missing. Please review each section before submitting.', step: missing }, 400);
         const { data: done, error } = await db.rpc('fact_find_submit', { _applicant_id: applicant.id, _revision: body.revision, _answers: body.answers, _ip: req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('cf-connecting-ip') || null, _user_agent: (req.headers.get('user-agent') ?? '').slice(0, 2000) });
         check({ error });
         if (!done) return reply({ error: 'This link was edited on another device. Reload to get the latest answers.' }, 409);

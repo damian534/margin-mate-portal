@@ -3,7 +3,7 @@ import { Check, MapPin, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ASSET_TYPES, BUSINESS_STRUCTURES, JOB_TYPES, LIABILITY_GROUPS, LIVING, MARITAL, REQUIRED_POSITION, YES_NO, assetLoans, bankAccounts, historyCoverage, keptDeclarations, liabilityKind, liabilityType, loanAnswer, positionTotals, requiredAnswer, requiredHas, runsBusiness, type FactFindAccount, type FactFindInsurance, type RequiredKey, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle } from '../../../supabase/functions/_shared/factFindAnswers';
+import { ASSET_TYPES, BUSINESS_STRUCTURES, GENDERS, JOB_TYPES, LIABILITY_GROUPS, LIVING, MARITAL, REQUIRED_POSITION, RESIDENCY, TITLES, YES_NO, assetLoans, bankAccounts, historyCoverage, keptDeclarations, liabilityKind, liabilityType, loanAnswer, positionTotals, requiredAnswer, requiredHas, runsBusiness, type FactFindAccount, type FactFindInsurance, type RequiredKey, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle } from '../../../supabase/functions/_shared/factFindAnswers';
 import { MIN_LOCALITY_INPUT, composeAddress, loadLocalities, parseAddress, searchLocalities, type Locality } from '@/lib/auLocalities';
 import { FactFindSummary, money } from './FactFindSummary';
 import { PositionStatement } from './FactFindLook';
@@ -118,12 +118,16 @@ function update<T extends { id: string }>(list: T[], id: string, patch: Partial<
 export function AboutStep({ answers: a, change, forName }: StepProps) {
   return <><Heading eyebrow={forName ? `About ${forName}` : 'About you'} title={forName ? `Now, about ${forName}.` : 'Let’s start with you.'} hint={forName ? `Add what you know. ${forName} will check and complete it.` : undefined} />
     <div className="space-y-5">
+      <Chips field="title" label="Title" options={TITLES} value={a.title} onChange={v => change({ title: v })} />
       <Text id="first_name" label="First name" autoComplete="given-name" maxLength={100} value={a.first_name} onChange={v => change({ first_name: v })} />
+      <Text id="middle_name" label="Middle name (optional)" hint="As shown on your ID. Leave blank if you don’t have one." autoComplete="additional-name" maxLength={100} value={a.middle_name} onChange={v => change({ middle_name: v })} />
       <Text id="last_name" label="Last name" autoComplete="family-name" maxLength={100} value={a.last_name} onChange={v => change({ last_name: v })} />
       <Text id="dob" label="Date of birth" type="date" autoComplete="bday" max="2015-12-31" value={a.dob} onChange={v => change({ dob: v })} />
       <Text id="email" label="Email" type="email" autoComplete="email" maxLength={254} value={a.email} onChange={v => change({ email: v })} />
       <Text id="phone" label="Mobile" type="tel" autoComplete="tel" maxLength={30} value={a.phone} onChange={v => change({ phone: v })} />
       <Chips field="marital_status" label="Marital status" options={MARITAL} value={a.marital_status} onChange={v => change({ marital_status: v })} />
+      <Chips field="gender" label="Gender" options={GENDERS} value={a.gender} onChange={v => change({ gender: v })} />
+      <Chips field="residency" label="Residency status" options={RESIDENCY} value={a.residency} onChange={v => change({ residency: v })} />
     </div></>;
 }
 
@@ -137,6 +141,8 @@ export function AddressStep({ answers: a, change, today, forName }: StepProps) {
         <Chips field={`living-${item.id}`} label="Do you own, rent or board?" options={LIVING} value={item.living} onChange={v => set(item.id, { living: v })} />
         <MonthField id={`address-from-${item.id}`} label="Moved in" value={item.from} today={today} onChange={v => set(item.id, { from: v })} />
         {i > 0 && <MonthField id={`address-to-${item.id}`} label="Moved out" value={item.to} today={today} onChange={v => set(item.id, { to: v })} />}
+        {i === 0 && <Chips field="postal_same" label={forName ? 'Is their postal address the same as this address?' : 'Is your postal address the same as this address?'} options={YES_NO} value={a.postal_same} onChange={v => change(v === 'yes' ? { postal_same: v, postal_address: '' } : { postal_same: v })} />}
+        {i === 0 && a.postal_same === 'no' && <Text id="postal_address" label="Postal address" placeholder="e.g. PO Box 12, Parramatta NSW 2150" autoComplete="off" maxLength={300} value={a.postal_address} onChange={v => change({ postal_address: v })} />}
       </Card>)}
       <Coverage periods={list} today={today} />
       <AddButton onClick={() => change({ addresses: [...list, { id: newId(), address: '', living: '', from: '', to: list[list.length - 1].from }] })}>Add a previous address</AddButton>
@@ -189,7 +195,7 @@ export function DependantsStep({ answers: a, change, forName }: StepProps) {
 }
 
 /** "Do you have a loan on this?" with the balance, repayment and lender shown inline when the answer is yes. */
-function LoanFields<T extends { id: string; has_loan?: string; loan?: number | null; loan_repayment?: number | null; loan_lender?: string }>({ kind, asset, set }: { kind: 'property' | 'vehicle'; asset: T; set: (patch: Partial<T>) => void }) {
+function LoanFields<T extends { id: string; has_loan?: string; loan?: number | null; loan_repayment?: number | null; loan_lender?: string }>({ kind, asset, set }: { kind: 'property'; asset: T; set: (patch: Partial<T>) => void }) {
   const answer = loanAnswer(asset);
   const choose = (value: string) => set((value === 'yes' ? { has_loan: 'yes' } : { has_loan: 'no', loan: null, loan_repayment: null, loan_lender: '' }) as Partial<T>);
   return <>
@@ -283,16 +289,16 @@ export function PositionStep({ answers: a, change: save, shared = [] }: StepProp
   const groupLabel = 'text-xs font-semibold uppercase tracking-wider text-muted-foreground';
 
   const addRequired = (key: RequiredKey) => {
-    if (key === 'super') { change({ asset_types: [...picked.filter(x => x !== 'super'), 'super'] }); showField('super-balance'); }
+    if (key === 'super') { change({ asset_types: [...picked.filter(x => x !== 'super'), 'super'] }); showField('super-fund'); }
     else if (key === 'insurance') { const added = { id: newId(), insured: null }; change({ insurances: [...insurances, added] }); showField(`insurance-insured-${added.id}`); }
     else if (key === 'wages') { const added = { id: newId(), institution: '', balance: null, wages: true }; setAccounts([...accounts, added]); showField(`account-institution-${added.id}`); }
     else { const added = newVehicle(); change({ vehicles: [...vehicles, added] }); showField(`vehicle-description-${added.id}`); }
   };
   const requiredHint: Record<RequiredKey, string> = {
-    super: 'Your super fund and balance. A rough figure is fine.',
+    super: 'Your super fund’s name and balance. A rough figure is fine.',
     insurance: 'Insurance on your home and/or its contents.',
     wages: accounts.length ? 'The account your wages or income are paid into. Already listed it below? Tick “My wages are paid into this account” on that bank account.' : 'The account your wages or income are paid into.',
-    vehicle: 'Any car, motorbike or other vehicle you own.',
+    vehicle: 'Any car, motorbike or other vehicle you own: make and model, a rough value, and what you owe on it if anything.',
   };
   const added: Record<RequiredKey, string> = {
     super: 'Added — enter the details under “What you own” below.', insurance: '', vehicle: `${vehicles.length} added — details under “What you own” below.`,
@@ -325,18 +331,19 @@ export function PositionStep({ answers: a, change: save, shared = [] }: StepProp
       </Card>)}
       {properties.length > 0 && <AddMore onClick={() => change({ properties: [...properties, newProperty()] })}>Add another property</AddMore>}
       {vehicles.map((v, i) => <Card key={v.id} title={`Vehicle ${i + 1}`} onRemove={() => change({ vehicles: vehicles.filter(x => x.id !== v.id) })}>
-        <Text id={`vehicle-description-${v.id}`} label="Make, model and year" value={v.description} onChange={value => setVehicle(v.id, { description: value })} />
+        <Text id={`vehicle-description-${v.id}`} label="Make and model" placeholder="e.g. Toyota Hilux" autoComplete="off" value={v.description} onChange={value => setVehicle(v.id, { description: value })} />
         <Money id={`vehicle-value-${v.id}`} label="Estimated value" value={v.value} onChange={value => setVehicle(v.id, { value })} />
-        <LoanFields kind="vehicle" asset={v} set={patch => setVehicle(v.id, patch)} />
+        {/* One optional figure: blank or zero means no loan. Anything above zero is listed once under "What you owe" as the loan on this vehicle. */}
+        <Money id={`vehicle-loan-${v.id}`} label="Amount owing (optional)" hint="Only if there’s a loan on it. Leave blank if there’s no loan." value={loanAnswer(v) === 'yes' ? v.loan : null} onChange={value => setVehicle(v.id, value && value > 0 ? { loan: value, has_loan: 'yes' } : { ...noLoan })} />
       </Card>)}
       {vehicles.length > 0 && <AddMore onClick={() => change({ vehicles: [...vehicles, newVehicle()] })}>Add another vehicle</AddMore>}
       {accounts.map((x, i) => <Card key={x.id} title={`Bank account ${i + 1}`} onRemove={() => setAccounts(accounts.filter(y => y.id !== x.id))}>
-        <Text id={`account-institution-${x.id}`} label="Bank or institution" autoComplete="off" placeholder="e.g. CBA savings" value={x.institution} onChange={v => setAccounts(update(accounts, x.id, { institution: v }))} />
+        <Text id={`account-institution-${x.id}`} label="Bank or institution" autoComplete="off" placeholder="e.g. Commonwealth Bank" value={x.institution} onChange={v => setAccounts(update(accounts, x.id, { institution: v }))} />
         <Money id={`account-balance-${x.id}`} label="Balance" value={x.balance} onChange={v => setAccounts(update(accounts, x.id, { balance: v }))} />
         <CheckRow field={`account-wages-${x.id}`} checked={x.wages === true} onChange={on => setAccounts(update(accounts, x.id, { wages: on }))}>My wages are paid into this account</CheckRow>
       </Card>)}
       {accounts.length > 0 && <AddMore onClick={() => setAccounts([...accounts, { id: newId(), institution: '', balance: null }])}>Add another bank account</AddMore>}
-      {assetOn.super && <><Text id="super-fund" label="Super fund (optional)" autoComplete="off" placeholder="e.g. AustralianSuper" value={a.super_fund} onChange={v => change({ super_fund: v })} />
+      {assetOn.super && <><Text id="super-fund" label="Super fund" hint="Type “Not sure” if you don’t know it." autoComplete="off" placeholder="e.g. AustralianSuper" value={a.super_fund} onChange={v => change({ super_fund: v })} />
         <Money id="super-balance" label="Superannuation balance" hint="Total across your super funds." value={a.super_balance} onChange={v => change({ super_balance: v })} /></>}
       {shares.map((x, i) => <Card key={x.id} title={`Shares / investments ${i + 1}`} onRemove={() => change({ shares: shares.filter(y => y.id !== x.id) })}>
         <Text id={`share-description-${x.id}`} label="What is it? (optional)" autoComplete="off" placeholder="e.g. CommSec shares, managed fund" value={x.description} onChange={v => change({ shares: update(shares, x.id, { description: v }) })} />

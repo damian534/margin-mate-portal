@@ -53,4 +53,18 @@ describe('signed answer pack', () => {
     expect(Object.fromEntries(sections.find(s => s.title === 'Assets')!.rows)).toMatchObject({ Super: 'Hostplus · $80,000', 'Bank account 1': 'ANZ · $2,000 · Wages paid into this account' });
     expect(factFindPack({ savings: 10000 }, options).some(s => s.title.startsWith('Superannuation, insurance'))).toBe(false);
   });
+  it('writes a vehicle as make and model, estimated value and amount owing, and the new About answers only when given', () => {
+    const options = { consent: null, signature: { name: null, at: '2026-12-29T01:00:00Z' } };
+    const sections = factFindPack({ title: 'ms', first_name: 'Dana', middle_name: 'Lee', last_name: 'Example', gender: 'female', residency: 'permanent', postal_same: 'no', postal_address: 'PO Box 12, Parramatta NSW 2150',
+      addresses: [{ id: 'a', address: '1 King Street, Sydney NSW', living: 'rent', from: '2023-12', to: '' }], vehicles: [{ id: 'v', description: 'Toyota Hilux', value: 40000, loan: 15000, has_loan: 'yes' }, { id: 'w', description: 'Mazda 3', value: 18000 }] }, options);
+    const rows = (title: string) => Object.fromEntries(sections.find(s => s.title === title)!.rows);
+    expect(rows('About')).toMatchObject({ Title: 'Ms', 'Full name': 'Dana Example', 'Middle name': 'Lee', Gender: 'Female', 'Residency status': 'Permanent resident' });
+    expect(rows('Address history')['Postal address']).toBe('PO Box 12, Parramatta NSW 2150');
+    expect(rows('Assets')).toMatchObject({ 'Vehicle 1': 'Toyota Hilux · Estimated value $40,000 · Owing $15,000', 'Vehicle 2': 'Mazda 3 · Estimated value $18,000 · No loan' });
+    expect(rows('Liabilities')).toEqual({ 'Car Loan': 'Linked to Toyota Hilux · Balance $15,000' });
+    expect(rows('Superannuation, insurance, wages account and vehicle').Vehicle).toBe('Toyota Hilux · Estimated value $40,000 · Owing $15,000; Mazda 3 · Estimated value $18,000');
+    // Completed before these were asked: no Title, Gender, Residency or Postal address rows appear.
+    const old = JSON.stringify(factFindPack({ first_name: 'Sam', last_name: 'Taylor', addresses: [{ id: 'a', address: '1 King Street', living: 'rent', from: '2023-12', to: '' }] }, options));
+    for (const word of ['Title', 'Gender', 'Residency', 'Postal address', 'Middle name']) expect(old).not.toContain(word);
+  });
 });

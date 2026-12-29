@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { BUSINESS_STRUCTURES, JOB_TYPES, LIVING, MARITAL, labelOf, monthLabel, runsBusiness, type FactFindAnswers } from '../../../supabase/functions/_shared/factFindAnswers';
+import { BUSINESS_STRUCTURES, GENDERS, JOB_TYPES, LIVING, MARITAL, RESIDENCY, TITLES, labelOf, monthLabel, runsBusiness, type FactFindAnswers } from '../../../supabase/functions/_shared/factFindAnswers';
 
 import { PositionStatement, money } from './FactFindLook';
 export { money };
@@ -19,15 +19,21 @@ const Item = ({ title, lines }: { title: string; lines: (string | false | null |
 export function FactFindSummary({ answers: a, onEdit, flag }: { answers: FactFindAnswers; onEdit?: (step: number) => void; /** Marker shown on the sections another applicant may enter (everything except assets). */ flag?: ReactNode }) {
   return <div className="space-y-5" data-testid="fact-find-summary">
     <Section title="About you" step={1} onEdit={onEdit} flag={flag}>
+      {/* Title, middle name, gender, residency and postal address show only when answered, so fact finds completed before they were asked read as before. */}
+      {!!labelOf(TITLES, a.title) && <Row label="Title" value={labelOf(TITLES, a.title)} />}
       <Row label="Full name" value={`${a.first_name ?? ''} ${a.last_name ?? ''}`.trim()} />
+      {!!a.middle_name?.trim() && <Row label="Middle name" value={a.middle_name.trim()} />}
       <Row label="Date of birth" value={date(a.dob)} />
       <Row label="Email" value={a.email} />
       <Row label="Mobile" value={a.phone} />
       <Row label="Marital status" value={labelOf(MARITAL, a.marital_status)} />
+      {!!labelOf(GENDERS, a.gender) && <Row label="Gender" value={labelOf(GENDERS, a.gender)} />}
+      {!!labelOf(RESIDENCY, a.residency) && <Row label="Residency status" value={labelOf(RESIDENCY, a.residency)} />}
     </Section>
     <Section title="Address history" step={2} onEdit={onEdit} flag={flag}>
       {(a.addresses ?? []).map((item, i) => <Item key={item.id} title={item.address} lines={[`${labelOf(LIVING, item.living)} · ${monthLabel(item.from)} – ${i === 0 ? 'now' : monthLabel(item.to)}`]} />)}
       {!a.addresses?.length && <p className="text-muted-foreground">No addresses added.</p>}
+      {(a.postal_same === 'yes' || a.postal_same === 'no') && <Row label="Postal address" value={a.postal_same === 'yes' ? 'Same as current address' : a.postal_address?.trim()} />}
     </Section>
     <Section title="Employment & income" step={3} onEdit={onEdit} flag={flag}>
       {(a.jobs ?? []).map((job, i) => <Item key={job.id} title={job.type === 'not_working' ? 'Not working' : [job.role, job.employer].filter(Boolean).join(' · ')} lines={[

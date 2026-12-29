@@ -8,6 +8,7 @@ const D = { position_declared: { super: 'none', insurance: 'none', wages: 'none'
 const complete: FactFindAnswers = {
   ...D,
   first_name: 'Sam', last_name: 'Taylor', dob: '1988-04-02', email: 'sam@example.com', phone: '0400 000 000', marital_status: 'married',
+  title: 'mr', gender: 'male', residency: 'citizen', postal_same: 'yes',
   addresses: [{ id: 'a', address: '1 King Street, Sydney NSW', living: 'rent', from: '2023-12', to: '' }],
   jobs: [{ id: 'j', type: 'full_time', employer: 'Acme', role: 'Analyst', abn: '', years_trading: null, from: '2020-01', to: '', base_income: 120000, other_income: null, employer_address: '1 Test Street, Carlton VIC 3053', employer_phone: '03 9000 0000' }],
   dependants: 0, dependant_ages: [], declaration: true, signature_name: 'Sam Taylor',
@@ -88,7 +89,7 @@ describe('fact find co-applicants', () => {
     expect(dealProgress([{ revision: 0 }, { revision: 0 }]).status).toBe('not_started');
   });
   it('never lets a partner enter assets, the declaration or a signature for someone else', () => {
-    expect(partnerFields({ ...complete, savings: 5000, properties: [], joint: 'enter' })).toEqual({ first_name: 'Sam', last_name: 'Taylor', dob: '1988-04-02', email: 'sam@example.com', phone: '0400 000 000', marital_status: 'married', addresses: complete.addresses, jobs: complete.jobs, dependants: 0, dependant_ages: [] });
+    expect(partnerFields({ ...complete, savings: 5000, properties: [], joint: 'enter' })).toEqual({ first_name: 'Sam', last_name: 'Taylor', dob: '1988-04-02', email: 'sam@example.com', phone: '0400 000 000', marital_status: 'married', title: 'mr', gender: 'male', residency: 'citizen', postal_same: 'yes', addresses: complete.addresses, jobs: complete.jobs, dependants: 0, dependant_ages: [] });
   });
   it('adds each applicant’s own items once for the combined position', () => {
     expect(combinedTotals([{ savings: 10000, properties: [{ id: 'p', address: 'x', value: 900000, loan: 400000 }] }, { super_balance: 50000, liabilities: [{ id: 'l', type: 'car_loan', lender: '', balance: 20000, limit: null, repayment: 500 }] }])).toEqual({ assets: 960000, liabilities: 420000, net: 540000, repayments: 500 });
@@ -132,9 +133,9 @@ describe('loans held against assets', () => {
   it('ignores loan details once the client says there is no loan', () => {
     expect(positionTotals({ vehicles: [{ id: 'v', description: 'Car', value: 30000, has_loan: 'no', loan: 15000, loan_repayment: 600 }] })).toEqual({ assets: 30000, liabilities: 0, net: 30000, repayments: 0 });
   });
-  it('asks whether each property and vehicle has a loan, and for the balance when it does', () => {
+  it('asks whether each property has a loan, and never asks a loan question about a vehicle', () => {
     expect(stepIssues(5, { ...D, properties: [{ id: 'p', address: '12 Smith Street', value: 900000, loan: null }], vehicles: [{ id: 'v', description: 'Car', value: 30000, has_loan: 'yes' }] }, today))
-      .toEqual([{ field: 'property-has-loan-p', text: 'Tell us whether there’s a loan on property 1.' }, { field: 'vehicle-loan-v', text: 'Enter the estimated loan balance for vehicle 1.' }]);
+      .toEqual([{ field: 'property-has-loan-p', text: 'Tell us whether there’s a loan on property 1.' }]);
     expect(stepIssues(5, { ...D, ...answers, vehicles: [{ id: 'v', description: 'Car', value: 30000, has_loan: 'no' }] }, today)).toEqual([]);
   });
   it('keeps counting a property loan saved before the question existed', () => {
@@ -191,7 +192,7 @@ describe('assets and liabilities by type', () => {
   });
   it('needs a value for each selected asset', () => {
     expect(stepIssues(5, { ...D, accounts: [{ id: 'a', institution: '', balance: null }], asset_types: ['super', 'contents'], shares: [{ id: 's', description: '', value: null }] }, today).map(issue => issue.field))
-      .toEqual(['account-balance-a', 'super-balance', 'share-value-s', 'home-contents']);
+      .toEqual(['account-balance-a', 'super-fund', 'super-balance', 'share-value-s', 'home-contents']);
   });
   it('reads a savings total saved before accounts existed as one account, and never counts both', () => {
     expect(bankAccounts({ savings: 40000 })).toEqual([{ id: 'savings', institution: '', balance: 40000 }]);
@@ -285,6 +286,41 @@ describe('four mandatory position categories (29 Dec 2026)', () => {
     expect(lines.find(line => line.key === 'insurance')?.text).not.toContain('NRMA');
     expect(lines.find(line => line.key === 'insurance')?.text).not.toContain('1,800');
     expect(requiredLines({ ...items, insurances: [{ id: 'old', insurer: 'NRMA', insured: null, premium: 1800 }] }, money).find(line => line.key === 'insurance')?.text).toBe('Added');
+  });
+  it('keeps each of the four to its basic fields: fund name and balance, bank and balance, make and model with value and optional amount owing', () => {
+    // Superannuation: fund name + balance.
+    expect(stepIssues(5, { ...items, super_fund: '' }, today)).toEqual([{ field: 'super-fund', text: 'Enter your super fund’s name (type “Not sure” if you don’t know it).' }]);
+    // Wages account: bank or institution + balance.
+    expect(stepIssues(5, { ...items, accounts: [{ id: 'a', institution: '', balance: 4000, wages: true }] }, today)).toEqual([{ field: 'account-institution-a', text: 'Enter the bank or institution for your wages account (bank account 1).' }]);
+    expect(stepIssues(5, { ...items, accounts: [{ id: 'a', institution: 'CBA', balance: 4000, wages: true }, { id: 'b', institution: '', balance: 10 }] }, today)).toEqual([]);
+    // Vehicle: one description + estimated value; amount owing is optional, and blank or zero is no loan and no liability.
+    const car = { id: 'v', description: 'Toyota Hilux', value: 40000 };
+    expect(stepIssues(5, { ...items, vehicles: [car] }, today)).toEqual([]);
+    expect(stepIssues(5, { ...items, vehicles: [{ ...car, description: '' }] }, today)).toEqual([{ field: 'vehicle-description-v', text: 'Enter the make and model and estimated value for vehicle 1, or remove it.' }]);
+    expect(positionTotals({ vehicles: [car] })).toMatchObject({ assets: 40000, liabilities: 0 });
+    expect(positionTotals({ vehicles: [{ ...car, loan: 0, has_loan: 'yes' }] })).toMatchObject({ assets: 40000, liabilities: 0 });
+    expect(assetLoans({ vehicles: [{ ...car, loan: null, has_loan: 'yes' }] })).toEqual([]);
+    // An amount owing is one liability, linked to the vehicle and counted once.
+    const owing = { vehicles: [{ ...car, loan: 15000, has_loan: 'yes' }] };
+    expect(assetLoans(owing)).toEqual([{ id: 'vehicle-v', asset: 'vehicle', kind: 'Car Loan', linkedTo: 'Toyota Hilux', lender: '', balance: 15000, repayment: null }]);
+    expect(positionTotals(owing)).toEqual({ assets: 40000, liabilities: 15000, net: 25000, repayments: 0 });
+    expect(requiredLines({ ...items, ...owing }, money).find(line => line.key === 'vehicle')?.text).toBe('Toyota Hilux · Estimated value $40,000 · Owing $15,000');
+    // A vehicle saved the older way keeps its year in the description and its loan in the totals.
+    const old = { vehicles: [{ id: 'o', description: '2021 Toyota Hilux', value: 40000, has_loan: 'yes', loan: 15000, loan_repayment: 600, loan_lender: 'Toyota Finance' }] };
+    expect(stepIssues(5, { ...items, ...old }, today)).toEqual([]);
+    expect(requiredLines({ ...items, ...old }, money).find(line => line.key === 'vehicle')?.text).toBe('2021 Toyota Hilux · Estimated value $40,000 · Owing $15,000');
+    expect(positionTotals(old)).toEqual({ assets: 40000, liabilities: 15000, net: 25000, repayments: 600 });
+  });
+  it('asks title, gender, residency and postal address, and only of pages that can answer them (29 Dec 2026)', () => {
+    const { title: _t, gender: _g, residency: _r, postal_same: _p, ...before } = complete;
+    expect(stepIssues(1, before, today).map(issue => issue.field)).toEqual(['title', 'gender', 'residency']);
+    expect(stepIssues(2, before, today)).toEqual([{ field: 'postal_same', text: 'Tell us whether your postal address is the same as your current address.' }]);
+    expect(stepIssues(2, { ...complete, postal_same: 'no' }, today)).toEqual([{ field: 'postal_address', text: 'Enter your postal address.' }]);
+    expect(stepIssues(2, { ...complete, postal_same: 'no', postal_address: 'PO Box 12, Parramatta NSW 2150' }, today)).toEqual([]);
+    expect(stepIssues(1, { ...complete, middle_name: '' }, today)).toEqual([]); // a middle name is optional
+    // A page loaded before these were asked cannot answer them, so the server does not hold it to them.
+    expect(firstIncompleteStep({ ...before, asset_types: ['super'], super_balance: 1, position_declared: { insurance: 'none', wages: 'none', vehicle: 'none' } }, today, { skipBasic: true })).toBeNull();
+    expect(firstIncompleteStep(before, today, { skipRequired: true })).toBeNull();
   });
   it('one applicant’s answers never satisfy another’s: each is checked on their own answers only', () => {
     const main = items; const partner: FactFindAnswers = {};

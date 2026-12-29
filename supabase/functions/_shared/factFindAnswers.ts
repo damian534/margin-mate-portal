@@ -22,6 +22,7 @@ type AssetLoan = { has_loan?: string; loan_repayment?: number | null; loan_lende
 export type FactFindProperty = { id: string; address: string; value: number | null; loan: number | null; rented?: string } & AssetLoan;
 /** True when any property is declared as rented out. */
 export const hasRentalIncome = (a: { properties?: { rented?: string }[] } | null | undefined) => (a?.properties ?? []).some(p => p.rented === 'yes');
+/** `description` is the make and model in one line; `loan` is the amount owing (blank or zero = no loan). The repayment and lender in AssetLoan are readable only for vehicles saved before 29 Dec 2026. */
 export type FactFindVehicle = { id: string; description: string; value: number | null; loan?: number | null } & AssetLoan;
 /** `wages`: true on the account their wages or income are paid into. It is an ordinary bank account, so it is counted once. */
 export type FactFindAccount = { id: string; institution: string; balance: number | null; wages?: boolean };
@@ -33,6 +34,10 @@ export type FactFindLiability = { id: string; type: string; lender: string; bala
 export type FactFindAnswers = {
   privacy?: boolean; credit?: boolean; typed_name?: string;
   first_name?: string; last_name?: string; dob?: string; email?: string; phone?: string; marital_status?: string;
+  /** Asked since 29 Dec 2026, because MyCRM needs them: title, middle name (optional), gender and residency status. */
+  title?: string; middle_name?: string; gender?: string; residency?: string;
+  /** 'yes' when post goes to the current address; otherwise `postal_address` holds where it goes. */
+  postal_same?: string; postal_address?: string;
   addresses?: FactFindAddress[];
   jobs?: FactFindJob[];
   dependants?: number | null; dependant_ages?: (number | null)[];
@@ -42,7 +47,7 @@ export type FactFindAnswers = {
   accounts?: FactFindAccount[]; shares?: FactFindValued[]; home_contents?: number | null; other_assets?: FactFindValued[];
   /** Asset bubbles the client tapped that hold a single figure ('super', 'contents'); list types are selected by having an entry. */
   asset_types?: string[];
-  /** Optional name of the super fund beside `super_balance`. */
+  /** Name of the super fund beside `super_balance`; asked of everyone who lists super since 29 Dec 2026. */
   super_fund?: string;
   insurances?: FactFindInsurance[];
   /** What this applicant explicitly declared for a mandatory category they added nothing to: 'none' (they don't have one) or 'shared' (a co-applicant already listed it). */
@@ -62,6 +67,9 @@ export const HISTORY_MONTHS = 36;
 export const DECLARATION = 'I declare that the information I have provided in this fact find is true and correct to the best of my knowledge, and I understand my broker will rely on it.';
 
 export const MARITAL = [['single', 'Single'], ['married', 'Married'], ['de_facto', 'De facto'], ['separated', 'Separated'], ['divorced', 'Divorced'], ['widowed', 'Widowed']] as const;
+export const TITLES = [['mr', 'Mr'], ['mrs', 'Mrs'], ['ms', 'Ms'], ['miss', 'Miss'], ['dr', 'Dr'], ['other', 'Other']] as const;
+export const GENDERS = [['male', 'Male'], ['female', 'Female'], ['other', 'Other'], ['unsaid', 'Prefer not to say']] as const;
+export const RESIDENCY = [['citizen', 'Australian citizen'], ['permanent', 'Permanent resident'], ['nz', 'New Zealand citizen'], ['visa', 'Temporary visa'], ['other', 'Other']] as const;
 export const LIVING = [['own', 'Own'], ['rent', 'Rent'], ['board', 'Board']] as const;
 export const JOB_TYPES = [['full_time', 'Full-time'], ['part_time', 'Part-time'], ['casual', 'Casual'], ['contract', 'Contract'], ['self_employed', 'Self-employed'], ['not_working', 'Not working']] as const;
 export const BUSINESS_STRUCTURES = [['sole_trader', 'Sole trader'], ['company_trust', 'Company or trust']] as const;
@@ -125,7 +133,7 @@ export function requiredLines(a: FactFindAnswers, money: (value?: number | null)
     const text = key === 'super' ? join([a.super_fund, (a.super_balance ?? null) !== null && money(a.super_balance)])
       : key === 'insurance' ? (a.insurances ?? []).map(x => (x.insured ?? null) !== null ? `Estimated value ${money(x.insured)}` : 'Added').join('; ')
       : key === 'wages' ? bankAccounts(a).filter(x => x.wages).map(x => join([x.institution || 'Bank account', x.balance !== null && money(x.balance)])).join('; ')
-      : (a.vehicles ?? []).map(v => v.description?.trim() || 'Vehicle').join('; ');
+      : (a.vehicles ?? []).map(v => join([v.description?.trim() || 'Vehicle', (v.value ?? null) !== null && `Estimated value ${money(v.value)}`, vehicleOwing(v) !== null && `Owing ${money(vehicleOwing(v))}`])).join('; ');
     return [{ key, label, declared: false, text: text || 'Added' }];
   });
 }
@@ -136,7 +144,7 @@ export function bankAccounts(a: Pick<FactFindAnswers, 'accounts' | 'savings'>): 
 export const JOINT = [['none', 'No, just me'], ['link', 'Send them their own link'], ['enter', 'I’ll enter their details for them']] as const;
 export const PARTNER_FLAG = 'Entered by partner — must personally review and submit';
 /** The only answers one applicant may enter on behalf of another. Assets, the declaration and the signature are never included. */
-export const PARTNER_FIELDS = ['first_name', 'last_name', 'dob', 'email', 'phone', 'marital_status', 'addresses', 'jobs', 'dependants', 'dependant_ages'] as const;
+export const PARTNER_FIELDS = ['first_name', 'last_name', 'dob', 'email', 'phone', 'marital_status', 'title', 'middle_name', 'gender', 'residency', 'postal_same', 'postal_address', 'addresses', 'jobs', 'dependants', 'dependant_ages'] as const;
 export function partnerFields(a: FactFindAnswers): FactFindAnswers {
   const out: Record<string, unknown> = {};
   for (const key of PARTNER_FIELDS) if (a[key] !== undefined) out[key] = a[key];
@@ -183,6 +191,8 @@ export function loanAnswer(asset: { has_loan?: string; loan?: number | null }): 
   if (asset.has_loan === 'yes' || asset.has_loan === 'no') return asset.has_loan;
   return (asset.loan ?? 0) > 0 ? 'yes' : '';
 }
+/** What is owing on a vehicle: only an amount above zero is a loan, so a blank or zero answer never becomes a liability. */
+export const vehicleOwing = (v: { has_loan?: string; loan?: number | null }): number | null => loanAnswer(v) === 'yes' && (v.loan ?? 0) > 0 ? v.loan! : null;
 export type LinkedLoan = { id: string; asset: 'property' | 'vehicle'; kind: string; linkedTo: string; lender: string; balance: number | null; repayment: number | null };
 /** The loans entered against properties and vehicles, as liabilities linked to their asset. Each exists once, on its asset. */
 export function assetLoans(a: FactFindAnswers): LinkedLoan[] {
@@ -190,7 +200,7 @@ export function assetLoans(a: FactFindAnswers): LinkedLoan[] {
     loanAnswer(x) === 'yes' ? [{ id: `${asset}-${x.id}`, asset, kind, linkedTo: name.trim() || fallback, lender: (x.loan_lender ?? '').trim(), balance: x.loan ?? null, repayment: x.loan_repayment ?? null }] : [];
   return [
     ...(a.properties ?? []).flatMap((p, i) => row('property', 'Mortgage', `Property ${i + 1}`, p, p.address ?? '')),
-    ...(a.vehicles ?? []).flatMap((v, i) => row('vehicle', 'Car Loan', `Vehicle ${i + 1}`, v, v.description ?? '')),
+    ...(a.vehicles ?? []).flatMap((v, i) => vehicleOwing(v) !== null ? row('vehicle', 'Car Loan', `Vehicle ${i + 1}`, v, v.description ?? '') : []),
   ];
 }
 export function positionTotals(a: FactFindAnswers) {
@@ -228,11 +238,14 @@ export const jointProblems = (a: FactFindAnswers) => JOINT.some(option => option
 
 /** `signature`: also require the declaration tick and typed name the earlier version ended with. */
 /** `name`: the applicant's first name, added to the mandatory-category messages when there are co-applicants. `skipRequired`: a page loaded before the four mandatory categories existed. */
-type Who = { primary?: boolean; signature?: boolean; name?: string; skipRequired?: boolean };
+/** `skipBasic`: a page loaded before the 29 Dec 2026 additions (title, gender, residency, postal address, super fund name, wages bank), which it cannot answer. */
+type Who = { primary?: boolean; signature?: boolean; name?: string; skipRequired?: boolean; skipBasic?: boolean };
 /** What is still missing on a saved step, each with the control it belongs to (empty = complete). */
 export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday(), who: Who = {}): FactFindIssue[] {
   const out: FactFindIssue[] = []; const add = (field: string, text: string) => { out.push({ field, text }); };
+  const basic = !who.skipRequired && !who.skipBasic;
   if (step === 1) {
+    if (basic && !labelOf(TITLES, a.title)) add('title', 'Choose your title.');
     if (!filled(a.first_name) || !filled(a.last_name)) add(filled(a.first_name) ? 'last_name' : 'first_name', 'Enter your first and last name.');
     const dob = /^\d{4}-\d{2}-\d{2}$/.test(a.dob ?? '') ? a.dob! : '';
     const age = dob ? Number(today.slice(0, 4)) - Number(dob.slice(0, 4)) - (today.slice(5) < dob.slice(5) ? 1 : 0) : -1;
@@ -241,6 +254,8 @@ export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a.email ?? '')) add('email', 'Enter a valid email address.');
     if ((a.phone ?? '').replace(/\D/g, '').length < 8) add('phone', 'Enter your mobile number.');
     if (!labelOf(MARITAL, a.marital_status)) add('marital_status', 'Choose your marital status.');
+    if (basic && !labelOf(GENDERS, a.gender)) add('gender', 'Choose your gender (or “Prefer not to say”).');
+    if (basic && !labelOf(RESIDENCY, a.residency)) add('residency', 'Choose your residency status.');
     if (who.primary) jointProblems(a).forEach(text => add('joint', text));
   }
   if (step === 2) {
@@ -251,6 +266,8 @@ export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday
       if (!filled(item.address, 5)) add(`address-${item.id}`, `Enter the full address for ${name}.`);
       if (!labelOf(LIVING, item.living)) add(`living-${item.id}`, `Choose own, rent or board for ${name}.`);
     });
+    if (basic && a.postal_same !== 'yes' && a.postal_same !== 'no') add('postal_same', 'Tell us whether your postal address is the same as your current address.');
+    else if (basic && a.postal_same === 'no' && !filled(a.postal_address, 5)) add('postal_address', 'Enter your postal address.');
     out.push(...periodIssues('address', 'address', list, today));
   }
   if (step === 3) {
@@ -285,16 +302,20 @@ export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday
   }
   if (step === 5) {
     (a.properties ?? []).forEach((p, i) => { if (!filled(p.address, 5) || p.value === null) add(filled(p.address, 5) ? `property-value-${p.id}` : `property-address-${p.id}`, `Enter the address and value for property ${i + 1}, or remove it.`); });
-    (a.vehicles ?? []).forEach((v, i) => { if (!filled(v.description) || v.value === null) add(filled(v.description) ? `vehicle-value-${v.id}` : `vehicle-description-${v.id}`, `Enter the description and value for vehicle ${i + 1}, or remove it.`); });
-    const loanIssues = (kind: 'property' | 'vehicle', x: { id: string; has_loan?: string; loan?: number | null }, n: number) => {
+    (a.vehicles ?? []).forEach((v, i) => { if (!filled(v.description) || v.value === null) add(filled(v.description) ? `vehicle-value-${v.id}` : `vehicle-description-${v.id}`, `Enter the make and model and estimated value for vehicle ${i + 1}, or remove it.`); });
+    const loanIssues = (kind: 'property', x: { id: string; has_loan?: string; loan?: number | null }, n: number) => {
       const answer = loanAnswer(x);
       if (!answer) add(`${kind}-has-loan-${x.id}`, `Tell us whether there’s a loan on ${kind} ${n}.`);
       else if (answer === 'yes' && (x.loan ?? null) === null) add(`${kind}-loan-${x.id}`, `Enter the estimated loan balance for ${kind} ${n}.`);
     };
     (a.properties ?? []).forEach((p, i) => loanIssues('property', p, i + 1));
-    (a.vehicles ?? []).forEach((v, i) => loanIssues('vehicle', v, i + 1));
+    // A vehicle only has an optional amount owing: blank or zero means no loan, so there is nothing to ask.
     const picked = a.asset_types ?? [];
-    bankAccounts(a).forEach((x, i) => { if (x.balance === null) add(`account-balance-${x.id}`, `Enter the balance for bank account ${i + 1}, or remove it.`); });
+    bankAccounts(a).forEach((x, i) => {
+      if (basic && x.wages === true && !filled(x.institution)) add(`account-institution-${x.id}`, `Enter the bank or institution for your wages account (bank account ${i + 1}).`);
+      if (x.balance === null) add(`account-balance-${x.id}`, `Enter the balance for bank account ${i + 1}, or remove it.`);
+    });
+    if (basic && (picked.includes('super') || (a.super_balance ?? null) !== null) && !filled(a.super_fund)) add('super-fund', 'Enter your super fund’s name (type “Not sure” if you don’t know it).');
     if (picked.includes('super') && (a.super_balance ?? null) === null) add('super-balance', 'Enter your super balance, or untick Superannuation.');
     (a.shares ?? []).forEach((x, i) => { if (x.value === null) add(`share-value-${x.id}`, `Enter the value of shares / investments ${i + 1}, or remove it.`); });
     if (picked.includes('contents') && (a.home_contents ?? null) === null) add('home-contents', 'Enter the value of your home contents, or untick Home contents.');
