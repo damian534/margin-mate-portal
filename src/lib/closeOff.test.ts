@@ -40,7 +40,7 @@ describe('manual close-off: preview', () => {
     expect(result).toEqual({ ok: true, preview: expect.objectContaining({ name: 'Dana Dummy', to: 'dana.dummy@example.com', subject: 'Your File Has Been Closed', stageLabel: 'Pending Documents', links: 2, portalLinks: 1, from: 'Damian Medici <damian@margin.com.au>', replyTo: 'damian@margin.com.au' }) });
     expect(deps.sender).toHaveBeenCalledWith('broker-1');
     const body = (result as any).preview.body as string;
-    expect(body.startsWith('Hi Dana,')).toBe(true); expect(body).toContain("As I haven't heard back and the deadline has now passed, your file has been closed."); expect(body).toContain('Email sent on behalf of Damian Medici'); expect(body).not.toContain('{{');
+    expect(body.startsWith('Hi Dana,')).toBe(true); expect(body).toContain("As I haven't heard back and the deadline has now passed, your file has been closed."); expect(body.endsWith('Thank you\n\nKind regards,\nThe Margin Finance team')).toBe(true); expect(body).not.toContain('Corina'); expect(body).not.toContain('{{');
     expect(deps.send).not.toHaveBeenCalled(); untouched();
   });
   it('uses the brokerage’s saved wording when there is one', async () => {

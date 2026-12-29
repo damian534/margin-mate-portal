@@ -44,6 +44,8 @@ export const WARNING_KEY = 'close_off_warning'; export const FINAL_KEY = 'close_
 export interface ReminderDefault { key: string; group: ReminderGroup; /** Position inside its group. */ sort: number; name: string; trigger: ReminderTrigger; days: number; /** Only the close-off warning: days from sending to the close date it names. */ graceDays?: number; subject: string; body: string }
 const body = (...paragraphs: string[]) => ['Hi {{first_name}},', ...paragraphs, 'Kind regards,\n{{broker_name}}\nMargin Finance'].join('\n\n');
 const CORINA = 'Kind regards,\nCorina Spiteri\nExecutive Assistant\nEmail sent on behalf of {{broker_name}}\nMargin Finance';
+/** The Day 12 “file closed” email only: it goes out as the broker, so it is signed by the team. */
+const MARGIN_TEAM = 'Kind regards,\nThe Margin Finance team';
 const REACHED_OUT = "I've reached out via phone and email a few times to check in on your progress with providing us with the information required to assist you with your finance application.";
 /** The warning's first paragraph before 18 Dec 2026, kept so a saved row with the old wording can be recognised. */
 export const OLD_REACHED_OUT = "I've reached out via phone and email a few times to check in on your progress with providing us with the documentation required to assist you with your finance application.";
@@ -67,7 +69,7 @@ export const DEFAULT_REMINDERS: ReminderDefault[] = [
   { key: WARNING_KEY, group: 'close_off', sort: 1, name: 'Day 10 — close-off warning', trigger: 'close_off_warning', days: 10, graceDays: 2, subject: "We Haven't Heard From You",
     body: ['Hi {{first_name}},', REACHED_OUT, `Your fact find has not been finished yet. Please complete and submit it by ${CLOSE_DATE_TOKEN}. If it is not finished by then, I will be closing off your file.`, LINK_TOKEN, 'If you need more time or would like a hand with it, please let me know before then.', 'Thank you', CORINA].join('\n\n') },
   { key: FINAL_KEY, group: 'close_off', sort: 2, name: 'Day 12 — file closed', trigger: 'close_off_final', days: 2, subject: 'Your File Has Been Closed',
-    body: ['Hi {{first_name}},', REACHED_OUT, "As I haven't heard back and the deadline has now passed, your file has been closed.", REOPEN, 'Thank you', CORINA].join('\n\n') },
+    body: ['Hi {{first_name}},', REACHED_OUT, "As I haven't heard back and the deadline has now passed, your file has been closed.", REOPEN, 'Thank you', MARGIN_TEAM].join('\n\n') },
 ];
 export const defaultFor = (key: string) => DEFAULT_REMINDERS.find(d => d.key === key) ?? null;
 export const groupOf = (key: string): ReminderGroup => defaultFor(key)?.group ?? 'fact_find';

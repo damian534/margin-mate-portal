@@ -66,10 +66,7 @@ If you'd like to continue, please let me know, and I'll gladly reopen it and ass
 Thank you
 
 Kind regards,
-Corina Spiteri
-Executive Assistant
-Email sent on behalf of {{broker_name}}
-Margin Finance$w$ WHERE reminder_key = 'close_off_final' AND body = $w$Hi {{first_name}},
+The Margin Finance team$w$ WHERE reminder_key = 'close_off_final' AND body = $w$Hi {{first_name}},
 
 I've reached out via phone and email a few times to check in on your progress with providing us with the documentation required to assist you with your finance application.
 
@@ -80,10 +77,7 @@ If you'd like to continue, please let me know, and I'll gladly reopen it and ass
 Thank you
 
 Kind regards,
-Corina Spiteri
-Executive Assistant
-Email sent on behalf of {{broker_name}}
-Margin Finance$w$;
+The Margin Finance team$w$;
 UPDATE public.fact_find_reminders SET name = $w$Day 7 — not started$w$ WHERE reminder_key = 'day10_not_started' AND name = $w$Day 10 — not started$w$ AND delay_days = 10;
 UPDATE public.fact_find_reminders SET delay_days = 7 WHERE reminder_key = 'day10_not_started' AND delay_days = 10 AND name = $w$Day 7 — not started$w$;
 UPDATE public.fact_find_reminders SET delay_days = 10 WHERE reminder_key = 'close_off_warning' AND delay_days = 14;
