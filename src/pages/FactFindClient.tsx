@@ -22,7 +22,7 @@ const PRIMARY_KEY = 'fact-find-preview'; const PARTNER_KEY = 'fact-find-preview-
 const read = (key: string) => { try { return JSON.parse(sessionStorage.getItem(key) ?? 'null'); } catch { return null; } };
 const merge = (key: string, patch: Record<string, unknown>) => sessionStorage.setItem(key, JSON.stringify({ ...(read(key) ?? {}), ...patch }));
 const fullName = (a?: FactFindAnswers) => `${a?.first_name ?? ''} ${a?.last_name ?? ''}`.trim();
-const position = (name: string, a: FactFindAnswers = {}) => ({ name, properties: a.properties ?? [], super_balance: a.super_balance ?? null, savings: a.savings ?? null, vehicles: a.vehicles ?? [], liabilities: a.liabilities ?? [], accounts: a.accounts, shares: a.shares ?? [], home_contents: a.home_contents ?? null, other_assets: a.other_assets ?? [] });
+const position = (name: string, a: FactFindAnswers = {}) => ({ name, properties: a.properties ?? [], super_balance: a.super_balance ?? null, savings: a.savings ?? null, vehicles: a.vehicles ?? [], liabilities: a.liabilities ?? [], accounts: a.accounts, insurances: a.insurances ?? [], shares: a.shares ?? [], home_contents: a.home_contents ?? null, other_assets: a.other_assets ?? [] });
 const NO_TEAM: FactFindTeam = { primary: true, team: [], shared: [], partner: null, entered_by: null };
 function demoTeam(asPartner: boolean): FactFindTeam {
   const main = read(PRIMARY_KEY); const co = read(PARTNER_KEY); const mainName = fullName(main?.answers) || 'Main applicant';
@@ -146,13 +146,15 @@ export default function FactFindClient() {
     setSaved(false); if (partnerTimer.current) clearTimeout(partnerTimer.current);
     partnerTimer.current = setTimeout(() => { partnerTimer.current = undefined; void savePartner(); }, 500);
   };
+  // With co-applicants, the messages about the four mandatory position categories say whose answer is missing.
+  const who = () => ({ primary: team.primary, name: team.team.length > 1 ? (latest.current.answers.first_name?.trim() || team.team.find(member => member.self)?.name.trim().split(' ')[0] || undefined) : undefined });
   const screens = screensFor(team, answers); const index = Math.max(0, screens.indexOf(screen));
   const problemsFor = (name: string): Problem[] => {
     const current = latest.current.answers;
     if (name === 'privacy') return consented ? [] : consentProblems(current);
     if (name === 'joint') return [...jointProblems(current).map(text => ({ field: 'joint', text })), ...(current.joint && current.joint !== 'none' && !partnerRef.current ? [{ field: 'co-name', text: 'Add their details and create their link.' }] : [])];
     if (name.startsWith('p_')) return []; // a partner's details are checked when that person reviews them
-    return stepIssues(SCREEN_STEP[name], current, today);
+    return stepIssues(SCREEN_STEP[name], current, today, who());
   };
   /** Says what is missing, outlines those controls and brings the first one into view, clear of the footer. */
   const reveal = (list: Problem[]) => {
@@ -201,8 +203,9 @@ export default function FactFindClient() {
   const partnerLink = async () => demo ? `${window.location.origin}/fact-find/preview-partner` : `${window.location.origin}/fact-find/${(await factFindCall({ action: 'partner_link', token })).link}`;
   const submit = async () => {
     // Each person submits only their own answers; a co-applicant's fact find is submitted from their own link.
-    const current = latest.current.answers; const incomplete = firstIncompleteStep(current, today, { primary: team.primary });
-    if (incomplete !== null) { reveal(incomplete === LAST_STEP ? stepIssues(LAST_STEP, current, today) : [{ text: `“${STEP_TITLES[incomplete]}” still needs some details. Tap Edit on that section.` }]); return; }
+    const current = latest.current.answers; const incomplete = firstIncompleteStep(current, today, who());
+    // The message names exactly what is missing (for the position step: which of the four categories), not only the section.
+    if (incomplete !== null) { reveal(incomplete === LAST_STEP ? stepIssues(LAST_STEP, current, today) : stepIssues(incomplete, current, today, who()).map(issue => ({ text: `“${STEP_TITLES[incomplete]}” still needs an answer — tap Edit on that section. ${issue.text}` }))); return; }
     setBusy(true); setProblems([]); if (timer.current) { clearTimeout(timer.current); timer.current = undefined; }
     try {
       await save();
@@ -210,7 +213,7 @@ export default function FactFindClient() {
         const result = { name: null, at: new Date().toISOString() };
         merge(KEY, { signed: result }); applyTeam(demoTeam(asPartner)); setSigned(result);
       } else {
-        const data = await factFindCall({ action: 'submit', token, revision: revision.current, answers: latest.current.answers });
+        const data = await factFindCall({ action: 'submit', token, revision: revision.current, answers: latest.current.answers, position_required: true });
         if (data.team) setTeam(current => ({ ...current, team: data.team })); setDocs(data.documents ?? EMPTY_DOCS); setSigned(data.signed);
       }
       setSaved(true); window.scrollTo({ top: 0 });
@@ -262,7 +265,7 @@ export default function FactFindClient() {
         : screen === 'p_address' ? <AddressStep {...partnerProps} />
         : screen === 'p_employment' ? <EmploymentStep {...partnerProps} />
         : screen === 'p_dependants' ? <DependantsStep {...partnerProps} />
-        : screen === 'position' ? <><SharedPosition shared={team.shared} own={answers} /><PositionStep {...stepProps} /></>
+        : screen === 'position' ? <><SharedPosition shared={team.shared} own={answers} /><PositionStep {...stepProps} shared={team.shared} /></>
         : <><ReviewStep {...stepProps} onEdit={edit} flag={reviewFlag} />
           {team.primary && team.partner && !team.partner.signed && <div className="rounded-xl border border-border bg-card p-4 space-y-2 text-sm" data-testid="partner-pending"><p className="font-medium">{team.partner.name} — {team.partner.mode === 'enter' ? 'awaiting partner review' : 'submits separately'}</p><p className="text-muted-foreground">You’re submitting your own answers only. {partnerFirst} must open their own link, {team.partner.mode === 'enter' ? 'review what you entered, ' : ''}and submit it personally before your application counts as complete.</p></div>}
           <TeamStatus team={team.team} /></>}
@@ -270,7 +273,7 @@ export default function FactFindClient() {
     </section>
     <footer className="fixed bottom-0 inset-x-0 bg-card border-t border-border"><div className="max-w-xl mx-auto px-6 pt-4 pb-[max(20px,env(safe-area-inset-bottom))]">
       {/* What is missing sits directly above the button, so it can never be hidden behind this footer. */}
-      {problems.length > 0 && <p role="alert" data-testid="missing" className="mb-3 text-sm font-medium text-destructive">{problems[0].text}{more > 0 ? ` (and ${more} more — highlighted in red)` : ''}</p>}
+      {problems.length > 0 && <p role="alert" data-testid="missing" className="mb-3 text-sm font-medium text-destructive">{problems[0].text}{more > 0 ? ` (and ${more} more${screen === 'review' ? '' : ' — highlighted in red'})` : ''}</p>}
       {saveError && <div role="alert" className="mb-3 flex items-center justify-between gap-3 text-sm text-destructive"><p>{saveError}</p><Button variant="outline" size="sm" className="h-11 shrink-0" disabled={busy} onClick={() => void (screen.startsWith('p_') ? savePartner() : save())}>Try again</Button></div>}
       {screen === 'review'
         ? <Button className="w-full h-14 text-base gap-2" disabled={busy} data-testid="submit-fact-find" onClick={() => void submit()}>{busy ? <Loader2 className="w-5 h-5 animate-spin"/> : <><Send className="w-4 h-4"/>Submit fact find</>}</Button>

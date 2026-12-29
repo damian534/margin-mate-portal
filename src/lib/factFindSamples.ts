@@ -6,6 +6,8 @@ import type { FactFindApplicantRow, FactFindRow } from './factFindBroker';
 const iso = (now: number, daysAgo: number) => new Date(now - daysAgo * 86_400_000).toISOString();
 const ANSWERS = { jobs: [{ id: 'sample-job', type: 'full_time', employer: 'Sample Employer Pty Ltd', role: 'Sample role' }] } as never;
 
+/** Frankie answered the four mandatory position categories with a mix of items and declarations; Gia completed before they were asked. */
+const POSITION_ANSWERS = { jobs: [{ id: 'sample-job', type: 'full_time', employer: 'Sample Employer Pty Ltd', role: 'Sample role' }], asset_types: ['super'], super_fund: 'Sample Super', super_balance: 85000, accounts: [{ id: 'sample-acc', institution: 'Sample Bank everyday', balance: 3200, wages: true }], position_declared: { insurance: 'none', vehicle: 'none' } } as never;
 function person(id: string, name: string, now: number, patch: Partial<FactFindApplicantRow> = {}): FactFindApplicantRow {
   return { id, name, display_order: 0, current_step: 0, revision: 1, answers: ANSWERS, updated_at: iso(now, 1), signed_at: null, signature_name: null, declaration_text: null, signature_ip: null, fact_find_consents: [], fact_find_links: [{ id: `${id}-link`, created_at: iso(now, 6), expires_at: iso(now, -24), revoked_at: null, sent_to: null }], document_requests: [], ...patch };
 }
@@ -33,7 +35,7 @@ export function sampleFactFinds(now = Date.now()): FactFindRow[] {
     { ...row('sample-6', names[5], now, person('sample-a6', names[5], now, { ...signed(names[5], now), signed_at: iso(now, 1), doc_mode: 'manual', document_requests: [{ id: 'sample-a6-doc-0', name: 'Passport photo page', fact_find_item: 'passport', status: 'uploaded', document_request_files: [{ id: 'sample-a6-file-0', file_name: 'passport.jpg', uploaded_at: iso(now, 1) }] }] }),
       { doc_purpose: 'buying', stage: 'fact_find_completed', stage_basis: 'documents_requested', stage_set_at: iso(now, 1), stage_history: [{ at: iso(now, 1), auto: true, reason: 'submitted', from: 'pending_fact_find', to: 'fact_find_completed' }] }),
       fact_find_applicants: [
-        person('sample-a6', names[5], now, { ...signed(names[5], now), signed_at: iso(now, 1), doc_mode: 'manual', document_requests: [{ id: 'sample-a6-doc-0', name: 'Passport photo page', fact_find_item: 'passport', status: 'uploaded', document_request_files: [{ id: 'sample-a6-file-0', file_name: 'passport.jpg', uploaded_at: iso(now, 1) }] }] }),
+        person('sample-a6', names[5], now, { ...signed(names[5], now), signed_at: iso(now, 1), doc_mode: 'manual', answers: POSITION_ANSWERS, document_requests: [{ id: 'sample-a6-doc-0', name: 'Passport photo page', fact_find_item: 'passport', status: 'uploaded', document_request_files: [{ id: 'sample-a6-file-0', file_name: 'passport.jpg', uploaded_at: iso(now, 1) }] }] }),
         person('sample-a7', names[6], now, { ...signed(names[6], now), signed_at: iso(now, 1), display_order: 1, doc_mode: 'manual', doc_id_type: 'licence', answers: { jobs: [{ id: 'sample-job-2', type: 'self_employed', structure: 'sole_trader', bas_registered: 'yes', employer: 'Sample Trading', role: 'Owner' }] } as never }),
       ] },
   ];

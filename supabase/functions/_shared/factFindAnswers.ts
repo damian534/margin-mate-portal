@@ -23,7 +23,10 @@ export type FactFindProperty = { id: string; address: string; value: number | nu
 /** True when any property is declared as rented out. */
 export const hasRentalIncome = (a: { properties?: { rented?: string }[] } | null | undefined) => (a?.properties ?? []).some(p => p.rented === 'yes');
 export type FactFindVehicle = { id: string; description: string; value: number | null; loan?: number | null } & AssetLoan;
-export type FactFindAccount = { id: string; institution: string; balance: number | null };
+/** `wages`: true on the account their wages or income are paid into. It is an ordinary bank account, so it is counted once. */
+export type FactFindAccount = { id: string; institution: string; balance: number | null; wages?: boolean };
+/** A home & contents insurance policy. It is not an asset, so it never enters the totals. */
+export type FactFindInsurance = { id: string; insurer: string; insured: number | null; premium: number | null };
 export type FactFindValued = { id: string; description: string; value: number | null };
 export type FactFindLiability = { id: string; type: string; lender: string; balance: number | null; limit: number | null; repayment: number | null };
 export type FactFindAnswers = {
@@ -38,6 +41,11 @@ export type FactFindAnswers = {
   accounts?: FactFindAccount[]; shares?: FactFindValued[]; home_contents?: number | null; other_assets?: FactFindValued[];
   /** Asset bubbles the client tapped that hold a single figure ('super', 'contents'); list types are selected by having an entry. */
   asset_types?: string[];
+  /** Optional name of the super fund beside `super_balance`. */
+  super_fund?: string;
+  insurances?: FactFindInsurance[];
+  /** What this applicant explicitly declared for a mandatory category they added nothing to: 'none' (they don't have one) or 'shared' (a co-applicant already listed it). */
+  position_declared?: Partial<Record<RequiredKey, 'none' | 'shared'>>;
   liabilities?: FactFindLiability[];
   declaration?: boolean; signature_name?: string;
   /** Main applicant only: 'none' | 'link' | 'enter' — whether anyone is applying with them. */
@@ -79,8 +87,49 @@ const CARD_TYPES = ['charge_card', 'credit_card', 'store_card']; const PAYMENT_T
 export const liabilityKind = (type?: string): 'card' | 'payment' | 'loan' => CARD_TYPES.includes(type ?? '') ? 'card' : PAYMENT_TYPES.includes(type ?? '') ? 'payment' : 'loan';
 /** A saved liability's type, with anything unrecognised treated as Other so it is never lost. */
 export const liabilityType = (type?: string) => type === 'hecs' ? 'student_loan' : LIABILITY_TYPES.some(t => t[0] === type) ? type! : 'other';
+/** The four categories every applicant must answer on the statement of position: add one, or declare they don't have one. */
+export const REQUIRED_POSITION = [
+  { key: 'super', label: 'Superannuation', none: 'I don’t have superannuation', add: 'Add my superannuation', prompt: 'add your super', shareable: false },
+  { key: 'insurance', label: 'Home & contents insurance', none: 'I don’t have home & contents insurance', add: 'Add my home & contents insurance', prompt: 'add your policy', shareable: true },
+  { key: 'wages', label: 'Wages account', none: 'My wages are not paid into an account', add: 'Add my wages account', prompt: 'add the account your wages are paid into', shareable: true },
+  { key: 'vehicle', label: 'Vehicle', none: 'I don’t have a vehicle', add: 'Add my vehicle', prompt: 'add your vehicle', shareable: true },
+] as const;
+export type RequiredKey = typeof REQUIRED_POSITION[number]['key'];
+type RequiredSource = Pick<FactFindAnswers, 'asset_types' | 'super_balance' | 'insurances' | 'accounts' | 'savings' | 'vehicles'>;
+/** True when this applicant has added something of their own in the category. */
+export function requiredHas(key: RequiredKey, a: RequiredSource): boolean {
+  if (key === 'super') return (a.asset_types ?? []).includes('super') || (a.super_balance ?? null) !== null;
+  if (key === 'insurance') return (a.insurances ?? []).length > 0;
+  if (key === 'wages') return bankAccounts(a).some(x => x.wages === true);
+  return (a.vehicles ?? []).length > 0;
+}
+/** How the category is answered: an item of their own always wins over a declaration; null = not answered yet. */
+export function requiredAnswer(key: RequiredKey, a: FactFindAnswers): 'item' | 'none' | 'shared' | null {
+  if (requiredHas(key, a)) return 'item';
+  const declared = a.position_declared?.[key];
+  return declared === 'none' || (declared === 'shared' && key !== 'super') ? declared : null;
+}
+/** The declarations still standing once anything added in a category has superseded its declaration. */
+export function keptDeclarations(a: FactFindAnswers): NonNullable<FactFindAnswers['position_declared']> {
+  return Object.fromEntries(REQUIRED_POSITION.flatMap(({ key }) => { const answer = requiredAnswer(key, a); return answer === 'none' || answer === 'shared' ? [[key, answer]] : []; }));
+}
+/** The answered mandatory categories as staff read them. A category nobody has answered is left out, so fact finds completed before the rule look as they always did. */
+export type RequiredLine = { key: RequiredKey; label: string; text: string; declared: boolean };
+export function requiredLines(a: FactFindAnswers, money: (value?: number | null) => string): RequiredLine[] {
+  const join = (parts: (string | false | null | undefined)[]) => parts.map(part => (part || '').toString().trim()).filter(Boolean).join(' · ');
+  return REQUIRED_POSITION.flatMap(({ key, label }): RequiredLine[] => {
+    const answer = requiredAnswer(key, a); if (!answer) return [];
+    if (answer === 'none') return [{ key, label, declared: true, text: key === 'wages' ? 'Client declared their wages are not paid into an account' : 'Client declared they don’t have one' }];
+    if (answer === 'shared') return [{ key, label, declared: true, text: 'Client declared it is shared with their co-applicant, who listed it' }];
+    const text = key === 'super' ? join([a.super_fund, (a.super_balance ?? null) !== null && money(a.super_balance)])
+      : key === 'insurance' ? (a.insurances ?? []).map(x => join([x.insurer, x.insured !== null && `Insured for ${money(x.insured)}`, x.premium !== null && `${money(x.premium)} a year`])).filter(Boolean).join('; ')
+      : key === 'wages' ? bankAccounts(a).filter(x => x.wages).map(x => join([x.institution || 'Bank account', x.balance !== null && money(x.balance)])).join('; ')
+      : (a.vehicles ?? []).map(v => v.description?.trim() || 'Vehicle').join('; ');
+    return [{ key, label, declared: false, text: text || 'Added' }];
+  });
+}
 /** Bank accounts one by one; a single savings total saved earlier reads as one account. */
-export function bankAccounts(a: FactFindAnswers): FactFindAccount[] {
+export function bankAccounts(a: Pick<FactFindAnswers, 'accounts' | 'savings'>): FactFindAccount[] {
   return a.accounts ?? ((a.savings ?? null) !== null ? [{ id: 'savings', institution: '', balance: a.savings ?? null }] : []);
 }
 export const JOINT = [['none', 'No, just me'], ['link', 'Send them their own link'], ['enter', 'I’ll enter their details for them']] as const;
@@ -177,7 +226,8 @@ function periodIssues(label: string, prefix: string, periods: { id: string; from
 export const jointProblems = (a: FactFindAnswers) => JOINT.some(option => option[0] === a.joint) ? [] : ['Tell us whether anyone is applying with you.'];
 
 /** `signature`: also require the declaration tick and typed name the earlier version ended with. */
-type Who = { primary?: boolean; signature?: boolean };
+/** `name`: the applicant's first name, added to the mandatory-category messages when there are co-applicants. `skipRequired`: a page loaded before the four mandatory categories existed. */
+type Who = { primary?: boolean; signature?: boolean; name?: string; skipRequired?: boolean };
 /** What is still missing on a saved step, each with the control it belongs to (empty = complete). */
 export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday(), who: Who = {}): FactFindIssue[] {
   const out: FactFindIssue[] = []; const add = (field: string, text: string) => { out.push({ field, text }); };
@@ -248,6 +298,9 @@ export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday
     (a.shares ?? []).forEach((x, i) => { if (x.value === null) add(`share-value-${x.id}`, `Enter the value of shares / investments ${i + 1}, or remove it.`); });
     if (picked.includes('contents') && (a.home_contents ?? null) === null) add('home-contents', 'Enter the value of your home contents, or untick Home contents.');
     (a.other_assets ?? []).forEach((x, i) => { if (!filled(x.description) || x.value === null) add(filled(x.description) ? `other-value-${x.id}` : `other-description-${x.id}`, `Enter what other asset ${i + 1} is and its value, or remove it.`); });
+    (a.insurances ?? []).forEach((x, i) => { if (!filled(x.insurer)) add(`insurance-insurer-${x.id}`, `Enter the insurer for home & contents insurance ${i + 1}, or remove it.`); });
+    // Every applicant answers these four for themselves: something added, or an explicit declaration.
+    if (!who.skipRequired) REQUIRED_POSITION.forEach(item => { if (!requiredAnswer(item.key, a)) add(`required-${item.key}`, `${item.label}${who.name ? ` (${who.name})` : ''}: ${item.prompt}, or tick “${item.none}”.`); });
     (a.liabilities ?? []).forEach(l => {
       const kind = liabilityKind(liabilityType(l.type)); const name = labelOf(LIABILITY_TYPES, liabilityType(l.type));
       if (kind === 'card' && l.limit === null) add(`debt-limit-${l.id}`, `Enter the card limit for your ${name}, or remove it.`);

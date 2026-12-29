@@ -2,7 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { CONSENT_VERSION, consentIntro, consentText, validConsent } from '../_shared/factFindRules.ts';
-import { DECLARATION, LAST_STEP, LINK_TOKEN, PARTNER_FIELDS, firstIncompleteStep, sydneyToday } from '../_shared/factFindAnswers.ts';
+import { DECLARATION, LAST_STEP, LINK_TOKEN, PARTNER_FIELDS, firstIncompleteStep, stepProblems, sydneyToday } from '../_shared/factFindAnswers.ts';
 import { BANKSTATEMENTS_RECEIVED, ID_ITEMS, MAX_FILES_PER_ITEM, SUPERSEDED_SUFFIX, bankStatementsHref, documentCatalogue, documentChecklist, hasRequest, isBankStatementItem, isManualMode } from '../_shared/factFindDocuments.ts';
 import { factFindPack, sydneyDateTime } from '../_shared/factFindPack.ts';
 import { PENDING_FACT_FIND_STAGE, movesToPendingFactFind } from '../_shared/factFindStage.ts';
@@ -26,7 +26,10 @@ const answerSchema = z.object({
   dependants: z.number().int().min(0).max(15).nullable().optional(), dependant_ages: z.array(z.number().int().min(0).max(99).nullable()).max(15).optional(),
   properties: z.array(z.object({ id: rowId, address: short(300), value: money, loan: money, rented: z.enum(['', 'yes', 'no']).optional(), ...assetLoan }).strict()).max(15).optional(),
   super_balance: money.optional(), savings: money.optional(), home_contents: money.optional(),
-  accounts: z.array(z.object({ id: rowId, institution: short(200), balance: money }).strict()).max(20).optional(),
+  accounts: z.array(z.object({ id: rowId, institution: short(200), balance: money, wages: z.boolean().optional() }).strict()).max(20).optional(),
+  super_fund: short(200).optional(),
+  insurances: z.array(z.object({ id: rowId, insurer: short(200), insured: money, premium: money }).strict()).max(10).optional(),
+  position_declared: z.object({ super: z.literal('none').optional(), insurance: z.enum(['none', 'shared']).optional(), wages: z.enum(['none', 'shared']).optional(), vehicle: z.enum(['none', 'shared']).optional() }).strict().optional(),
   shares: z.array(valued).max(20).optional(), other_assets: z.array(valued).max(20).optional(),
   asset_types: z.array(z.enum(['super', 'contents'])).max(2).optional(),
   vehicles: z.array(z.object({ id: rowId, description: short(200), value: money, loan: money.optional(), ...assetLoan }).strict()).max(15).optional(),
@@ -40,7 +43,7 @@ const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('load'), token: z.string().regex(LINK_TOKEN) }),
   z.object({ action: z.literal('save'), token: z.string().regex(LINK_TOKEN), revision: z.number().int().nonnegative(), step: z.number().int().min(0).max(LAST_STEP), answers: answerSchema }),
   z.object({ action: z.literal('sign'), token: z.string().regex(LINK_TOKEN), revision: z.number().int().nonnegative(), answers: answerSchema }),
-  z.object({ action: z.literal('submit'), token: z.string().regex(LINK_TOKEN), revision: z.number().int().nonnegative(), answers: answerSchema }),
+  z.object({ action: z.literal('submit'), token: z.string().regex(LINK_TOKEN), revision: z.number().int().nonnegative(), answers: answerSchema, /** Sent by pages that ask the four mandatory position categories; a page loaded before they existed cannot answer them. */ position_required: z.boolean().optional() }),
   z.object({ action: z.literal('consent'), token: z.string().regex(LINK_TOKEN), answers: answerSchema, version: z.string().min(1).max(100) }),
   z.object({ action: z.literal('doc_setup'), token: z.string().regex(LINK_TOKEN), purpose: z.enum(['buying', 'refinancing', 'building', 'investing', 'other']).optional(), id_type: z.enum(['licence', 'passport']).optional() }),
   z.object({ action: z.literal('doc_remove'), token: z.string().regex(LINK_TOKEN), file_id: z.string().uuid() }),
@@ -206,7 +209,7 @@ async function teamState(db: Db, findId: string, self: any) {
       primary: self.display_order === 0,
       team: all.map(row => ({ name: row.name, primary: row.display_order === 0, self: row.id === self.id, signed_at: row.signed_at, awaiting_review: !row.signed_at && !!row.entered_by_applicant_id && !!row.partner_entered_at })),
       // Joint applicants see each other's assets and debts so nothing is entered (or counted) twice.
-      shared: others.map(row => ({ name: row.name, properties: row.answers?.properties ?? [], super_balance: row.answers?.super_balance ?? null, savings: row.answers?.savings ?? null, vehicles: row.answers?.vehicles ?? [], liabilities: row.answers?.liabilities ?? [], accounts: row.answers?.accounts, shares: row.answers?.shares ?? [], home_contents: row.answers?.home_contents ?? null, other_assets: row.answers?.other_assets ?? [] })),
+      shared: others.map(row => ({ name: row.name, properties: row.answers?.properties ?? [], super_balance: row.answers?.super_balance ?? null, savings: row.answers?.savings ?? null, vehicles: row.answers?.vehicles ?? [], liabilities: row.answers?.liabilities ?? [], accounts: row.answers?.accounts, insurances: row.answers?.insurances ?? [], shares: row.answers?.shares ?? [], home_contents: row.answers?.home_contents ?? null, other_assets: row.answers?.other_assets ?? [] })),
       partner: co ? { id: co.id, name: co.name, email: co.email, phone: co.phone, mode: co.entered_by_applicant_id === self.id ? 'enter' : 'link', editable, started: hasConsent(co) || !!co.signed_at, signed: !!co.signed_at, revision: co.revision, answers: editable ? Object.fromEntries(PARTNER_FIELDS.filter(key => co.answers?.[key] !== undefined).map(key => [key, co.answers[key]])) : null } : null,
       entered_by: mine?.entered_by_applicant_id && mine?.partner_entered_at ? all.find(row => row.id === mine.entered_by_applicant_id)?.name ?? 'your partner' : null,
     },
@@ -355,7 +358,7 @@ Deno.serve(async req => {
       if (body.action === 'sign') {
         if (!consent) return reply({ error: 'Consent is required before signing.' }, 400);
         // A client still on the earlier version of the page, which ended with a declaration and a typed name.
-        const missing = firstIncompleteStep(body.answers, sydneyToday(), { primary: isPrimary, signature: true });
+        const missing = firstIncompleteStep(body.answers, sydneyToday(), { primary: isPrimary, signature: true, skipRequired: true });
         if (missing !== null) return reply({ error: 'Some answers are still missing. Please review each section before signing.', step: missing }, 400);
         const { data: signed, error } = await db.rpc('fact_find_sign', { _applicant_id: applicant.id, _revision: body.revision, _answers: body.answers, _name: body.answers.signature_name!.trim(), _declaration: DECLARATION, _ip: req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('cf-connecting-ip') || null, _user_agent: (req.headers.get('user-agent') ?? '').slice(0, 2000) });
         check({ error });
@@ -371,8 +374,9 @@ Deno.serve(async req => {
       if (body.action === 'submit') {
         // The fact find ends with a review and a Submit button: no declaration tick and no typed signature.
         if (!consent) return reply({ error: 'Consent is required before submitting.' }, 400);
-        const missing = firstIncompleteStep(body.answers, sydneyToday(), { primary: isPrimary });
-        if (missing !== null) return reply({ error: 'Some answers are still missing. Please review each section before submitting.', step: missing }, 400);
+        const who = { primary: isPrimary, skipRequired: body.position_required !== true };
+        const missing = firstIncompleteStep(body.answers, sydneyToday(), who);
+        if (missing !== null) return reply({ error: missing === 5 ? `Assets & liabilities still needs an answer. ${stepProblems(5, body.answers, sydneyToday(), who)[0]}` : 'Some answers are still missing. Please review each section before submitting.', step: missing }, 400);
         const { data: done, error } = await db.rpc('fact_find_submit', { _applicant_id: applicant.id, _revision: body.revision, _answers: body.answers, _ip: req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('cf-connecting-ip') || null, _user_agent: (req.headers.get('user-agent') ?? '').slice(0, 2000) });
         check({ error });
         if (!done) return reply({ error: 'This link was edited on another device. Reload to get the latest answers.' }, 409);

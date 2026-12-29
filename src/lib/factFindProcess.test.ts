@@ -37,7 +37,7 @@ describe('the client fact find ends with Submit, not a signature', () => {
   });
   it('the server submits through its own step, which records no signature; the earlier sign step still works for a page loaded before the change', () => {
     expect(fn).toContain("if (body.action === 'submit') {"); expect(fn).toContain("db.rpc('fact_find_submit'"); expect(fn).toContain("signed: { name: null, at: row?.signed_at }");
-    expect(fn).toContain("firstIncompleteStep(body.answers, sydneyToday(), { primary: isPrimary, signature: true })");
+    expect(fn).toContain("firstIncompleteStep(body.answers, sydneyToday(), { primary: isPrimary, signature: true, skipRequired: true })");
     const sql = read('drizzle/migrations/0047_fact_find_process_dec18.sql');
     expect(sql).toContain('signed_at = now(), signature_name = NULL, declaration_text = NULL'); expect(sql).toContain('REVOKE ALL ON FUNCTION public.fact_find_submit(uuid, integer, jsonb, text, text) FROM PUBLIC, anon, authenticated;');
   });

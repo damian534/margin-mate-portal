@@ -33,4 +33,13 @@ describe('signed answer pack', () => {
     const blank = employment({ employer_address: ' ' });
     expect('Employer address' in blank || 'Employer phone' in blank).toBe(false);
   });
+  it('spells out a declared mandatory category and adds no such section to a fact find completed before the rule', () => {
+    const options = { consent: null, signature: { name: null, at: '2026-12-29T01:00:00Z' } };
+    const sections = factFindPack({ asset_types: ['super'], super_balance: 80000, super_fund: 'Hostplus', accounts: [{ id: 'a', institution: 'ANZ', balance: 2000, wages: true }], position_declared: { insurance: 'none', vehicle: 'none' } }, options);
+    expect(Object.fromEntries(sections.find(s => s.title === 'Superannuation, insurance, wages account and vehicle')!.rows)).toEqual({
+      Superannuation: 'Hostplus · $80,000', 'Home & contents insurance': 'Client declared they don’t have one', 'Wages account': 'ANZ · $2,000', Vehicle: 'Client declared they don’t have one',
+    });
+    expect(Object.fromEntries(sections.find(s => s.title === 'Assets')!.rows)).toMatchObject({ Super: 'Hostplus · $80,000', 'Bank account 1': 'ANZ · $2,000 · Wages paid into this account' });
+    expect(factFindPack({ savings: 10000 }, options).some(s => s.title.startsWith('Superannuation, insurance'))).toBe(false);
+  });
 });

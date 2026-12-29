@@ -3,10 +3,11 @@ import { Check, MapPin, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ASSET_TYPES, BUSINESS_STRUCTURES, JOB_TYPES, LIABILITY_GROUPS, LIVING, MARITAL, YES_NO, assetLoans, bankAccounts, historyCoverage, liabilityKind, liabilityType, loanAnswer, positionTotals, runsBusiness, type FactFindAccount, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle } from '../../../supabase/functions/_shared/factFindAnswers';
+import { ASSET_TYPES, BUSINESS_STRUCTURES, JOB_TYPES, LIABILITY_GROUPS, LIVING, MARITAL, REQUIRED_POSITION, YES_NO, assetLoans, bankAccounts, historyCoverage, keptDeclarations, liabilityKind, liabilityType, loanAnswer, positionTotals, requiredAnswer, requiredHas, runsBusiness, type FactFindAccount, type FactFindInsurance, type RequiredKey, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle } from '../../../supabase/functions/_shared/factFindAnswers';
 import { MIN_LOCALITY_INPUT, composeAddress, loadLocalities, parseAddress, searchLocalities, type Locality } from '@/lib/auLocalities';
 import { FactFindSummary, money } from './FactFindSummary';
 import { PositionStatement } from './FactFindLook';
+import type { FactFindShared } from '@/lib/factFindApi';
 
 type StepProps = { answers: FactFindAnswers; change: (patch: Partial<FactFindAnswers>) => void; today: string; /** Set when these details are being entered on behalf of this person. */ forName?: string };
 const newId = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`).slice(0, 36);
@@ -209,7 +210,29 @@ const AddMore = ({ children, onClick }: { children: ReactNode; onClick: () => vo
 const untouched = (entry: object) => Object.entries(entry).every(([key, value]) => key === 'id' || key === 'type' || key === 'has_loan' || value === '' || value === null || value === undefined);
 const showField = (id: string) => setTimeout(() => document.getElementById(id)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
 
-export function PositionStep({ answers: a, change }: StepProps) {
+/** One mandatory category: what they added, or the buttons to add one or declare they have none. Outlined in red until answered. */
+function RequiredRow({ field, label, hint, answer, addLabel, noneLabel, sharedLabel, onAdd, onDeclare, children }: { field: string; label: string; hint: string; answer: 'item' | 'none' | 'shared' | null; addLabel: string; noneLabel: string; sharedLabel?: string; onAdd: () => void; onDeclare: (value: 'none' | 'shared' | null) => void; children?: ReactNode }) {
+  const invalid = useInvalid(field);
+  return <div data-field={field} data-testid={field} data-invalid={invalid} data-answer={answer ?? 'unanswered'} role="group" aria-label={label} className={`rounded-xl border p-5 space-y-3 ${invalid ? 'border-destructive bg-destructive/5' : 'border-border bg-card'}`}>
+    <div className="flex items-start justify-between gap-3"><div className="space-y-1"><h3 className={`text-base font-semibold ${invalid ? 'text-destructive' : ''}`}>{label}</h3><p className="text-xs text-muted-foreground leading-5">{hint}</p></div>
+      <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${answer ? 'border-success/30 bg-success/10 text-success' : invalid ? 'border-destructive text-destructive' : 'border-border text-muted-foreground'}`}>{answer ? 'Answered' : 'Needs an answer'}</span></div>
+    {children}
+    {answer !== 'item' && <>
+      <Button type="button" variant="outline" className="w-full h-12 gap-2 border-dashed" onClick={onAdd}><Plus className="w-4 h-4" />{addLabel}</Button>
+      <CheckRow field={`${field}-none`} checked={answer === 'none'} onChange={on => onDeclare(on ? 'none' : null)}>{noneLabel}</CheckRow>
+      {sharedLabel && <CheckRow field={`${field}-shared`} checked={answer === 'shared'} onChange={on => onDeclare(on ? 'shared' : null)}>{sharedLabel}</CheckRow>}
+    </>}
+  </div>;
+}
+export function PositionStep({ answers: a, change: save, shared = [] }: StepProps & { /** What co-applicants listed, so a shared item can be declared instead of entered twice. */ shared?: FactFindShared[] }) {
+  // Anything added in a mandatory category replaces its "I don't have one" declaration; removing the last one asks again.
+  const change = (patch: Partial<FactFindAnswers>) => {
+    const kept = keptDeclarations({ ...a, ...patch });
+    save(patch.position_declared || JSON.stringify(kept) !== JSON.stringify(a.position_declared ?? {}) ? { ...patch, position_declared: kept } : patch);
+  };
+  const declare = (key: RequiredKey, value: 'none' | 'shared' | null) => { const { [key]: _old, ...rest } = a.position_declared ?? {}; change({ position_declared: value ? { ...rest, [key]: value } : rest }); };
+  const insurances = a.insurances ?? [];
+  const setInsurance = (id: string, patch: Partial<FactFindInsurance>) => change({ insurances: update(insurances, id, patch) });
   const properties = a.properties ?? []; const vehicles = a.vehicles ?? []; const debts = a.liabilities ?? []; const accounts = bankAccounts(a);
   const shares = a.shares ?? []; const others = a.other_assets ?? []; const picked = a.asset_types ?? []; const totals = positionTotals(a);
   const setProperty = (id: string, patch: Partial<FactFindProperty>) => change({ properties: update(properties, id, patch) });
@@ -233,7 +256,7 @@ export function PositionStep({ answers: a, change }: StepProps) {
     else if (type === 'savings') { if (!on) setAccounts([{ id: newId(), institution: '', balance: null }]); else if (sure(label, accounts)) setAccounts([]); }
     else if (type === 'shares') { if (!on) change({ shares: [{ id: newId(), description: '', value: null }] }); else if (sure(label, shares)) change({ shares: [] }); }
     else if (type === 'other') { if (!on) change({ other_assets: [{ id: newId(), description: '', value: null }] }); else if (sure(label, others)) change({ other_assets: [] }); }
-    else if (type === 'super') { if (!on) change({ asset_types: [...without, 'super'] }); else if (sure(label, [{ v: a.super_balance }])) change({ asset_types: without, super_balance: null }); }
+    else if (type === 'super') { if (!on) change({ asset_types: [...without, 'super'] }); else if (sure(label, [{ v: a.super_balance }])) change({ asset_types: without, super_balance: null, super_fund: '' }); }
     else if (type === 'contents') { if (!on) change({ asset_types: [...without, 'contents'] }); else if (sure(label, [{ v: a.home_contents }])) change({ asset_types: without, home_contents: null }); }
   };
 
@@ -259,8 +282,41 @@ export function PositionStep({ answers: a, change }: StepProps) {
   const groups = LIABILITY_GROUPS.filter(group => group[1].length > 1); const singles = LIABILITY_GROUPS.filter(group => group[1].length === 1).map(group => group[1][0]);
   const groupLabel = 'text-xs font-semibold uppercase tracking-wider text-muted-foreground';
 
+  const addRequired = (key: RequiredKey) => {
+    if (key === 'super') { change({ asset_types: [...picked.filter(x => x !== 'super'), 'super'] }); showField('super-balance'); }
+    else if (key === 'insurance') { const added = { id: newId(), insurer: '', insured: null, premium: null }; change({ insurances: [...insurances, added] }); showField(`insurance-insurer-${added.id}`); }
+    else if (key === 'wages') { const added = { id: newId(), institution: '', balance: null, wages: true }; setAccounts([...accounts, added]); showField(`account-institution-${added.id}`); }
+    else { const added = newVehicle(); change({ vehicles: [...vehicles, added] }); showField(`vehicle-description-${added.id}`); }
+  };
+  const requiredHint: Record<RequiredKey, string> = {
+    super: 'Your super fund and balance. A rough figure is fine.',
+    insurance: 'Insurance on your home and/or its contents.',
+    wages: accounts.length ? 'The account your wages or income are paid into. Already listed it below? Tick “My wages are paid into this account” on that bank account.' : 'The account your wages or income are paid into.',
+    vehicle: 'Any car, motorbike or other vehicle you own.',
+  };
+  const added: Record<RequiredKey, string> = {
+    super: 'Added — enter the details under “What you own” below.', insurance: '', vehicle: `${vehicles.length} added — details under “What you own” below.`,
+    wages: `${accounts.filter(x => x.wages).map(x => x.institution || 'Bank account').join(', ')} — details under “What you own” below.`,
+  };
+  const sharedBy = (key: RequiredKey) => shared.find(person => requiredHas(key, person))?.name;
+
   return <><Heading eyebrow="Assets & liabilities" title="What do you own and owe?" hint="Tap everything that applies, then fill in the details. Best estimates are fine." />
     <div className="space-y-5">
+      <div className="space-y-3" data-testid="required-position">
+        <h2 className="text-lg font-semibold pt-2">Four things we ask everyone</h2>
+        <p className="text-sm text-muted-foreground leading-6">Please answer each one for yourself: add it, or tick that you don’t have one.</p>
+        {REQUIRED_POSITION.map(item => { const answer = requiredAnswer(item.key, a); const by = item.shareable ? sharedBy(item.key) : undefined;
+          return <RequiredRow key={item.key} field={`required-${item.key}`} label={item.label} hint={requiredHint[item.key]} answer={answer} addLabel={item.add} noneLabel={item.none}
+            sharedLabel={by || answer === 'shared' ? `It’s shared with ${by ?? 'my co-applicant'}, who has already listed it` : undefined} onAdd={() => addRequired(item.key)} onDeclare={value => declare(item.key, value)}>
+            {answer === 'item' && added[item.key] && <p className="text-sm text-muted-foreground flex gap-2"><Check className="w-4 h-4 shrink-0 mt-0.5 text-success" />{added[item.key]}</p>}
+            {item.key === 'insurance' && insurances.map((x, i) => <Card key={x.id} title={`Home & contents insurance ${i + 1}`} onRemove={() => change({ insurances: insurances.filter(y => y.id !== x.id) })}>
+              <Text id={`insurance-insurer-${x.id}`} label="Insurer" autoComplete="off" placeholder="e.g. NRMA, Allianz" value={x.insurer} onChange={v => setInsurance(x.id, { insurer: v })} />
+              <Money id={`insurance-insured-${x.id}`} label="Amount insured (optional)" value={x.insured} onChange={v => setInsurance(x.id, { insured: v })} />
+              <Money id={`insurance-premium-${x.id}`} label="Yearly premium (optional)" value={x.premium} onChange={v => setInsurance(x.id, { premium: v })} />
+            </Card>)}
+            {item.key === 'insurance' && insurances.length > 0 && <AddMore onClick={() => addRequired('insurance')}>Add another policy</AddMore>}
+          </RequiredRow>; })}
+      </div>
       <h2 className="text-lg font-semibold pt-2">What you own</h2>
       <div className="flex flex-wrap gap-2" role="group" aria-label="Asset types">{ASSET_TYPES.map(([key, label]) => <Bubble key={key} label={label} selected={assetOn[key]} onClick={() => toggleAsset(key, label)} />)}</div>
       {properties.map((p, i) => <Card key={p.id} title={`Property ${i + 1}`} onRemove={() => change({ properties: properties.filter(x => x.id !== p.id) })}>
@@ -279,9 +335,11 @@ export function PositionStep({ answers: a, change }: StepProps) {
       {accounts.map((x, i) => <Card key={x.id} title={`Bank account ${i + 1}`} onRemove={() => setAccounts(accounts.filter(y => y.id !== x.id))}>
         <Text id={`account-institution-${x.id}`} label="Bank or institution" autoComplete="off" placeholder="e.g. CBA savings" value={x.institution} onChange={v => setAccounts(update(accounts, x.id, { institution: v }))} />
         <Money id={`account-balance-${x.id}`} label="Balance" value={x.balance} onChange={v => setAccounts(update(accounts, x.id, { balance: v }))} />
+        <CheckRow field={`account-wages-${x.id}`} checked={x.wages === true} onChange={on => setAccounts(update(accounts, x.id, { wages: on }))}>My wages are paid into this account</CheckRow>
       </Card>)}
       {accounts.length > 0 && <AddMore onClick={() => setAccounts([...accounts, { id: newId(), institution: '', balance: null }])}>Add another bank account</AddMore>}
-      {assetOn.super && <Money id="super-balance" label="Superannuation balance" hint="Total across your super funds." value={a.super_balance} onChange={v => change({ super_balance: v })} />}
+      {assetOn.super && <><Text id="super-fund" label="Super fund (optional)" autoComplete="off" placeholder="e.g. AustralianSuper" value={a.super_fund} onChange={v => change({ super_fund: v })} />
+        <Money id="super-balance" label="Superannuation balance" hint="Total across your super funds." value={a.super_balance} onChange={v => change({ super_balance: v })} /></>}
       {shares.map((x, i) => <Card key={x.id} title={`Shares / investments ${i + 1}`} onRemove={() => change({ shares: shares.filter(y => y.id !== x.id) })}>
         <Text id={`share-description-${x.id}`} label="What is it? (optional)" autoComplete="off" placeholder="e.g. CommSec shares, managed fund" value={x.description} onChange={v => change({ shares: update(shares, x.id, { description: v }) })} />
         <Money id={`share-value-${x.id}`} label="Estimated value" value={x.value} onChange={v => change({ shares: update(shares, x.id, { value: v }) })} />

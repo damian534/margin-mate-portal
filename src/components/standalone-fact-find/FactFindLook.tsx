@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Check } from 'lucide-react';
-import { LIABILITY_TYPES, assetLoans, bankAccounts, labelOf, liabilityKind, liabilityType, positionTotals, type FactFindAnswers } from '../../../supabase/functions/_shared/factFindAnswers';
+import { LIABILITY_TYPES, assetLoans, bankAccounts, labelOf, liabilityKind, liabilityType, positionTotals, requiredLines, type FactFindAnswers } from '../../../supabase/functions/_shared/factFindAnswers';
 import { docStateLabel, type DocStateKey } from '../../../supabase/functions/_shared/factFindDocuments';
 
 export const money = (value?: number | null) => (value ?? 0).toLocaleString('en-AU', { style: 'currency', currency: 'AUD', maximumFractionDigits: 0 });
@@ -33,14 +33,23 @@ const Ruled = ({ title, rows, empty }: { title: string; rows: { label: string; s
     : <p className="border-b border-border py-3 text-sm text-muted-foreground">{empty}</p>}
 </div>;
 
+/** Each applicant's own answer to the four mandatory categories. A declaration is spelt out, so it never reads as skipped; unanswered ones are left out. */
+export function RequiredAnswers({ answers }: { answers: FactFindAnswers }) {
+  const lines = requiredLines(answers, money);
+  if (!lines.length) return null;
+  return <div data-testid="required-answers">
+    <p className="ff-eyebrow border-b-2 border-foreground pb-2">Superannuation, insurance, wages account and vehicle</p>
+    <ul>{lines.map(line => <li key={line.key} data-declared={line.declared} className="border-b border-border py-3 text-sm"><span className="block font-medium">{line.label}</span><span className={`block break-words ${line.declared ? 'font-medium' : 'text-muted-foreground'}`}>{line.text}</span></li>)}</ul>
+  </div>;
+}
 /** Statement of position: ruled asset and liability rows, then the black "at a glance" card. Each loan is listed once. */
 export function PositionStatement({ answers: a, ids = false }: { answers: FactFindAnswers; /** Adds the test ids used on the client entry screen. */ ids?: boolean }) {
   const totals = positionTotals(a);
   const assets = [
     ...(a.properties ?? []).map(p => ({ label: p.address || 'Property', sub: p.rented === 'yes' ? 'Property · rented out' : 'Property', value: p.value })),
     ...(a.vehicles ?? []).map(v => ({ label: v.description || 'Vehicle', sub: 'Vehicle', value: v.value })),
-    ...bankAccounts(a).map((x, i) => ({ label: x.institution || `Bank account ${i + 1}`, sub: 'Savings / bank account', value: x.balance })),
-    ...((a.super_balance ?? null) !== null ? [{ label: 'Superannuation', value: a.super_balance }] : []),
+    ...bankAccounts(a).map((x, i) => ({ label: x.institution || `Bank account ${i + 1}`, sub: x.wages ? 'Savings / bank account · wages paid into this account' : 'Savings / bank account', value: x.balance })),
+    ...((a.super_balance ?? null) !== null ? [{ label: 'Superannuation', sub: a.super_fund?.trim() || undefined, value: a.super_balance }] : []),
     ...(a.shares ?? []).map(x => ({ label: x.description || 'Shares / investments', sub: x.description ? 'Shares / investments' : undefined, value: x.value })),
     ...((a.home_contents ?? null) !== null ? [{ label: 'Home contents', value: a.home_contents }] : []),
     ...(a.other_assets ?? []).map(x => ({ label: x.description || 'Other asset', sub: x.description ? 'Other asset' : undefined, value: x.value })),
@@ -53,6 +62,7 @@ export function PositionStatement({ answers: a, ids = false }: { answers: FactFi
   return <div className="space-y-6" data-testid="position-statement">
     <Ruled title="Assets" rows={assets} empty="Nothing added yet." />
     <Ruled title="Liabilities" rows={debts} empty="Nothing added yet." />
+    <RequiredAnswers answers={a} />
     <dl className="ff-glance rounded-lg p-5 space-y-3" aria-label="Your position at a glance">
       <p className="ff-eyebrow !text-inherit opacity-70">Your position at a glance</p>
       <div className="flex justify-between gap-4 text-sm"><dt className="opacity-80">Total assets</dt><dd className="tabular-nums font-semibold" data-testid={ids ? 'total-assets' : undefined}>{money(totals.assets)}</dd></div>

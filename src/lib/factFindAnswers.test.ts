@@ -1,9 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { applicantStatus, assetLoans, bankAccounts, LIABILITY_GROUPS, liabilityKind, stepIssues, combinedTotals, dealProgress, partnerFields, firstIncompleteStep, historyCoverage, positionTotals, stepProblems, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
+import { applicantStatus, assetLoans, bankAccounts, LIABILITY_GROUPS, liabilityKind, stepIssues, combinedTotals, dealProgress, partnerFields, firstIncompleteStep, historyCoverage, keptDeclarations, positionTotals, requiredAnswer, requiredLines, stepProblems, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
 
 const today = '2026-12-10';
+/** The four mandatory position categories, each answered with a declaration, so tests about other rules stay about those rules. */
+const D = { position_declared: { super: 'none', insurance: 'none', wages: 'none', vehicle: 'none' } } as const;
 const complete: FactFindAnswers = {
+  ...D,
   first_name: 'Sam', last_name: 'Taylor', dob: '1988-04-02', email: 'sam@example.com', phone: '0400 000 000', marital_status: 'married',
   addresses: [{ id: 'a', address: '1 King Street, Sydney NSW', living: 'rent', from: '2023-12', to: '' }],
   jobs: [{ id: 'j', type: 'full_time', employer: 'Acme', role: 'Analyst', abn: '', years_trading: null, from: '2020-01', to: '', base_income: 120000, other_income: null, employer_address: '1 Test Street, Carlton VIC 3053', employer_phone: '03 9000 0000' }],
@@ -130,13 +133,13 @@ describe('loans held against assets', () => {
     expect(positionTotals({ vehicles: [{ id: 'v', description: 'Car', value: 30000, has_loan: 'no', loan: 15000, loan_repayment: 600 }] })).toEqual({ assets: 30000, liabilities: 0, net: 30000, repayments: 0 });
   });
   it('asks whether each property and vehicle has a loan, and for the balance when it does', () => {
-    expect(stepIssues(5, { properties: [{ id: 'p', address: '12 Smith Street', value: 900000, loan: null }], vehicles: [{ id: 'v', description: 'Car', value: 30000, has_loan: 'yes' }] }, today))
+    expect(stepIssues(5, { ...D, properties: [{ id: 'p', address: '12 Smith Street', value: 900000, loan: null }], vehicles: [{ id: 'v', description: 'Car', value: 30000, has_loan: 'yes' }] }, today))
       .toEqual([{ field: 'property-has-loan-p', text: 'Tell us whether there’s a loan on property 1.' }, { field: 'vehicle-loan-v', text: 'Enter the estimated loan balance for vehicle 1.' }]);
-    expect(stepIssues(5, { ...answers, vehicles: [{ id: 'v', description: 'Car', value: 30000, has_loan: 'no' }] }, today)).toEqual([]);
+    expect(stepIssues(5, { ...D, ...answers, vehicles: [{ id: 'v', description: 'Car', value: 30000, has_loan: 'no' }] }, today)).toEqual([]);
   });
   it('keeps counting a property loan saved before the question existed', () => {
     expect(positionTotals({ properties: [{ id: 'p', address: 'x', value: 900000, loan: 500000 }] }).liabilities).toBe(500000);
-    expect(stepIssues(5, { properties: [{ id: 'p', address: '12 Smith Street', value: 900000, loan: 500000 }] }, today)).toEqual([]);
+    expect(stepIssues(5, { ...D, properties: [{ id: 'p', address: '12 Smith Street', value: 900000, loan: 500000 }] }, today)).toEqual([]);
   });
 });
 
@@ -179,15 +182,15 @@ describe('assets and liabilities by type', () => {
   it('asks cards for a limit, loans for a balance and maintenance for an amount', () => {
     expect([liabilityKind('store_card'), liabilityKind('personal_loan'), liabilityKind('maintenance')]).toEqual(['card', 'loan', 'payment']);
     const blank = (id: string, type: string) => ({ id, type, lender: '', balance: null, limit: null, repayment: null });
-    expect(stepIssues(5, { liabilities: [blank('1', 'credit_card'), blank('2', 'personal_loan'), blank('3', 'maintenance')] }, today)).toEqual([
+    expect(stepIssues(5, { ...D, liabilities: [blank('1', 'credit_card'), blank('2', 'personal_loan'), blank('3', 'maintenance')] }, today)).toEqual([
       { field: 'debt-limit-1', text: 'Enter the card limit for your Credit Card, or remove it.' },
       { field: 'debt-balance-2', text: 'Enter the balance owing for your Personal Loan, or remove it.' },
       { field: 'debt-repayment-3', text: 'Enter the monthly amount for Maintenance, or remove it.' },
     ]);
-    expect(stepIssues(5, answers, today)).toEqual([]);
+    expect(stepIssues(5, { ...D, ...answers }, today)).toEqual([]);
   });
   it('needs a value for each selected asset', () => {
-    expect(stepIssues(5, { accounts: [{ id: 'a', institution: '', balance: null }], asset_types: ['super', 'contents'], shares: [{ id: 's', description: '', value: null }] }, today).map(issue => issue.field))
+    expect(stepIssues(5, { ...D, accounts: [{ id: 'a', institution: '', balance: null }], asset_types: ['super', 'contents'], shares: [{ id: 's', description: '', value: null }] }, today).map(issue => issue.field))
       .toEqual(['account-balance-a', 'super-balance', 'share-value-s', 'home-contents']);
   });
   it('reads a savings total saved before accounts existed as one account, and never counts both', () => {
@@ -231,5 +234,69 @@ describe('personal link token shape', () => {
     expect(LINK_TOKEN.test(full + 'a')).toBe(false);
     expect(LINK_TOKEN.test(full.slice(0, 63) + 'G')).toBe(false);
     expect(LINK_TOKEN.test('preview')).toBe(false);
+  });
+});
+
+describe('four mandatory position categories (29 Dec 2026)', () => {
+  const money = (value?: number | null) => `$${(value ?? 0).toLocaleString('en-AU')}`;
+  const { position_declared: _none, ...unanswered } = complete;
+  const items: FactFindAnswers = { asset_types: ['super'], super_balance: 150000, super_fund: 'AustralianSuper', insurances: [{ id: 'i', insurer: 'NRMA', insured: 600000, premium: 1800 }], accounts: [{ id: 'a', institution: 'CBA everyday', balance: 4000, wages: true }], vehicles: [{ id: 'v', description: '2019 Mazda 3', value: 18000, has_loan: 'no' }] };
+  it('blocks the position step and the submission until each of the four is answered, naming each missing category', () => {
+    expect(stepIssues(5, {}, today)).toEqual([
+      { field: 'required-super', text: 'Superannuation: add your super, or tick “I don’t have superannuation”.' },
+      { field: 'required-insurance', text: 'Home & contents insurance: add your policy, or tick “I don’t have home & contents insurance”.' },
+      { field: 'required-wages', text: 'Wages account: add the account your wages are paid into, or tick “My wages are not paid into an account”.' },
+      { field: 'required-vehicle', text: 'Vehicle: add your vehicle, or tick “I don’t have a vehicle”.' },
+    ]);
+    expect(firstIncompleteStep(unanswered, today)).toBe(5);
+    // One left out is enough to block, and only that one is named.
+    expect(stepProblems(5, { position_declared: { super: 'none', insurance: 'none', vehicle: 'none' } }, today)).toEqual(['Wages account: add the account your wages are paid into, or tick “My wages are not paid into an account”.']);
+  });
+  it('names the applicant when there are co-applicants', () => {
+    expect(stepProblems(5, { position_declared: { super: 'none', insurance: 'none', wages: 'none' } }, today, { name: 'Rosa' })).toEqual(['Vehicle (Rosa): add your vehicle, or tick “I don’t have a vehicle”.']);
+  });
+  it('is satisfied by an item in each category, by a declaration in each, or by a mix', () => {
+    expect(stepIssues(5, items, today)).toEqual([]);
+    expect(stepIssues(5, { position_declared: { super: 'none', insurance: 'none', wages: 'none', vehicle: 'none' } }, today)).toEqual([]);
+    expect(stepIssues(5, { ...items, insurances: [], vehicles: [], position_declared: { insurance: 'none', vehicle: 'none' } }, today)).toEqual([]);
+    expect(firstIncompleteStep({ ...unanswered, ...items }, today)).toBeNull();
+  });
+  it('a bank account only counts as the wages account when it is marked as one', () => {
+    expect(requiredAnswer('wages', { accounts: [{ id: 'a', institution: 'CBA', balance: 1 }] })).toBeNull();
+    expect(requiredAnswer('wages', { accounts: [{ id: 'a', institution: 'CBA', balance: 1, wages: true }] })).toBe('item');
+    expect(positionTotals(items).assets).toBe(150000 + 4000 + 18000); // insurance is never an asset; the wages account is counted once
+  });
+  it('an item supersedes a declaration, and removing the last item asks again', () => {
+    const both = { ...items, position_declared: { vehicle: 'none', super: 'none' } } as FactFindAnswers;
+    expect(requiredAnswer('vehicle', both)).toBe('item');
+    expect(keptDeclarations(both)).toEqual({});
+    expect(keptDeclarations({ position_declared: { vehicle: 'none', insurance: 'shared' } })).toEqual({ vehicle: 'none', insurance: 'shared' });
+    expect(stepProblems(5, { ...items, vehicles: [], position_declared: keptDeclarations(both) }, today)).toEqual(['Vehicle: add your vehicle, or tick “I don’t have a vehicle”.']);
+  });
+  it('asks for the insurer on an added policy and never accepts "shared" for super', () => {
+    expect(stepIssues(5, { ...items, insurances: [{ id: 'i', insurer: ' ', insured: null, premium: null }] }, today)).toEqual([{ field: 'insurance-insurer-i', text: 'Enter the insurer for home & contents insurance 1, or remove it.' }]);
+    expect(requiredAnswer('super', { position_declared: { super: 'shared' as never } })).toBeNull();
+    expect(requiredAnswer('vehicle', { position_declared: { vehicle: 'shared' } })).toBe('shared');
+  });
+  it('one applicant’s answers never satisfy another’s: each is checked on their own answers only', () => {
+    const main = items; const partner: FactFindAnswers = {};
+    expect(stepIssues(5, main, today)).toEqual([]);
+    expect(stepIssues(5, partner, today, { name: 'Rosa' }).map(issue => issue.field)).toEqual(['required-super', 'required-insurance', 'required-wages', 'required-vehicle']);
+  });
+  it('shows staff a declaration as an explicit answer, and leaves a fact find completed before the rule exactly as it was', () => {
+    expect(requiredLines({ ...items, insurances: [], vehicles: [], position_declared: { insurance: 'none', vehicle: 'shared' } }, money)).toEqual([
+      { key: 'super', label: 'Superannuation', declared: false, text: 'AustralianSuper · $150,000' },
+      { key: 'insurance', label: 'Home & contents insurance', declared: true, text: 'Client declared they don’t have one' },
+      { key: 'wages', label: 'Wages account', declared: false, text: 'CBA everyday · $4,000' },
+      { key: 'vehicle', label: 'Vehicle', declared: true, text: 'Client declared it is shared with their co-applicant, who listed it' },
+    ]);
+    expect(requiredLines({ position_declared: { wages: 'none' } }, money)[0].text).toBe('Client declared their wages are not paid into an account');
+    // Completed before 29 Dec 2026: none of the four answered. Nothing is listed as missing and the status is unchanged.
+    const old: FactFindAnswers = { ...unanswered, properties: [{ id: 'p', address: '12 Smith Street', value: 900000, loan: 500000 }] };
+    expect(requiredLines(old, money)).toEqual([]);
+    expect(applicantStatus({ signed_at: '2026-12-20T00:00:00Z', current_step: 6 })).toBe('signed');
+    expect(dealProgress([{ signed_at: '2026-12-20T00:00:00Z' }]).status).toBe('signed');
+    // A page loaded before the rule existed (it cannot ask the four) is still accepted by the server.
+    expect(firstIncompleteStep(old, today, { skipRequired: true })).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 // The content of an applicant's signed answer pack, as plain sections of label/value rows.
 // Dependency-free so the PDF writer and the tests share one definition of what the pack says.
-import { BUSINESS_STRUCTURES, JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, assetLoans, bankAccounts, labelOf, liabilityKind, liabilityType, loanAnswer, monthLabel, positionTotals, runsBusiness, type FactFindAnswers } from './factFindAnswers.ts';
+import { BUSINESS_STRUCTURES, JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, assetLoans, bankAccounts, labelOf, liabilityKind, liabilityType, loanAnswer, monthLabel, positionTotals, requiredLines, runsBusiness, type FactFindAnswers } from './factFindAnswers.ts';
 
 export type PackSection = { title: string; rows: [string, string][] };
 export type PackMeta = {
@@ -39,8 +39,8 @@ export function factFindPack(a: FactFindAnswers, meta: PackMeta): PackSection[] 
       title: 'Assets', rows: [
         ...(a.properties ?? []).map((p, i) => row(`Property ${i + 1}`, join([p.address, `Value ${money(p.value)}`, loanAnswer(p) === 'yes' ? 'Has a loan' : 'No loan', p.rented === 'yes' && 'Rented out']))),
         // Listed only when the client entered a super balance, like every other asset type.
-        ...((a.super_balance ?? null) !== null ? [row('Super', money(a.super_balance))] : []),
-        ...bankAccounts(a).map((x, i) => row(`Bank account ${i + 1}`, join([x.institution, money(x.balance)]))),
+        ...((a.super_balance ?? null) !== null ? [row('Super', join([a.super_fund, money(a.super_balance)]))] : []),
+        ...bankAccounts(a).map((x, i) => row(`Bank account ${i + 1}`, join([x.institution, money(x.balance), x.wages && 'Wages paid into this account']))),
         ...(a.shares ?? []).map((x, i) => row(`Shares / investments ${i + 1}`, join([x.description, money(x.value)]))),
         ...((a.home_contents ?? null) !== null ? [row('Home contents', money(a.home_contents))] : []),
         ...(a.other_assets ?? []).map((x, i) => row(`Other asset ${i + 1}`, join([x.description, money(x.value)]))),
@@ -54,6 +54,8 @@ export function factFindPack(a: FactFindAnswers, meta: PackMeta): PackSection[] 
         ...(!loans.length && !(a.liabilities ?? []).length ? [row('Debts', 'None listed')] : []),
       ],
     },
+    // Each applicant's own answer to the four mandatory categories; a declaration is spelt out so it never reads as skipped.
+    { title: 'Superannuation, insurance, wages account and vehicle', rows: requiredLines(a, money).map(line => row(line.label, line.text)) },
     { title: 'Position', rows: [row('Total assets', money(totals.assets)), row('Total liabilities', money(totals.liabilities)), row('Net position', money(totals.net)), row('Monthly repayments', money(totals.repayments))] },
     { title: 'Consent', rows: meta.consent ? [row('Consent given by', meta.consent.typed_name), row('Accepted', sydneyDateTime(meta.consent.accepted_at)), row('Wording', meta.consent.privacy_text), row('Version', meta.consent.privacy_version)] : [row('Consent', 'Not recorded')] },
     // Fact finds completed since 18 Dec 2026 are submitted without a signature; earlier ones keep their signature record.
