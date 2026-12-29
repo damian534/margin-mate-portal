@@ -25,6 +25,8 @@ const answerSchema = z.object({
   addresses: z.array(z.object({ id: rowId, address: short(300), living: short(10), from: month, to: month }).strict()).max(15).optional(),
   jobs: z.array(z.object({ id: rowId, type: short(20), employer: short(200), role: short(200), abn: short(20), years_trading: z.number().min(0).max(100).nullable(), from: month, to: month, base_income: money, other_income: money, accountant_firm: short(200).optional(), accountant_contact: short(200).optional(), accountant_details: short(254).optional(), employer_address: short(300).optional(), employer_phone: short(30).optional(), also_other: short(20).optional(), structure: short(20).optional(), bas_registered: short(20).optional() }).strict()).max(15).optional(),
   dependants: z.number().int().min(0).max(15).nullable().optional(), dependant_ages: z.array(z.number().int().min(0).max(99).nullable()).max(15).optional(),
+  // Optional, so pages loaded before names and dates of birth were asked (ages only) keep saving.
+  dependant_list: z.array(z.object({ name: short(100), dob: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal('')]) }).strict()).max(15).optional(),
   properties: z.array(z.object({ id: rowId, address: short(300), value: money, loan: money, rented: z.enum(['', 'yes', 'no']).optional(), ...assetLoan }).strict()).max(15).optional(),
   super_balance: money.optional(), savings: money.optional(), home_contents: money.optional(),
   accounts: z.array(z.object({ id: rowId, institution: short(200), balance: money, wages: z.boolean().optional() }).strict()).max(20).optional(),
@@ -376,7 +378,7 @@ Deno.serve(async req => {
       if (body.action === 'submit') {
         // The fact find ends with a review and a Submit button: no declaration tick and no typed signature.
         if (!consent) return reply({ error: 'Consent is required before submitting.' }, 400);
-        const who = { primary: isPrimary, skipRequired: body.position_required !== true, skipBasic: (body.rules ?? 1) < 2 };
+        const who = { primary: isPrimary, skipRequired: body.position_required !== true, skipBasic: (body.rules ?? 1) < 2, skipDependants: (body.rules ?? 1) < 3 };
         const missing = firstIncompleteStep(body.answers, sydneyToday(), who);
         if (missing !== null) return reply({ error: missing >= 1 && missing <= 5 ? `${STEP_TITLES[missing]} still needs an answer. ${stepProblems(missing, body.answers, sydneyToday(), who)[0]}` : 'Some answers are still missing. Please review each section before submitting.', step: missing }, 400);
         const { data: done, error } = await db.rpc('fact_find_submit', { _applicant_id: applicant.id, _revision: body.revision, _answers: body.answers, _ip: req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('cf-connecting-ip') || null, _user_agent: (req.headers.get('user-agent') ?? '').slice(0, 2000) });

@@ -213,7 +213,7 @@ export default function FactFindClient() {
         const result = { name: null, at: new Date().toISOString() };
         merge(KEY, { signed: result }); applyTeam(demoTeam(asPartner)); setSigned(result);
       } else {
-        const data = await factFindCall({ action: 'submit', token, revision: revision.current, answers: latest.current.answers, position_required: true, rules: 2 });
+        const data = await factFindCall({ action: 'submit', token, revision: revision.current, answers: latest.current.answers, position_required: true, rules: 3 });
         if (data.team) setTeam(current => ({ ...current, team: data.team })); setDocs(data.documents ?? EMPTY_DOCS); setSigned(data.signed);
       }
       setSaved(true); window.scrollTo({ top: 0 });

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { BUSINESS_STRUCTURES, GENDERS, JOB_TYPES, LIVING, MARITAL, RESIDENCY, TITLES, labelOf, monthLabel, runsBusiness, type FactFindAnswers } from '../../../supabase/functions/_shared/factFindAnswers';
+import { BUSINESS_STRUCTURES, GENDERS, JOB_TYPES, LIVING, MARITAL, RESIDENCY, TITLES, labelOf, monthLabel, runsBusiness, type FactFindAnswers, dependantLines } from '../../../supabase/functions/_shared/factFindAnswers';
 
 import { PositionStatement, money } from './FactFindLook';
 export { money };
@@ -51,7 +51,7 @@ export function FactFindSummary({ answers: a, onEdit, flag }: { answers: FactFin
     </Section>
     <Section title="Dependants" step={4} onEdit={onEdit} flag={flag}>
       <Row label="Dependants" value={a.dependants === null || a.dependants === undefined ? '' : String(a.dependants)} />
-      {!!a.dependants && <Row label="Ages" value={(a.dependant_ages ?? []).map(age => age ?? '?').join(', ')} />}
+      {!!a.dependants && (dependantLines(a)?.map((line, i) => <Row key={i} label={`Dependant ${i + 1}`} value={line} />) ?? <Row label="Ages" value={(a.dependant_ages ?? []).map(age => age ?? '?').join(', ')} />)}
     </Section>
     <Section title="Assets & liabilities" step={5} onEdit={onEdit}>
       <PositionStatement answers={a} />

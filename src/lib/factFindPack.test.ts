@@ -53,6 +53,14 @@ describe('signed answer pack', () => {
     expect(Object.fromEntries(sections.find(s => s.title === 'Assets')!.rows)).toMatchObject({ Super: 'Hostplus · $80,000', 'Bank account 1': 'ANZ · $2,000 · Wages paid into this account' });
     expect(factFindPack({ savings: 10000 }, options).some(s => s.title.startsWith('Superannuation, insurance'))).toBe(false);
   });
+  it('lists each dependant with name, date of birth and age at submission, and keeps the Ages row for answers saved with ages only', () => {
+    const options = { consent: null, signature: { name: null, at: '2026-12-29T01:00:00Z' } };
+    const rowsOf = (answers: Parameters<typeof factFindPack>[0]) => factFindPack(answers, options).find(s => s.title === 'Dependants')!.rows;
+    expect(rowsOf({ dependants: 2, dependant_ages: [7, 3], dependant_list: [{ name: 'Mia Dummy', dob: '2019-04-02' }, { name: 'Leo Dummy', dob: '2023-11-20' }] }))
+      .toEqual([['Number of dependants', '2'], ['Dependant 1', 'Mia Dummy · Born 02/04/2019 · Age 7'], ['Dependant 2', 'Leo Dummy · Born 20/11/2023 · Age 3']]);
+    expect(rowsOf({ dependants: 2, dependant_ages: [4, 9] })).toEqual([['Number of dependants', '2'], ['Ages', '4, 9']]);
+    expect(rowsOf({ dependants: 0, dependant_ages: [] })).toEqual([['Number of dependants', '0']]);
+  });
   it('writes a vehicle as make and model, estimated value and amount owing, and the new About answers only when given', () => {
     const options = { consent: null, signature: { name: null, at: '2026-12-29T01:00:00Z' } };
     const sections = factFindPack({ title: 'ms', first_name: 'Dana', middle_name: 'Lee', last_name: 'Example', gender: 'female', residency: 'permanent', postal_same: 'no', postal_address: 'PO Box 12, Parramatta NSW 2150',

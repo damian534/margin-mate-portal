@@ -3,7 +3,7 @@ import { Check, MapPin, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ASSET_TYPES, BUSINESS_STRUCTURES, GENDERS, JOB_TYPES, LIABILITY_GROUPS, LIVING, MARITAL, REQUIRED_POSITION, RESIDENCY, TITLES, YES_NO, assetLoans, bankAccounts, historyCoverage, keptDeclarations, liabilityKind, liabilityType, loanAnswer, positionTotals, requiredAnswer, requiredHas, runsBusiness, type FactFindAccount, type FactFindInsurance, type RequiredKey, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle } from '../../../supabase/functions/_shared/factFindAnswers';
+import { ASSET_TYPES, BUSINESS_STRUCTURES, GENDERS, JOB_TYPES, LIABILITY_GROUPS, LIVING, MARITAL, REQUIRED_POSITION, RESIDENCY, TITLES, YES_NO, assetLoans, bankAccounts, historyCoverage, keptDeclarations, liabilityKind, liabilityType, loanAnswer, positionTotals, requiredAnswer, requiredHas, runsBusiness, type FactFindAccount, type FactFindInsurance, type RequiredKey, type FactFindAddress, type FactFindAnswers, type FactFindJob, type FactFindLiability, type FactFindProperty, type FactFindVehicle, ageFromDob, sydneyToday, type FactFindDependant } from '../../../supabase/functions/_shared/factFindAnswers';
 import { MIN_LOCALITY_INPUT, composeAddress, loadLocalities, parseAddress, searchLocalities, type Locality } from '@/lib/auLocalities';
 import { FactFindSummary, money } from './FactFindSummary';
 import { PositionStatement } from './FactFindLook';
@@ -185,12 +185,24 @@ export function EmploymentStep({ answers: a, change, today, forName }: StepProps
 
 export function DependantsStep({ answers: a, change, forName }: StepProps) {
   const invalid = useInvalid('dependants');
-  const count = a.dependants ?? null; const ages = a.dependant_ages ?? [];
-  const setCount = (next: number) => change({ dependants: next, dependant_ages: Array.from({ length: next }, (_, i) => ages[i] ?? null) });
+  const count = a.dependants ?? null; const ages = a.dependant_ages ?? []; const today = sydneyToday();
+  const people = Array.from({ length: count ?? 0 }, (_, i) => a.dependant_list?.[i] ?? { name: '', dob: '' });
+  const setCount = (next: number) => change({ dependants: next, dependant_ages: Array.from({ length: next }, (_, i) => ages[i] ?? null), dependant_list: Array.from({ length: next }, (_, i) => a.dependant_list?.[i] ?? { name: '', dob: '' }) });
+  // The age is worked out from the date of birth and saved beside it, so nobody types it; an age saved earlier stays until a date of birth replaces it.
+  const setPerson = (i: number, patch: Partial<FactFindDependant>) => {
+    const next = people.map((p, j) => j === i ? { ...p, ...patch } : p); const age = ageFromDob(next[i].dob, today);
+    change({ dependant_list: next, dependant_ages: people.map((_, j) => j === i && patch.dob !== undefined ? (age !== null && age <= 99 ? age : null) : ages[j] ?? null) });
+  };
   return <><Heading eyebrow={forName ? `${forName} · dependants` : 'Dependants'} title={forName ? `Does anyone depend on ${forName} financially?` : 'Does anyone depend on you financially?'} hint="Usually children under 18 who live with you." />
     <div className="space-y-6">
       <div className="space-y-2 group" role="radiogroup" aria-label="Number of dependants" data-field="dependants" data-invalid={invalid}><p className={`text-sm font-medium ${badLabel}`}>How many dependants?</p><div className="grid grid-cols-4 gap-2">{[0, 1, 2, 3, 4, 5, 6, 7].map(n => <button key={n} type="button" role="radio" aria-checked={count === n} onClick={() => setCount(n)} className={`h-14 rounded-xl border text-base font-medium ${count === n ? 'bg-primary text-primary-foreground border-primary' : `bg-card border-input hover:bg-muted ${bad}`}`}>{n === 0 ? 'None' : n}</button>)}</div></div>
-      {!!count && <div className="grid grid-cols-2 gap-4">{ages.map((age, i) => <Whole key={i} id={`dependant-age-${i}`} label={`Age of dependant ${i + 1}`} max={99} value={age} onChange={v => change({ dependant_ages: ages.map((x, j) => j === i ? v : x) })} />)}</div>}
+      {people.map((p, i) => { const age = ageFromDob(p.dob, today); return <div key={i} className="space-y-4 rounded-xl border bg-card p-4" data-testid={`dependant-${i}`}>
+        <p className="text-sm font-medium">Dependant {i + 1}</p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Text id={`dependant-name-${i}`} label="Name" maxLength={100} value={p.name} onChange={v => setPerson(i, { name: v })} />
+          <Text id={`dependant-dob-${i}`} label="Date of birth" type="date" max={today} value={p.dob} onChange={v => setPerson(i, { dob: v })} hint={age !== null ? `Age ${age}` : !p.dob && (ages[i] ?? null) !== null ? `You told us age ${ages[i]} — please add their date of birth.` : undefined} />
+        </div>
+      </div>; })}
     </div></>;
 }
 

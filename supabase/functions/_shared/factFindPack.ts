@@ -1,6 +1,6 @@
 // The content of an applicant's signed answer pack, as plain sections of label/value rows.
 // Dependency-free so the PDF writer and the tests share one definition of what the pack says.
-import { BUSINESS_STRUCTURES, GENDERS, JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, RESIDENCY, TITLES, assetLoans, bankAccounts, labelOf, liabilityKind, liabilityType, loanAnswer, monthLabel, positionTotals, requiredLines, runsBusiness, vehicleOwing, type FactFindAnswers } from './factFindAnswers.ts';
+import { BUSINESS_STRUCTURES, GENDERS, JOB_TYPES, LIABILITY_TYPES, LIVING, MARITAL, RESIDENCY, TITLES, assetLoans, bankAccounts, labelOf, liabilityKind, liabilityType, loanAnswer, monthLabel, positionTotals, requiredLines, runsBusiness, vehicleOwing, type FactFindAnswers, dependantLines, sydneyToday } from './factFindAnswers.ts';
 
 export type PackSection = { title: string; rows: [string, string][] };
 export type PackMeta = {
@@ -13,6 +13,8 @@ export const sydneyDateTime = (iso?: string | null) => iso ? new Intl.DateTimeFo
 const join = (parts: (string | false | null | undefined)[]) => parts.map(p => (p || '').toString().trim()).filter(Boolean).join(' · ');
 
 export function factFindPack(a: FactFindAnswers, meta: PackMeta): PackSection[] {
+  // Dependants' ages are as at the day the fact find was submitted, so the PDF never changes after the fact.
+  const submitted = new Date(meta.signature.at ?? ''); const asAt = Number.isNaN(submitted.getTime()) ? sydneyToday() : sydneyToday(submitted);
   const totals = positionTotals(a); const loans = assetLoans(a);
   const row = (label: string, value?: string | null): [string, string] => [label, value?.toString().trim() || '—'];
   return [
@@ -41,7 +43,7 @@ export function factFindPack(a: FactFindAnswers, meta: PackMeta): PackSection[] 
         ];
       }),
     },
-    { title: 'Dependants', rows: [row('Number of dependants', a.dependants === null || a.dependants === undefined ? '' : String(a.dependants)), ...(a.dependants ? [row('Ages', (a.dependant_ages ?? []).map(age => age ?? '?').join(', '))] : [])] },
+    { title: 'Dependants', rows: [row('Number of dependants', a.dependants === null || a.dependants === undefined ? '' : String(a.dependants)), ...(a.dependants ? dependantLines(a, asAt)?.map((line, i) => row(`Dependant ${i + 1}`, line)) ?? [row('Ages', (a.dependant_ages ?? []).map(age => age ?? '?').join(', '))] : [])] },
     {
       title: 'Assets', rows: [
         ...(a.properties ?? []).map((p, i) => row(`Property ${i + 1}`, join([p.address, `Value ${money(p.value)}`, loanAnswer(p) === 'yes' ? 'Has a loan' : 'No loan', p.rented === 'yes' && 'Rented out']))),

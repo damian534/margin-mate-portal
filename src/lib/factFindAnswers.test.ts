@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { applicantStatus, assetLoans, bankAccounts, LIABILITY_GROUPS, liabilityKind, stepIssues, combinedTotals, dealProgress, partnerFields, firstIncompleteStep, historyCoverage, keptDeclarations, positionTotals, requiredAnswer, requiredLines, stepProblems, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
+import { ageFromDob, dependantLines, applicantStatus, assetLoans, bankAccounts, LIABILITY_GROUPS, liabilityKind, stepIssues, combinedTotals, dealProgress, partnerFields, firstIncompleteStep, historyCoverage, keptDeclarations, positionTotals, requiredAnswer, requiredLines, stepProblems, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
 
 const today = '2026-12-10';
 /** The four mandatory position categories, each answered with a declaration, so tests about other rules stay about those rules. */
@@ -45,9 +45,33 @@ describe('fact find answers', () => {
     expect(stepProblems(3, selfEmployed, today)).toEqual([]);
   });
   it('requires an age for every dependant', () => {
-    expect(stepProblems(4, { dependants: 2, dependant_ages: [3, null] }, today)).toHaveLength(1);
-    expect(stepProblems(4, { dependants: 2, dependant_ages: [3, 7] }, today)).toEqual([]);
+    // A page loaded before names and dates of birth were asked can only send ages.
+    expect(stepProblems(4, { dependants: 2, dependant_ages: [3, null] }, today, { skipDependants: true })).toHaveLength(1);
+    expect(stepProblems(4, { dependants: 2, dependant_ages: [3, 7] }, today, { skipDependants: true })).toEqual([]);
     expect(stepProblems(4, {}, today)).toHaveLength(1);
+  });
+  it('requires a name and a date of birth for every dependant, and never a typed age', () => {
+    const kids = (list: { name: string; dob: string }[]) => stepIssues(4, { dependants: list.length, dependant_list: list }, '2026-12-29');
+    expect(kids([{ name: 'Mia Dummy', dob: '2019-04-02' }])).toEqual([]);
+    expect(stepIssues(4, { dependants: 0, dependant_ages: [] }, '2026-12-29')).toEqual([]);
+    expect(kids([{ name: ' ', dob: '2019-04-02' }])).toEqual([{ field: 'dependant-name-0', text: 'Enter the name of dependant 1.' }]);
+    expect(kids([{ name: 'Mia Dummy', dob: '' }])).toEqual([{ field: 'dependant-dob-0', text: 'Enter the date of birth of Mia Dummy.' }]);
+    expect(kids([{ name: 'Mia Dummy', dob: '2026-12-30' }])).toEqual([{ field: 'dependant-dob-0', text: 'The date of birth of Mia Dummy can’t be in the future.' }]);
+    expect(kids([{ name: 'Mia Dummy', dob: '2019-02-31' }])).toEqual([{ field: 'dependant-dob-0', text: 'Check the date of birth of Mia Dummy.' }]);
+    expect(kids([{ name: 'Mia Dummy', dob: '1900-01-01' }])[0].text).toBe('Check the date of birth of Mia Dummy.');
+    // An in-progress fact find with ages only is asked for both, and keeps what it had.
+    expect(stepIssues(4, { dependants: 2, dependant_ages: [3, 7] }, '2026-12-29').map(i => i.field)).toEqual(['dependant-name-0', 'dependant-dob-0', 'dependant-name-1', 'dependant-dob-1']);
+  });
+  it('works out a dependant’s age from the date of birth and words each dependant once', () => {
+    expect(ageFromDob('2019-04-02', '2026-12-29')).toBe(7);
+    expect(ageFromDob('2019-12-30', '2026-12-29')).toBe(6);
+    expect(ageFromDob('2019-12-29', '2026-12-29')).toBe(7);
+    expect(ageFromDob('2026-12-29', '2026-12-29')).toBe(0);
+    expect([ageFromDob('2026-12-30', '2026-12-29'), ageFromDob('', '2026-12-29'), ageFromDob('2019-02-31', '2026-12-29')]).toEqual([null, null, null]);
+    expect(dependantLines({ dependants: 2, dependant_ages: [7, 5], dependant_list: [{ name: 'Mia Dummy', dob: '2019-04-02' }, { name: '', dob: '' }] }, '2026-12-29')).toEqual(['Mia Dummy · Born 02/04/2019 · Age 7', 'Age 5']);
+    // Ages only (saved before names were asked): no lines, so every view keeps its old "Ages" row.
+    expect(dependantLines({ dependants: 2, dependant_ages: [3, 7] }, '2026-12-29')).toBeNull();
+    expect(dependantLines({ dependants: 0, dependant_ages: [] }, '2026-12-29')).toBeNull();
   });
   it('totals assets, debts and repayments', () => {
     const totals = positionTotals({ properties: [{ id: 'p', address: 'x', value: 900000, loan: 500000 }], super_balance: 150000, savings: 40000, vehicles: [{ id: 'v', description: 'Car', value: 30000 }], liabilities: [{ id: 'l', type: 'credit_card', lender: 'Bank', balance: 2000, limit: 10000, repayment: 150 }] });

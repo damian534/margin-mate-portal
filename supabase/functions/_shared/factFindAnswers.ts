@@ -31,6 +31,7 @@ export type FactFindAccount = { id: string; institution: string; balance: number
 export type FactFindInsurance = { id: string; insured: number | null; insurer?: string; premium?: number | null };
 export type FactFindValued = { id: string; description: string; value: number | null };
 export type FactFindLiability = { id: string; type: string; lender: string; balance: number | null; limit: number | null; repayment: number | null };
+export type FactFindDependant = { name: string; dob: string };
 export type FactFindAnswers = {
   privacy?: boolean; credit?: boolean; typed_name?: string;
   first_name?: string; last_name?: string; dob?: string; email?: string; phone?: string; marital_status?: string;
@@ -41,6 +42,8 @@ export type FactFindAnswers = {
   addresses?: FactFindAddress[];
   jobs?: FactFindJob[];
   dependants?: number | null; dependant_ages?: (number | null)[];
+  /** Name and date of birth of each dependant, in the same order as `dependant_ages` (which the page fills from the date of birth, so nobody types an age). Asked since 29 Dec 2026; older answers hold ages only. */
+  dependant_list?: FactFindDependant[];
   properties?: FactFindProperty[]; super_balance?: number | null; vehicles?: FactFindVehicle[];
   /** Total savings as one figure — how it was asked before bank accounts could be listed one by one. Read through `bankAccounts`. */
   savings?: number | null;
@@ -144,7 +147,7 @@ export function bankAccounts(a: Pick<FactFindAnswers, 'accounts' | 'savings'>): 
 export const JOINT = [['none', 'No, just me'], ['link', 'Send them their own link'], ['enter', 'I’ll enter their details for them']] as const;
 export const PARTNER_FLAG = 'Entered by partner — must personally review and submit';
 /** The only answers one applicant may enter on behalf of another. Assets, the declaration and the signature are never included. */
-export const PARTNER_FIELDS = ['first_name', 'last_name', 'dob', 'email', 'phone', 'marital_status', 'title', 'middle_name', 'gender', 'residency', 'postal_same', 'postal_address', 'addresses', 'jobs', 'dependants', 'dependant_ages'] as const;
+export const PARTNER_FIELDS = ['first_name', 'last_name', 'dob', 'email', 'phone', 'marital_status', 'title', 'middle_name', 'gender', 'residency', 'postal_same', 'postal_address', 'addresses', 'jobs', 'dependants', 'dependant_ages', 'dependant_list'] as const;
 export function partnerFields(a: FactFindAnswers): FactFindAnswers {
   const out: Record<string, unknown> = {};
   for (const key of PARTNER_FIELDS) if (a[key] !== undefined) out[key] = a[key];
@@ -158,6 +161,23 @@ export function sydneyToday(now = new Date()) {
 }
 
 const MONTH = /^(\d{4})-(0[1-9]|1[0-2])$/;
+
+/** Whole years since a date of birth; null when the date is missing, not a real date or in the future. */
+export function ageFromDob(dob?: string, today = sydneyToday()): number | null {
+  if (!dob || !/^\d{4}-\d{2}-\d{2}$/.test(dob) || dob > today) return null;
+  const real = new Date(`${dob}T00:00:00Z`);
+  if (Number.isNaN(real.getTime()) || real.toISOString().slice(0, 10) !== dob) return null;
+  return Number(today.slice(0, 4)) - Number(dob.slice(0, 4)) - (today.slice(5) < dob.slice(5) ? 1 : 0);
+}
+/** One line per dependant (name · born · age, the age worked out from the date of birth) for the review, the staff view and the PDF. Null when no dependant has a name or date of birth, so answers saved with ages only read exactly as they always did. */
+export function dependantLines(a: Pick<FactFindAnswers, 'dependants' | 'dependant_ages' | 'dependant_list'>, today = sydneyToday()): string[] | null {
+  const list = a.dependant_list ?? []; const ages = a.dependant_ages ?? [];
+  if (!a.dependants || !list.some(d => d?.name?.trim() || d?.dob)) return null;
+  return Array.from({ length: a.dependants }, (_, i) => {
+    const d = list[i]; const derived = ageFromDob(d?.dob, today); const age = derived ?? ages[i] ?? null;
+    return [d?.name?.trim(), derived !== null && `Born ${d!.dob.split('-').reverse().join('/')}`, age !== null && `Age ${age}`].filter(Boolean).join(' · ') || '—';
+  });
+}
 const NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export function monthIndex(value?: string) { const m = MONTH.exec(value ?? ''); return m ? Number(m[1]) * 12 + Number(m[2]) - 1 : null; }
 export function monthLabel(value?: string) { const i = monthIndex(value); return i === null ? '' : `${NAMES[i % 12]} ${Math.floor(i / 12)}`; }
@@ -239,7 +259,8 @@ export const jointProblems = (a: FactFindAnswers) => JOINT.some(option => option
 /** `signature`: also require the declaration tick and typed name the earlier version ended with. */
 /** `name`: the applicant's first name, added to the mandatory-category messages when there are co-applicants. `skipRequired`: a page loaded before the four mandatory categories existed. */
 /** `skipBasic`: a page loaded before the 29 Dec 2026 additions (title, gender, residency, postal address, super fund name, wages bank), which it cannot answer. */
-type Who = { primary?: boolean; signature?: boolean; name?: string; skipRequired?: boolean; skipBasic?: boolean };
+/** `skipDependants`: a page loaded before dependants were asked for a name and date of birth; it can only send ages. */
+type Who = { primary?: boolean; signature?: boolean; name?: string; skipRequired?: boolean; skipBasic?: boolean; skipDependants?: boolean };
 /** What is still missing on a saved step, each with the control it belongs to (empty = complete). */
 export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday(), who: Who = {}): FactFindIssue[] {
   const out: FactFindIssue[] = []; const add = (field: string, text: string) => { out.push({ field, text }); };
@@ -297,6 +318,15 @@ export function stepIssues(step: number, a: FactFindAnswers, today = sydneyToday
   if (step === 4) {
     const ages = a.dependant_ages ?? [];
     if (a.dependants === null || a.dependants === undefined) add('dependants', 'Tell us how many dependants you have (0 if none).');
+    else if (basic && !who.skipDependants) {
+      for (let i = 0; i < a.dependants; i++) {
+        const d = a.dependant_list?.[i]; const named = filled(d?.name); const who_ = named ? d!.name.trim() : `dependant ${i + 1}`; const age = ageFromDob(d?.dob, today);
+        if (!named) add(`dependant-name-${i}`, `Enter the name of dependant ${i + 1}.`);
+        if (!d?.dob) add(`dependant-dob-${i}`, `Enter the date of birth of ${who_}.`);
+        else if (/^\d{4}-\d{2}-\d{2}$/.test(d.dob) && d.dob > today) add(`dependant-dob-${i}`, `The date of birth of ${who_} can’t be in the future.`);
+        else if (age === null || age > 99) add(`dependant-dob-${i}`, `Check the date of birth of ${who_}.`);
+      }
+    }
     else if (ages.length !== a.dependants) add('dependants', 'Enter the age of each dependant.');
     else if (ages.some(age => age === null)) add(`dependant-age-${ages.findIndex(age => age === null)}`, 'Enter the age of each dependant.');
   }
