@@ -53,5 +53,8 @@ describe('the Fact Find tab', () => {
     expect(within(tab).getByText(/^(Signed|Submitted) answers$/)).toBeTruthy(); expect(within(tab).getAllByRole('button', { name: /Download answers \(PDF\)/ }).length).toBeGreaterThan(0);
     within(tab).getByTestId('next-step-open-select_documents').click(); expect(opened).toHaveBeenCalledWith(true);
   });
-  it('a deal with no fact find offers to set one up', () => { show(null); expect(screen.getByTestId('fact-find-empty').textContent).toContain('No fact find yet'); });
+  it('a deal with no fact find offers to set one up, and nothing offers the retired call mode', () => {
+    show(null); expect(screen.getByTestId('fact-find-empty').textContent).toContain('No fact find yet'); expect(screen.queryByRole('button', { name: /call mode/i })).toBeNull(); cleanup();
+    show(sampleFactFinds()[3]); expect(screen.queryByRole('button', { name: /call mode/i })).toBeNull();
+  });
 });

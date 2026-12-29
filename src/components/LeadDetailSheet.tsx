@@ -56,7 +56,6 @@ import type { ClientFileTab } from '@/lib/dealFileTabs';
 import { DealDocumentChecklist } from '@/components/standalone-fact-find/DealDocumentChecklist';
 import { ClientFileTabs } from '@/components/lead/tabs/ClientFileTabs';
 import { FundingPositionTab } from '@/components/lead/tabs/FundingPositionTab';
-import { FactFindWizardDialog } from '@/components/lead/FactFindWizardDialog';
 
 import { ClientsTab } from '@/components/lead/tabs/ClientsTab';
 import { AddressesTab } from '@/components/lead/tabs/AddressesTab';
@@ -330,8 +329,6 @@ export function LeadDetailSheet({
     setNewNote('');
     setShowTaskForm(false);
   }, [lead?.id, open]);
-  const [factFindOpen, setFactFindOpen] = useState(false);
-  const [factFindVersion, setFactFindVersion] = useState(0);
 
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [editingTask, setEditingTask] = useState<{ id: string; title: string; dueDate: string } | null>(null);
@@ -1399,7 +1396,7 @@ export function LeadDetailSheet({
 
         <ClientFileTabs value={activeTab} onChange={onTabChange} />
 
-        <div className="p-6 pb-2" key={`tabbody-${factFindVersion}`}>
+        <div className="p-6 pb-2">
 
           {activeTab === 'summary' && (<>
           {/* Referral Partner */}
@@ -2539,7 +2536,7 @@ export function LeadDetailSheet({
             <div className="ff-paper !bg-transparent" data-testid="deal-fact-find-tab" key={lead.id}>
               <DealFactFindTab file={factFindFile} sample={isPreviewMode} board={dealBoard} closeHistory={(lead as unknown as CloseLead).close_history}
                 onOpenDocuments={request => { if (request) setRequestSignal(value => value + 1); onTabChange('documents'); }}
-                onCallMode={isPreviewMode ? undefined : () => setFactFindOpen(true)} onDealMoved={refreshLead} onDeleted={(find, outcome) => onFactFindDeleted?.(find, outcome)} />
+                onDealMoved={refreshLead} onDeleted={(find, outcome) => onFactFindDeleted?.(find, outcome)} />
             </div>
           </div>
           )}
@@ -2689,19 +2686,6 @@ export function LeadDetailSheet({
           })()}
         </DialogContent>
       </Dialog>
-      <FactFindWizardDialog
-        open={factFindOpen}
-        onOpenChange={setFactFindOpen}
-        leadId={lead.id}
-        isPreviewMode={isPreviewMode}
-        prefill={{
-          email: lead.email ?? undefined,
-          phone: lead.phone ?? undefined,
-          firstName: lead.first_name ?? undefined,
-          lastName: lead.last_name ?? undefined,
-        }}
-        onComplete={() => setFactFindVersion(v => v + 1)}
-      />
     </Sheet>
 
   );

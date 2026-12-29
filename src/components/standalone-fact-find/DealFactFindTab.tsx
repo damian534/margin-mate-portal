@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ClipboardCheck, ClipboardList, Loader2, Plus, Trash2 } from 'lucide-react';
+import { ClipboardCheck, Loader2, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
 import type { DealFactFindFile } from '@/hooks/useDealFactFind';
@@ -39,12 +39,11 @@ function brokerStage(find: FactFindRow) {
  * The deal file's Fact Find tab: status and Fact find %, the five Next steps, each applicant's link and answers, the
  * PDF, stage, reminders, audit trail and delete. Requested documents live in the Documents tab only.
  */
-export function DealFactFindTab({ file, sample, board, closeHistory, onOpenDocuments, onCallMode, onDealMoved, onDeleted }: {
+export function DealFactFindTab({ file, sample, board, closeHistory, onOpenDocuments, onDealMoved, onDeleted }: {
   file: DealFactFindFile; sample: boolean;
   /** The dashboard the deal sits on, which decides whether the automatic timeline can run. */ board: string | null;
   closeHistory?: CloseLead['close_history'];
   /** Opens the Documents tab; `request` also opens its Request documents window. */ onOpenDocuments: (request?: boolean) => void;
-  /** Opens the broker's own fact find form, filled in during a call. */ onCallMode?: () => void;
   /** The deal itself may have moved column with its fact find. */ onDealMoved?: () => void | Promise<void>;
   onDeleted: (find: FactFindRow, outcome: DeleteOutcome) => void | Promise<void>;
 }) {
@@ -55,7 +54,6 @@ export function DealFactFindTab({ file, sample, board, closeHistory, onOpenDocum
     else await changed();
     await onDeleted(gone, outcome);
   } });
-  const callMode = onCallMode && <Button variant="outline" className="h-11 sm:h-10 gap-2" title="Fill in the fact find yourself while you are on the phone" onClick={onCallMode}><ClipboardList className="w-4 h-4" />Fact find (call mode)</Button>;
 
   if (error) return <div role="alert" className="text-sm text-destructive">{error}<Button variant="outline" className="ml-2" onClick={() => void load()}>Retry fact find</Button></div>;
   if (!loaded) return <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Loading fact find…</p>;
@@ -64,7 +62,7 @@ export function DealFactFindTab({ file, sample, board, closeHistory, onOpenDocum
     return <>{deletion.dialog}<section className="ff-card p-6 space-y-4" aria-label="Client fact find" data-testid="fact-find-empty">
       <div className="space-y-1"><h2 className="text-lg font-semibold flex items-center gap-2"><ClipboardCheck className="w-5 h-5 text-primary" />No fact find yet</h2>
         <p className="text-sm text-muted-foreground">Set up a fact find to get a personal link you can send to this client. Nothing is sent when you set it up.</p></div>
-      <div className="flex flex-wrap gap-2"><Button className="h-11 sm:h-10 gap-2" disabled={busy || sample} onClick={() => void setUp()}><Plus className="w-4 h-4" />Set up fact find</Button>{callMode}</div>
+      <div className="flex flex-wrap gap-2"><Button className="h-11 sm:h-10 gap-2" disabled={busy || sample} onClick={() => void setUp()}><Plus className="w-4 h-4" />Set up fact find</Button></div>
     </section></>;
   }
 
@@ -98,7 +96,7 @@ export function DealFactFindTab({ file, sample, board, closeHistory, onOpenDocum
         <div className="min-w-0 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2"><h2 className="text-xl font-semibold break-words min-w-0">Fact find — {findName(find)}</h2><FactFindStatusBadge status={overview.status} /><FactFindStateBadge state={dealFactFindState(find)} />{overview.label && <span className="text-sm text-muted-foreground" data-testid="applicants-signed">{overview.label}</span>}</div>
           <p className="text-sm text-muted-foreground">{[purposeLabel(find.doc_purpose), daysSince(lastActivity(find)), `Created ${shortDate(find.created_at)}`].filter(Boolean).join(' · ')}</p>
-        </div>{callMode}
+        </div>
       </div>
       {board === 'lost' && <p className="ff-card border-warning/60 px-3 py-2 text-sm" data-testid="file-closed-banner"><span className="font-semibold">This file is closed and sits on the Lost board.</span>{closed ? ` ${entryText(closed)}.` : ''} Old personal links no longer open the fact find.</p>}
       <SplitProgress only="fact_find" find={find} documents={dealDocuments(find)} className="max-w-sm" />
