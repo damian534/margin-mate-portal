@@ -1,3 +1,4 @@
+import { DEAL_DOCUMENTS_CHANGED } from '@/lib/dealProgress';
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Download, ExternalLink, Link2, Mail, MessageSquare, PenLine, RefreshCw, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -17,8 +18,8 @@ export function useFactFindAutoRefresh(load: () => void | Promise<void>, enabled
     if (!enabled) return;
     const refresh = () => { if (document.visibilityState === 'visible') void latest.current(); };
     const every = window.setInterval(refresh, 20_000);
-    window.addEventListener('focus', refresh); document.addEventListener('visibilitychange', refresh); window.addEventListener(FACT_FIND_CHANGED, refresh);
-    return () => { window.clearInterval(every); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); window.removeEventListener(FACT_FIND_CHANGED, refresh); };
+    window.addEventListener('focus', refresh); document.addEventListener('visibilitychange', refresh); window.addEventListener(FACT_FIND_CHANGED, refresh); window.addEventListener(DEAL_DOCUMENTS_CHANGED, refresh);
+    return () => { window.clearInterval(every); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); window.removeEventListener(FACT_FIND_CHANGED, refresh); window.removeEventListener(DEAL_DOCUMENTS_CHANGED, refresh); };
   }, [enabled]);
 }
 export { FACT_FIND_SELECT, applicantDocuments, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';

@@ -1,9 +1,10 @@
 // Pure helpers behind the broker Fact Finds list, detail and deal card: link state, document states,
 // overall progress and the audit trail are all derived from saved records, never stored separately.
 import { dealProgress, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
+import { checklistDuplicates, type DealDocument } from '../../supabase/functions/_shared/dealChecklist';
 import { entryText, type CloseEntry } from './closeFile';
 import { formatDeadline, formatWhen } from '../../supabase/functions/_shared/melbourneTime';
-import { BANKSTATEMENTS_RECEIVED, checklistFor, documentCatalogue, documentProgress, hasRequest, isManualMode, itemState, stateWaiting, type DocItem, type DocRequest, type DocStateKey, type DocUpload } from '../../supabase/functions/_shared/factFindDocuments';
+import { BANKSTATEMENTS_RECEIVED, awaitingRequest, checklistFor, documentCatalogue, documentProgress, hasRequest, isManualMode, itemState, stateWaiting, type DocItem, type DocRequest, type DocStateKey, type DocUpload } from '../../supabase/functions/_shared/factFindDocuments';
 
 export type FactFindLinkRow = { id: string; created_at: string; expires_at: string; revoked_at: string | null; sent_to: string | null };
 export type FactFindFileRow = { id: string; file_name: string; file_path?: string; uploaded_at: string };
@@ -29,8 +30,11 @@ export type StepEntry = StepTick & { step: string; done: boolean };
 export type HoldEntry = { at: string; by?: string | null; by_name?: string | null; action: 'pause' | 'resume' | 'extend' | 'clear_extension'; until?: string | null; reason?: string | null };
 /** One automatic reminder, skip, failure or close, as the sending job recorded it. */
 export type ReminderLogRow = { id: string; reminder_key: string; status: 'sending' | 'sent' | 'skipped' | 'failed' | 'closed'; reason?: string | null; sent_to?: string | null; subject?: string | null; due_at?: string | null; close_at?: string | null; link_id?: string | null; test?: boolean; cycle_at: string; created_at: string; updated_at?: string | null };
-export type FactFindRow = { id: string; deal_id: string; broker_id?: string; status: string; progress_pct: number; created_at?: string; doc_purpose?: string | null; email_history?: EmailEntry[] | null; next_steps?: Record<string, StepTick> | null; next_steps_history?: StepEntry[] | null; close_off_paused?: boolean | null; close_off_extended_until?: string | null; close_off_history?: HoldEntry[] | null; fact_find_reminder_log?: ReminderLogRow[] | null; /** Stage a broker set by hand; empty means it is worked out from signatures and documents. */ stage?: string | null; stage_basis?: string | null; stage_set_at?: string | null; stage_history?: StageMove[] | null; request_history?: RequestEntry[] | null; leads?: { first_name: string | null; last_name: string | null; opportunity_name?: string | null; email?: string | null; /** The deal's own stage, and its close/reopen history. */ status?: string | null; wip_status?: string | null; close_history?: CloseEntry[] | null } | null; fact_find_applicants: FactFindApplicantRow[] };
-export const FACT_FIND_SELECT = '*,leads(first_name,last_name,opportunity_name,email,status,wip_status,close_history),fact_find_reminder_log(id,reminder_key,status,reason,sent_to,subject,due_at,close_at,link_id,test,cycle_at,created_at,updated_at),fact_find_applicants(*,fact_find_consents(*),fact_find_links(id,created_at,expires_at,revoked_at,sent_to),document_requests(id,name,fact_find_item,status,rejection_reason,reviewed_at,superseded_at,removed_at,file_name,uploaded_at,document_request_files(id,file_name,file_path,uploaded_at)))';
+/** A document requested on the deal itself, outside the fact-find checklist. */
+export type DealDocumentRow = DealDocument & { status: string; removed_at?: string | null; fact_find_applicant_id?: string | null };
+export type LeadApplicantRow = { id: string; lead_id: string; display_order: number | null };
+export type FactFindRow = { id: string; deal_id: string; broker_id?: string; status: string; progress_pct: number; created_at?: string; doc_purpose?: string | null; email_history?: EmailEntry[] | null; next_steps?: Record<string, StepTick> | null; next_steps_history?: StepEntry[] | null; close_off_paused?: boolean | null; close_off_extended_until?: string | null; close_off_history?: HoldEntry[] | null; fact_find_reminder_log?: ReminderLogRow[] | null; /** Stage a broker set by hand; empty means it is worked out from signatures and documents. */ stage?: string | null; stage_basis?: string | null; stage_set_at?: string | null; stage_history?: StageMove[] | null; request_history?: RequestEntry[] | null; leads?: { first_name: string | null; last_name: string | null; opportunity_name?: string | null; email?: string | null; /** The deal's own stage, and its close/reopen history. */ status?: string | null; wip_status?: string | null; close_history?: CloseEntry[] | null; document_requests?: DealDocumentRow[] } | null; /** The deal's own active document requests, attached by withDealDocuments when the fact find is loaded. */ deal_documents?: DealDocumentRow[]; fact_find_applicants: FactFindApplicantRow[] };
+export const FACT_FIND_SELECT = '*,leads(first_name,last_name,opportunity_name,email,status,wip_status,close_history,document_requests(lead_id,name,status,requested_at,removed_at,applicant_id,is_mir,file_name,fact_find_item,fact_find_applicant_id)),fact_find_reminder_log(id,reminder_key,status,reason,sent_to,subject,due_at,close_at,link_id,test,cycle_at,created_at,updated_at),fact_find_applicants(*,fact_find_consents(*),fact_find_links(id,created_at,expires_at,revoked_at,sent_to),document_requests(id,name,fact_find_item,status,rejection_reason,reviewed_at,superseded_at,removed_at,file_name,uploaded_at,document_request_files(id,file_name,file_path,uploaded_at)))';
 
 export const consentsOf = (applicant: FactFindApplicantRow) => Array.isArray(applicant.fact_find_consents) ? applicant.fact_find_consents : applicant.fact_find_consents ? [applicant.fact_find_consents as never] : [];
 export const applicantUploads = (applicant: FactFindApplicantRow): DocUpload[] => (applicant.document_requests ?? []).map(row => ({ item: row.fact_find_item, status: row.status, rejection_reason: row.rejection_reason, external: row.file_name === BANKSTATEMENTS_RECEIVED, files: row.document_request_files ?? [] }));
@@ -65,9 +69,22 @@ export function linkState(links: FactFindLinkRow[] | undefined, now = Date.now()
   return lapsed ? { state: 'expired', reissued, expires: lapsed, label: `Expired ${day(lapsed)}` } : { state: 'cancelled', reissued, expires: null, label: 'Cancelled — issue a new link' };
 }
 
-/** True once someone has signed but something on their checklist is still outstanding (or not yet started). */
+/** The deal's own requests that have been sent to the client: never fact-find checklist rows, removed ones or ones not sent yet. */
+export const ownDealDocuments = (find: FactFindRow) => (find.leads?.document_requests ?? []).filter(doc => !!doc.requested_at && !doc.removed_at && !doc.fact_find_item && !doc.fact_find_applicant_id);
+/** Of those, the ones really asked for on the deal: a duplicate of a checklist item is asked for through the checklist (shared rule). */
+export function activeDealDocuments(find: FactFindRow, leadApplicants: LeadApplicantRow[] = []) {
+  const duplicate = checklistDuplicates([find], leadApplicants);
+  return ownDealDocuments(find).filter(doc => !duplicate(doc));
+}
+/**
+ * True while someone has signed and any active document request is not Checked OK. Received is not enough: the
+ * reminders and the client's page use itemComplete for that, this does not. Optional, waived and removed items never
+ * hold it up, nor does a file sent before anything was requested from that applicant. A record still waiting for its
+ * automatic checklist to start counts as outstanding.
+ */
 export function awaitingDocuments(find: FactFindRow) {
-  return find.fact_find_applicants.some(applicant => { if (!applicant.signed_at) return false; const documents = applicantDocuments(applicant, find.doc_purpose); return !documents || documents.complete < documents.total; });
+  return find.fact_find_applicants.some(applicant => { if (!applicant.signed_at || awaitingRequest({ mode: applicant.doc_mode, request: applicant.doc_request })) return false; const documents = applicantDocuments(applicant, find.doc_purpose); return !documents || documents.lines.some(line => !line.item.optional && line.state !== 'checked' && !(line.item.key in (applicant.doc_waived ?? {}))); })
+    || (find.fact_find_applicants.some(applicant => applicant.signed_at) && (find.deal_documents ?? []).some(doc => doc.status !== 'approved'));
 }
 
 // ── Journey stage ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -87,7 +104,8 @@ export const documentsRequested = (find: FactFindRow) => find.fact_find_applican
 export const awaitingReview = (find: FactFindRow) => manualFlow(find) && !documentsRequested(find);
 /**
  * Where the records alone put a fact find. Once every applicant has signed it is Fact find completed until a broker
- * requests documents, then Documents requested, then Documents complete once every requested item is in. Records
+ * requests documents, then Documents requested, then Documents complete once every active request,
+ * the deal's own included, is Checked OK. Records
  * signed before the manual flow keep their automatic checklist, so they read Documents requested as soon as signed.
  */
 export function derivedStage(find: FactFindRow): JourneyStage {
@@ -126,8 +144,8 @@ export function deletionSummary(find: FactFindRow) {
 export type DealFactFindState = { key: 'not_started' | 'in_progress' | 'awaiting_documents' | 'documents_requested' | 'complete'; pending: boolean; label: string; detail: string; /** What joins the label and the detail on a chip; ' · ' unless set. */ join?: string };
 /** The chip's words, the same on every card, row and header. */
 export const stateText = (state: DealFactFindState) => state.pending ? `${state.label}${state.join ?? ' · '}${state.detail}` : state.label;
-const STATE_DETAIL = { not_started: 'Not started', in_progress: 'In progress', awaiting_documents: 'Awaiting documents', documents_requested: 'Documents requested', complete: 'Completed, documents in' } as const;
-/** The deal's fact-find state: pending until the journey stage reaches Documents complete (every applicant signed and every checklist in, or moved there by a broker). */
+const STATE_DETAIL = { not_started: 'Not started', in_progress: 'In progress', awaiting_documents: 'Awaiting documents', documents_requested: 'Documents requested', complete: 'Completed, documents checked OK' } as const;
+/** The deal's fact-find state: pending until the journey stage reaches Documents complete (every applicant signed and every document Checked OK, or moved there by a broker). */
 export function dealFactFindState(find: FactFindRow): DealFactFindState {
   // Follows the journey stage, so a manual move shows the same on deal cards as on the Fact Finds page.
   const stage = journeyStage(find);

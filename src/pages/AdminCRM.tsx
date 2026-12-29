@@ -261,7 +261,9 @@ export default function AdminCRM() {
   // A document approved, declined, removed or sent on an open deal updates the cards behind it.
   useEffect(() => {
     if (isPreviewMode) return;
-    const deal = () => void fetchLeadDocs(); const find = () => void queryClient.invalidateQueries({ queryKey: ['deal-fact-find-states'] });
+    const find = () => void queryClient.invalidateQueries({ queryKey: ['deal-fact-find-states'] });
+    // The deal's own documents also decide whether its fact find reads Documents complete.
+    const deal = () => { void fetchLeadDocs(); find(); };
     window.addEventListener(DEAL_DOCUMENTS_CHANGED, deal); window.addEventListener(FACT_FIND_CHANGED, find);
     return () => { window.removeEventListener(DEAL_DOCUMENTS_CHANGED, deal); window.removeEventListener(FACT_FIND_CHANGED, find); };
   }, [isPreviewMode]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ClipboardCheck } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
+import { withDealDocuments } from '@/lib/factFindLoad';
 import { FACT_FIND_SELECT, dealFactFindState, stateText, type DealFactFindState, type FactFindRow } from '@/lib/factFindBroker';
 
 /** The live fact find of every deal that has one, shared by all deal cards on screen. */
@@ -12,7 +13,7 @@ export function useDealFactFinds() {
     queryFn: async () => {
       const { data, error } = await supabase.from('fact_finds').select(FACT_FIND_SELECT);
       if (error) throw error;
-      return new Map((data as unknown as FactFindRow[]).map(find => [find.deal_id, find]));
+      return new Map((await withDealDocuments(data as unknown as FactFindRow[])).map(find => [find.deal_id, find]));
     },
   }).data;
 }

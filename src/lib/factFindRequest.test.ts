@@ -91,10 +91,10 @@ describe('confirming a request', () => {
     expect(journeyStage(after)).toBe('documents_requested'); expect(after.stage_basis).toBe('documents_requested');
     expect(auditTrail(after).find(event => event.kind === 'request')?.text).toBe('Documents requested — added Photo ID — driver licence (front and back) or passport, Medicare card, Most recent payslip, Previous payslip, Everyday account statements — last 3 months — by Damian Medici · stage: Fact find completed — awaiting review → Documents requested');
   });
-  it('then reaches Documents complete by itself once every requested item is in', () => {
+  it('then reaches Documents complete by itself once every requested item is Checked OK, not when it is only in', () => {
     const { find: after } = applyRequest({ ...find([person()]), ...atSigning }, BASIC, 'x');
-    const arrived = { ...after, fact_find_applicants: [{ ...after.fact_find_applicants[0], document_requests: BASIC.a1.items.map(key => file(key === PHOTO_ID ? 'passport' : key)) }] };
-    expect(journeyStage(arrived)).toBe('documents_complete');
+    const arrived = (status: string) => ({ ...after, fact_find_applicants: [{ ...after.fact_find_applicants[0], document_requests: BASIC.a1.items.map(key => file(key === PHOTO_ID ? 'passport' : key, status)) }] });
+    expect(journeyStage(arrived('uploaded'))).toBe('documents_requested'); expect(journeyStage(arrived('approved'))).toBe('documents_complete');
   });
   it('confirming the same request again changes nothing and records nothing', () => {
     const once = applyRequest(find([person()]), BASIC, 'x').find; const twice = applyRequest(once, BASIC, 'x');

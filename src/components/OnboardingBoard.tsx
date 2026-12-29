@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { FF } from '@/lib/ffLook';
 import { hasOverdueTask } from '@/lib/dealTaskUrgency';
 import { boardColumns, movePlan, placeCards, type BoardColumn, type BoardDeal, type BoardStage } from '@/lib/onboardingBoard';
+import { withDealDocuments } from '@/lib/factFindLoad';
 import { FACT_FIND_SELECT, applyStageMove, consentsOf, daysSince, findName, journeyStage, lastActivity, linkState, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
 import { SplitProgress } from '@/components/DealProgress';
 import { dealDocuments } from '@/lib/dealProgress';
@@ -99,10 +100,12 @@ export function OnboardingBoard({ deals, allDeals, wipStatuses, loading, onOpenD
     // Sample mode shows made-up fact finds on the made-up deals: moves and deletions live on this screen only.
     if (isPreviewMode) { setFinds(prev => prev.length ? prev : sampleFactFinds().map(find => ({ ...find, deal_id: sampleOnboardingDealId(find.id) }))); setFindsLoading(false); return; }
     if (!effectiveBrokerId) { setFindsLoading(false); return; }
-    const { data, error } = await supabase.from('fact_finds').select(FACT_FIND_SELECT).order('created_at', { ascending: false });
+    const { data, error: failed } = await supabase.from('fact_finds').select(FACT_FIND_SELECT).order('created_at', { ascending: false });
+    let next: FactFindRow[] = []; let error: unknown = failed;
+    if (!failed) try { next = await withDealDocuments((data ?? []) as unknown as FactFindRow[]); } catch (e) { error = e; }
     // A failed refresh keeps what is on screen; the deals still show either way.
     if (error) { if (!quiet) toast.error('Could not load fact finds. Please try again.'); setFindsLoading(false); return; }
-    setFinds((data ?? []) as unknown as FactFindRow[]); setFindsLoading(false);
+    setFinds(next); setFindsLoading(false);
   };
   useEffect(() => { void load(); }, [effectiveBrokerId, isPreviewMode]); // eslint-disable-line react-hooks/exhaustive-deps
   useFactFindAutoRefresh(() => load(true), !!effectiveBrokerId && !isPreviewMode);

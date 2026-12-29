@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { factFindCall } from '@/lib/factFindApi';
 import { FACT_FIND_SELECT, type FactFindRow } from '@/lib/factFindBroker';
+import { withDealDocuments } from '@/lib/factFindLoad';
 import { withLinksRevoked } from '@/lib/closeFile';
 import { sampleFactFinds } from '@/lib/factFindSamples';
 import { sampleOnboardingDealId } from '@/lib/leadSamples';
@@ -19,10 +20,12 @@ export function useDealFactFind(leadId: string, sample: boolean, { enabled = tru
   const load = useCallback(async () => {
     if (!on) return;
     if (sample) { setFind(prev => prev ?? sampleFactFinds().find(item => sampleOnboardingDealId(item.id) === leadId) ?? null); setLoaded(true); return; }
-    const { data, error } = await supabase.from('fact_finds').select(FACT_FIND_SELECT).eq('deal_id', leadId).maybeSingle();
+    const { data, error: failed } = await supabase.from('fact_finds').select(FACT_FIND_SELECT).eq('deal_id', leadId).maybeSingle();
+    let next: FactFindRow | null = null; let error: unknown = failed;
+    if (data && !failed) try { [next] = await withDealDocuments([data as unknown as FactFindRow]); } catch (e) { error = e; }
     if (wanted.current !== leadId) return; // Another deal was opened meanwhile.
     // A failed background refresh keeps what is on screen, with anything half-filled in it.
-    if (!error) { setFind(data as unknown as FactFindRow | null); setError(''); }
+    if (!error) { setFind(next); setError(''); }
     else if (!held.current) setError('Could not load this deal’s fact find. Please retry before making changes.');
     setLoaded(true);
   }, [leadId, sample, on]);
