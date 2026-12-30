@@ -74,13 +74,16 @@ describe('asking on the server', () => {
   const ID = '11111111-1111-4111-8111-111111111111'; const ask = { fact_find_id: ID, step: 'select_documents' };
   const deps = <T extends Partial<AssistantDeps>>(patch: T = {} as T) => ({
     caller: vi.fn(async () => ({ id: 'u1', email: DAMIAN, confirmed: true, staff: true })), canAccess: vi.fn(async () => true), ready: vi.fn(async () => ({ ok: true as const, value: null })),
-    create: vi.fn(async () => ({ ok: true as const, value: { id: 'req-1', clientName: 'Dana Dummy', createdAt: at(5) } })), config: vi.fn(() => ({ url: 'https://assistant.example.com/hook', secret: 'dummy-secret' })),
+    create: vi.fn(async () => ({ ok: true as const, value: { id: 'req-1', clientName: 'Zoë Dummy', createdAt: at(5) } })), config: vi.fn(() => ({ url: 'https://assistant.example.com/hook', secret: 'dummy-secret' })),
     post: vi.fn(async (..._args: [string, Record<string, string>, string]) => true), fail: vi.fn(async () => undefined), now: () => Date.parse(at(6)), ...patch });
   it('sends one signed notice holding only the allowed fields', async () => {
     const d = deps(); expect((await handleAssistant(ask, d)).status).toBe(200);
     const [url, headers, body] = d.post.mock.calls[0]; expect(url).toBe('https://assistant.example.com/hook'); expect(d.post).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(body)).toEqual({ request_id: 'req-1', fact_find_id: ID, client_name: 'Dana Dummy', step: 'select_documents', action: 'propose_documents', timestamp: '2026-12-29T06:00:00.000Z' });
-    expect(headers['X-Connect-Signature']).toBe(`sha256=${createHmac('sha256', 'dummy-secret').update(`${headers['X-Connect-Timestamp']}.${body}`).digest('hex')}`);
+    expect(JSON.parse(body)).toEqual({ request_id: 'req-1', fact_find_id: ID, client_name: 'Zoë Dummy', step: 'select_documents', action: 'propose_documents', timestamp: '2026-12-29T06:00:00.000Z' });
+    expect(headers['Content-Type']).toBe('application/json'); expect(headers['X-Connect-Timestamp']).toBe('2026-12-29T06:00:00.000Z');
+    expect(headers['X-Connect-Signature']).toBeUndefined();
+    expect(headers['X-Hub-Signature-256']).toBe(`sha256=${createHmac('sha256', 'dummy-secret').update(body).digest('hex')}`);
+    expect(headers['X-Hub-Signature-256']).toMatch(/^sha256=[0-9a-f]{64}$/);
   });
   it('refuses anyone but Damian’s confirmed sign-in, before looking at the deal', async () => {
     const people = [null, { id: 'u', email: 'corina@example.com', confirmed: true, staff: true }, { id: 'u', email: ASSISTANT, confirmed: true, staff: true }, { id: 'u', email: DAMIAN, confirmed: false, staff: true }, { id: 'u', email: DAMIAN, confirmed: true, staff: false }];

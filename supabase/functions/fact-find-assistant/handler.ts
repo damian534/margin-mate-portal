@@ -34,10 +34,10 @@ export type Reply = { status: number; body: Record<string, unknown> };
 const reply = (status: number, body: Record<string, unknown>): Reply => ({ status, body });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** HMAC-SHA256 of "<timestamp>.<body>", in hex: the receiver recomputes it with the shared secret and rejects old timestamps. */
-export async function signature(secret: string, timestamp: string, body: string) {
+/** GitHub-style HMAC-SHA256 of the exact JSON body bytes, in lowercase hex. */
+export async function signature(secret: string, body: string) {
   const text = new TextEncoder(); const key = await crypto.subtle.importKey('raw', text.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC', key, text.encode(`${timestamp}.${body}`)))).map(b => b.toString(16).padStart(2, '0')).join('');
+  return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC', key, text.encode(body)))).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
 export async function handleAssistant(raw: unknown, deps: AssistantDeps): Promise<Reply> {
@@ -60,7 +60,7 @@ export async function handleAssistant(raw: unknown, deps: AssistantDeps): Promis
   // Exactly these fields. Never answers, documents, links or contact details.
   const body = JSON.stringify({ request_id: created.value.id, fact_find_id: findId, client_name: created.value.clientName, step, action: ACTIONS[step], timestamp });
   let delivered = false;
-  try { delivered = await deps.post(config.url, { 'Content-Type': 'application/json', 'X-Connect-Timestamp': timestamp, 'X-Connect-Signature': `sha256=${await signature(config.secret, timestamp, body)}` }, body); }
+  try { delivered = await deps.post(config.url, { 'Content-Type': 'application/json', 'X-Connect-Timestamp': timestamp, 'X-Hub-Signature-256': `sha256=${await signature(config.secret, body)}` }, body); }
   catch { delivered = false; }
   if (!delivered) { await deps.fail(created.value.id, NOT_REACHED); return reply(502, { error: NOT_REACHED, code: 'not_reached' }); }
   return reply(200, { ok: true, request_id: created.value.id });
