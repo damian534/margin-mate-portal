@@ -435,6 +435,13 @@
       "when": 1798609172655,
       "tag": "0061_section_documents_saved_whole",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1798611072931,
+      "tag": "0062_policy_role_checks_once_per_query",
+      "breakpoints": true
     }
   ]
 }
