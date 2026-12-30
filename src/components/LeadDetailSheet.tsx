@@ -45,7 +45,7 @@ import { SectionCard } from '@/components/lead/SectionCard';
 import { FormAnswersCard } from '@/components/lead/FormAnswersCard';
 import { MarkNoShowButton } from '@/components/workflows/MarkNoShowButton';
 import { DealFactFindTab } from '@/components/standalone-fact-find/DealFactFindTab';
-import { DealNextSteps } from '@/components/standalone-fact-find/DealNextSteps';
+import { DealNextSteps, DealOnboardingStatus } from '@/components/standalone-fact-find/DealNextSteps';
 import type { ProposedDocuments } from '@/lib/factFindAssistant';
 import { SplitProgress, useRequestedDealDocs } from '@/components/DealProgress';
 import { dealDocuments } from '@/lib/dealProgress';
@@ -317,7 +317,7 @@ export function LeadDetailSheet({
   // One copy of the deal's fact find for the header and every tab.
   const factFindFile = useDealFactFind(lead?.id ?? '', isPreviewMode, { enabled: open && !!lead, linksCancelledAt: isPreviewMode ? latestClose(lead as unknown as CloseLead)?.at : null });
   const requestedDealDocs = useRequestedDealDocs(lead?.id ?? '', open && !!lead && !isPreviewMode);
-  /** Raised by the Next steps on the Summary tab: Request documents on the Documents tab, and the answers on the Fact Find tab. */
+  /** Raised by the Next steps on the Onboarding tab: Request documents on the Documents tab, and the answers on the Fact Find tab. */
   const [requestSignal, setRequestSignal] = useState(0); const [requestProposal, setRequestProposal] = useState<ProposedDocuments[] | null>(null);
   const [answersSignal, setAnswersSignal] = useState(0);
   // Tabs holding work in progress stay in place, hidden, once opened: leaving and coming back keeps everything typed.
@@ -1399,18 +1399,8 @@ export function LeadDetailSheet({
 
         <div className="p-6 pb-2">
 
-          {/* Next steps on the fact find: kept in place once opened, so a half-written email survives a tab change. */}
-          {isOpenTab('summary') && (
-          <div hidden={activeTab !== 'summary'}>
-            <div className="ff-paper !bg-transparent mb-5 empty:hidden" key={lead.id}>
-              <DealNextSteps file={factFindFile} sample={isPreviewMode} board={dealBoard}
-                onOpenAnswers={() => { setAnswersSignal(value => value + 1); onTabChange('fact_find'); }}
-                onOpenDocuments={(request, proposal) => { if (request) { setRequestProposal(proposal ?? null); setRequestSignal(value => value + 1); } onTabChange('documents'); }} />
-            </div>
-          </div>
-          )}
-
           {activeTab === 'summary' && (<>
+          {factFindFile.loaded && !factFindFile.error && <DealOnboardingStatus find={factFindFile.find} onOpen={() => onTabChange('onboarding')} />}
           {/* Referral Partner */}
           <div id="sec-referrals" className="scroll-mt-16 mb-3 rounded-lg border border-border bg-muted/20 overflow-hidden">
 
@@ -2469,6 +2459,17 @@ export function LeadDetailSheet({
 
 
         <div className="px-6 pb-6 space-y-5">
+          {/* Onboarding: kept in place once opened, so a half-written email or request survives a tab change. */}
+          {isOpenTab('onboarding') && (
+          <div hidden={activeTab !== 'onboarding'}>
+            <div className="ff-paper !bg-transparent" data-testid="deal-onboarding-tab" key={lead.id}>
+              <DealNextSteps file={factFindFile} sample={isPreviewMode} board={dealBoard}
+                onOpenAnswers={() => { setAnswersSignal(value => value + 1); onTabChange('fact_find'); }}
+                onOpenDocuments={(request, proposal) => { if (request) { setRequestProposal(proposal ?? null); setRequestSignal(value => value + 1); } onTabChange('documents'); }} />
+            </div>
+          </div>
+          )}
+
           {/* Documents: one tab for both sources. Kept in place once opened, so a half-made request survives a tab change. */}
           {isOpenTab('documents') && (
           <div hidden={activeTab !== 'documents'}>

@@ -157,8 +157,9 @@ export default function AdminCRM() {
   useEffect(() => {
     const t = searchParams.get('tab');
     if (!t) return;
-    // Beside a deal, an older ?tab= can name one of the deal file's own tabs; anything else is a dashboard.
-    if (urlLead && parseFileTab(t)) { setSearchParams(prev => { const next = withDealFile(prev, urlLead, urlFileTab ?? 'summary'); next.delete('tab'); return next; }, { replace: true }); return; }
+    // Beside a deal, an older ?tab= can name one of the deal file's own tabs, except onboarding: that word always names the CRM dashboard.
+    const legacyFileTab = parseFileTab(t);
+    if (urlLead && legacyFileTab && legacyFileTab !== 'onboarding') { setSearchParams(prev => { const next = withDealFile(prev, urlLead, urlFileTab ?? 'summary'); next.delete('tab'); return next; }, { replace: true }); return; }
     if (t !== activeTab) setActiveTab(t);
     setSearchParams(prev => { const next = new URLSearchParams(prev); next.delete('tab'); return next; }, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps

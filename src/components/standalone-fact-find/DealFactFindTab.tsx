@@ -31,13 +31,13 @@ function brokerStage(find: FactFindRow) {
 
 /**
  * The deal file's Fact Find tab: status and Fact find %, each applicant's link and answers, the PDF, stage, reminders,
- * audit trail and delete. The Next steps live on the Summary tab, requested documents in the Documents tab only.
+ * audit trail and delete. The Next steps live on the Onboarding tab, requested documents in the Documents tab only.
  */
 export function DealFactFindTab({ file, sample, board, closeHistory, answersSignal, onDealMoved, onDeleted }: {
   file: DealFactFindFile; sample: boolean;
   /** The dashboard the deal sits on, which decides whether the automatic timeline can run. */ board: string | null;
   closeHistory?: CloseLead['close_history'];
-  /** Changes when the Next steps on the Summary tab ask to go to the answers. */ answersSignal?: number;
+  /** Changes when the Next steps on the Onboarding tab ask to go to the answers. */ answersSignal?: number;
   /** The deal itself may have moved column with its fact find. */ onDealMoved?: () => void | Promise<void>;
   onDeleted: (find: FactFindRow, outcome: DeleteOutcome) => void | Promise<void>;
 }) {

@@ -12,25 +12,26 @@ vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'u1', email: '
 vi.mock('@/components/AppHeader', () => ({ AppHeader: () => null }));
 import FactFind from '@/pages/FactFind';
 import { DealFactFindTab } from '@/components/standalone-fact-find/DealFactFindTab';
-import { DealNextSteps } from '@/components/standalone-fact-find/DealNextSteps';
+import { DealNextSteps, DealOnboardingStatus } from '@/components/standalone-fact-find/DealNextSteps';
 import type { DealFactFindFile } from '@/hooks/useDealFactFind';
 afterEach(() => { cleanup(); mocks.preview = true; mocks.row = null; });
 
 describe('addresses that open a deal’s file', () => {
   const tab = (address: string) => { const url = new URL(address, 'https://x.test'); return fileTabFrom(url.searchParams, url.hash); };
-  it('has Fact Find and Documents straight after Summary', () => expect(CLIENT_FILE_TABS.slice(0, 3).map(t => t.label)).toEqual(['Summary', 'Fact Find', 'Documents']));
+  it('has Onboarding, Fact Find and Documents straight after Summary', () => expect(CLIENT_FILE_TABS.slice(0, 4).map(t => t.label)).toEqual(['Summary', 'Onboarding', 'Fact Find', 'Documents']));
   it('understands new and older ways of naming a tab, and ignores a dashboard name', () => {
-    expect(tab('/admin?lead=d1&section=fact-find')).toBe('fact_find'); expect(tab('/admin?lead=d1&tab=documents')).toBe('documents'); expect(tab('/admin?lead=d1#documents')).toBe('documents');
+    expect(tab('/admin?lead=d1&section=onboarding')).toBe('onboarding'); expect(tab('/admin?lead=d1&section=fact-find')).toBe('fact_find'); expect(tab('/admin?lead=d1&tab=documents')).toBe('documents'); expect(tab('/admin?lead=d1#documents')).toBe('documents');
     expect(tab('/admin?lead=d1')).toBeNull(); expect(tab('/admin?lead=d1&tab=onboarding')).toBeNull();
   });
-  it('has eight tabs, and links naming the removed Structure or Privacy & consents tab fall back to Summary', () => {
-    expect(CLIENT_FILE_TABS.map(t => t.label)).toEqual(['Summary', 'Fact Find', 'Documents', 'Lending', 'Funds Position', 'E-Sign', 'Notes', 'Communications']);
+  it('has nine tabs, and links naming the removed Structure or Privacy & consents tab fall back to Summary', () => {
+    expect(CLIENT_FILE_TABS.map(t => t.label)).toEqual(['Summary', 'Onboarding', 'Fact Find', 'Documents', 'Lending', 'Funds Position', 'E-Sign', 'Notes', 'Communications']);
     for (const word of ['section=structure', 'section=consent', 'section=privacy-consents', 'tab=structure', 'tab=consent', 'section=unknown']) expect(tab(`/admin?lead=d1&${word}`)).toBeNull();
     expect(tab('/admin?lead=d1#structure')).toBeNull();
   });
   it('builds a link that opens the same tab, and closing keeps the rest of the address', () => {
     for (const { key } of CLIENT_FILE_TABS) expect(tab(dealFilePath('d1', key)) ?? 'summary').toBe(key);
     expect(withDealFile(new URLSearchParams('lead=d1&section=documents&preview=true'), null).toString()).toBe('preview=true');
+    const both = withDealFile(new URLSearchParams('tab=onboarding'), 'd1', 'onboarding'); expect(both.get('tab')).toBe('onboarding'); expect(both.get('section')).toBe('onboarding');
   });
 });
 
@@ -58,14 +59,20 @@ describe('the Fact Find tab', () => {
     for (const id of ['documents-progress', 'document-checklist', 'request-panel', 'waiting-on', 'next-steps']) expect(within(tab).queryByTestId(id)).toBeNull();
     expect(within(tab).getByText(/^(Signed|Submitted) answers$/)).toBeTruthy(); expect(within(tab).getAllByRole('button', { name: /Download answers \(PDF\)/ }).length).toBeGreaterThan(0);
   });
-  it('the Next steps sit on Summary and open the tools on the other tabs', () => {
+  it('the Next steps sit on Onboarding and open the tools on the other tabs', () => {
     const answers = vi.fn(); const documents = vi.fn();
     render(<QueryClientProvider client={new QueryClient()}><DealNextSteps file={file(sampleFactFinds()[3])} sample board="onboarding" onOpenAnswers={answers} onOpenDocuments={documents} /></QueryClientProvider>);
     screen.getByTestId('next-step-open-review-answers').click(); expect(answers).toHaveBeenCalledTimes(1); expect(documents).not.toHaveBeenCalled();
     screen.getByTestId('next-step-open-select_documents-request').click(); expect(documents).toHaveBeenCalledWith(true); cleanup();
-    // Nothing to follow until every applicant has completed the fact find.
+    // The full panel waits until every applicant has completed the fact find.
     render(<QueryClientProvider client={new QueryClient()}><DealNextSteps file={file(sampleFactFinds()[1])} sample board="onboarding" onOpenAnswers={answers} onOpenDocuments={documents} /></QueryClientProvider>);
-    expect(screen.queryByTestId('next-steps')).toBeNull();
+    expect(screen.queryByTestId('next-steps')).toBeNull(); expect(screen.getByTestId('onboarding-waiting').textContent).toBe('Waiting for the fact find to be completed');
+  });
+  it('Summary has one status line that opens Onboarding, including when all steps are done', () => {
+    const open = vi.fn(); const { rerender } = render(<DealOnboardingStatus find={sampleFactFinds()[3]} onOpen={open} />);
+    expect(screen.getByTestId('summary-onboarding-status').textContent).toBe('Onboarding: Step 3 of 7 · Credit check'); screen.getByTestId('summary-onboarding-status').click(); expect(open).toHaveBeenCalledTimes(1);
+    rerender(<DealOnboardingStatus find={sampleFactFinds()[4]} onOpen={open} />); expect(screen.getByTestId('summary-onboarding-status').textContent).toBe('Onboarding: All 7 steps done');
+    rerender(<DealOnboardingStatus find={null} onOpen={open} />); expect(screen.getByTestId('summary-onboarding-status').textContent).toBe('Onboarding: Waiting for the fact find to be completed');
   });
   it('a deal with no fact find offers to set one up, and nothing offers the retired call mode', () => {
     show(null); expect(screen.getByTestId('fact-find-empty').textContent).toContain('No fact find yet'); expect(screen.queryByRole('button', { name: /call mode/i })).toBeNull(); cleanup();

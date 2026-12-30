@@ -30,6 +30,7 @@ export const NEXT_STEPS: NextStep[] = [
     todo: 'Confirm that every requested document is in and Checked OK, with nothing left to re-upload.',
     done: 'Done when every requested document is Checked OK.' },
 ];
+export const ONBOARDING_WAITING = 'Waiting for the fact find to be completed';
 export type Ticks = Record<string, StepTick> | null | undefined;
 const has = (ticks: Ticks, key: string) => !!ticks && Object.prototype.hasOwnProperty.call(ticks, key);
 /** Until 30 Dec 2026 step 2 was two steps. It reads as done from its own tick, or when both earlier ticks are there; one alone is not enough. */
@@ -57,6 +58,8 @@ export function nextStepLine(find: Pick<FactFindRow, 'next_steps' | 'fact_find_a
   const step = currentStep(find.next_steps);
   return step ? `Step ${step.number} of ${NEXT_STEPS.length} · ${step.short}` : `All ${NEXT_STEPS.length} steps done`;
 }
+/** The Summary line uses the same step rule as the board, with a clear waiting state before completion. */
+export const onboardingStatusLine = (find: Parameters<typeof nextStepLine>[0]) => nextStepLine(find) ?? ONBOARDING_WAITING;
 /** Steps are done in order: a step can be ticked only when every earlier one is. Returns why not, or null. */
 export function tickBlocked(ticks: Ticks, key: NextStepKey): string | null {
   const step = NEXT_STEPS.find(s => s.key === key)!; const earlier = NEXT_STEPS.find(s => s.number < step.number && !isTicked(ticks, s.key));

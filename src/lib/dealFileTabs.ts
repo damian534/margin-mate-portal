@@ -1,8 +1,9 @@
 // The deal file's tabs and the addresses that open them. One list, so the strip, the links and the old-link mapping agree.
-export type ClientFileTab = 'summary' | 'fact_find' | 'documents' | 'clients' | 'addresses' | 'employment' | 'financials' | 'lending' | 'funding' | 'esign' | 'notes' | 'communications';
+export type ClientFileTab = 'summary' | 'onboarding' | 'fact_find' | 'documents' | 'clients' | 'addresses' | 'employment' | 'financials' | 'lending' | 'funding' | 'esign' | 'notes' | 'communications';
 
 export const CLIENT_FILE_TABS: { key: ClientFileTab; label: string }[] = [
   { key: 'summary', label: 'Summary' },
+  { key: 'onboarding', label: 'Onboarding' },
   { key: 'fact_find', label: 'Fact Find' },
   { key: 'documents', label: 'Documents' },
   { key: 'lending', label: 'Lending' },
@@ -20,8 +21,14 @@ export function parseFileTab(word?: string | null): ClientFileTab | null {
   const plain = (word ?? '').toLowerCase().replace(/[^a-z]/g, '');
   return CLIENT_FILE_TABS.find(tab => tab.key.replace('_', '') === plain)?.key ?? null;
 }
-/** The tab an address asks for: ?section= first, then an older ?tab= beside a deal, then a #documents style ending. */
-export const fileTabFrom = (params: URLSearchParams, hash = ''): ClientFileTab | null => parseFileTab(params.get(FILE_TAB_PARAM)) ?? parseFileTab(params.get('tab')) ?? parseFileTab(hash);
+/** The tab an address asks for: ?section= first, then an older ?tab= beside a deal, then a #documents style ending. ?tab=onboarding is the CRM's dashboard, never the deal's tab. */
+export function fileTabFrom(params: URLSearchParams, hash = ''): ClientFileTab | null {
+  const section = parseFileTab(params.get(FILE_TAB_PARAM));
+  if (section) return section;
+  const legacy = parseFileTab(params.get('tab'));
+  if (legacy && legacy !== 'onboarding') return legacy;
+  return parseFileTab(hash);
+}
 
 /** Puts a deal and its tab on an address, keeping everything else on it. Summary is the default, so it is left out. */
 export function withDealFile(params: URLSearchParams, leadId: string | null, tab: ClientFileTab = 'summary') {

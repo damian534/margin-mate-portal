@@ -6,7 +6,7 @@ import type { ConnectEmailKind } from '../../../supabase/functions/_shared/conne
 import { factFindCall } from '@/lib/factFindApi';
 import { findName, linkState } from '@/lib/factFindBroker';
 import { withTicks, type ProposedDocuments } from '@/lib/factFindAssistant';
-import type { NextStepTool } from '@/lib/factFindNextSteps';
+import { ONBOARDING_WAITING, onboardingStatusLine, type NextStepTool } from '@/lib/factFindNextSteps';
 import { requestedLabels } from '@/lib/factFindRequest';
 import { factFindOverview } from './FactFindApplicantPanel';
 import { StepAssistant } from './FactFindAssistant';
@@ -14,9 +14,14 @@ import { NextStepsPanel } from './FactFindNextSteps';
 import { toast } from 'sonner';
 
 /**
- * The Next steps on the deal's Summary tab, once every applicant has completed the fact find. Reads the deal file's one
+ * The Next steps on the deal's Onboarding tab, once every applicant has completed the fact find. Reads the deal file's one
  * shared copy of the fact find. The tools it opens are the existing ones; each email keeps its own preview and Confirm send.
  */
+/** One keyboard-accessible Summary line; it opens the full panel on the Onboarding tab. */
+export function DealOnboardingStatus({ find, onOpen }: { find: DealFactFindFile['find']; onOpen: () => void }) {
+  return <button type="button" data-testid="summary-onboarding-status" onClick={onOpen} className="text-left text-sm font-medium text-primary underline underline-offset-4">Onboarding: {onboardingStatusLine(find)}</button>;
+}
+
 export function DealNextSteps({ file, sample, board, onOpenAnswers, onOpenDocuments }: {
   file: DealFactFindFile; sample: boolean; /** The dashboard the deal sits on: Lost and Settled deals are closed. */ board: string | null;
   /** Opens the Fact Find tab at the answers. */ onOpenAnswers: () => void;
@@ -24,7 +29,9 @@ export function DealNextSteps({ file, sample, board, onOpenAnswers, onOpenDocume
 }) {
   const { user } = useAuth(); const [emailing, setEmailing] = useState<ConnectEmailKind | null>(null);
   const { find, changed, change } = file;
-  if (!find || factFindOverview(find).status !== 'signed') return null;
+  if (!file.loaded) return <p role="status" className="text-sm text-muted-foreground">Loading fact find…</p>;
+  if (file.error) return <p role="alert" className="text-sm text-destructive">{file.error}</p>;
+  if (!find || factFindOverview(find).status !== 'signed') return <section className="ff-card p-5" data-testid="onboarding-waiting"><p className="text-sm text-muted-foreground">{ONBOARDING_WAITING}</p></section>;
   const people = [...find.fact_find_applicants].sort((a, b) => a.display_order - b.display_order); const primary = people[0];
   const others = people.slice(1).some(applicant => requestedLabels(applicant, find.doc_purpose).length > 0);
   const open = (tool: NextStepTool) => {
