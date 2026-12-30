@@ -9,6 +9,7 @@ import { z } from 'npm:zod@3';
 import { clientSender, sendAsBroker } from '../_shared/brokerEmail.ts';
 import { emailOptedOut } from '../_shared/workflowEmail.ts';
 import { callerIsStaff, staffOnlyResponse } from '../_shared/staffOnly.ts';
+import { assistantRefusedResponse, isAssistantEmail } from '../_shared/assistantAccount.ts';
 import { BODY_MAX, FINAL_KEY, SUBJECT_MAX } from '../_shared/factFindReminders.ts';
 import { previewCloseOff, runCloseOff, type CloseOffDeps } from '../_shared/closeOff.ts';
 
@@ -30,6 +31,8 @@ Deno.serve(async (req) => {
     const { data: { user } } = await caller.auth.getUser();
     if (!user) return reply({ error: 'Please sign in.' }, 401);
     if (!(await callerIsStaff(caller, user.id))) return staffOnlyResponse(corsHeaders);
+    // The assistant's account never emails a client.
+    if (isAssistantEmail(user.email)) return assistantRefusedResponse(corsHeaders);
     const parsed = Request.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return reply({ error: 'The request was not understood.', fields: parsed.error.flatten().fieldErrors }, 400);
     // Only the broker's own name and address, the brokerage's “Send as” choice and its do-not-email list are read with the service key.

@@ -10,6 +10,7 @@ import { sendTemplateEmail } from '../_shared/transactional-email-templates/send
 import { clientSender, sendAsBroker } from '../_shared/brokerEmail.ts';
 import { renderPack } from './pack.ts';
 import { MAX_FILE_BYTES, storeClientDocument } from '../_shared/clientDocumentUpload.ts';
+import { ASSISTANT_REFUSED, isAssistantEmail } from '../_shared/assistantAccount.ts';
 
 const short = (max: number) => z.string().max(max);
 const money = z.number().min(0).max(1_000_000_000).nullable();
@@ -406,6 +407,8 @@ Deno.serve(async req => {
     if (!user) return reply({ error: 'Please sign in.' }, 401);
     const { data: roles } = await caller.from('user_roles').select('role').eq('user_id', user.id);
     if (!roles?.some(r => ['broker', 'broker_staff', 'super_admin'].includes(r.role))) return reply({ error: 'Broker access required.' }, 403);
+    // The assistant's account may only download the answers PDF: links, invitations, applicants, reviews and deletion are a person's.
+    if (isAssistantEmail(user.email) && body.action !== 'pack') return reply({ error: ASSISTANT_REFUSED }, 403);
     const { data: brokerId } = await caller.rpc('get_my_broker_id', { _user_id: user.id });
     if (!brokerId) return reply({ error: 'Brokerage not found.' }, 403);
     if (body.action === 'add_applicant') {

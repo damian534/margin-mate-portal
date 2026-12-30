@@ -1,4 +1,5 @@
 import { corsHeaders } from "../_shared/cors.ts";
+import { assistantRefusedResponse, isAssistantEmail } from "../_shared/assistantAccount.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY");
@@ -30,6 +31,8 @@ Deno.serve(async (req) => {
     const { data: userData } = await userClient.auth.getUser();
     const user = userData?.user;
     if (!user) return json({ error: "Unauthorized" }, 401);
+    // The assistant's account never emails a client.
+    if (isAssistantEmail(user.email)) return assistantRefusedResponse(corsHeaders);
 
     const body = await req.json().catch(() => ({}));
     const documentId = body.document_id;

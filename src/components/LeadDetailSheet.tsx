@@ -45,6 +45,8 @@ import { SectionCard } from '@/components/lead/SectionCard';
 import { FormAnswersCard } from '@/components/lead/FormAnswersCard';
 import { MarkNoShowButton } from '@/components/workflows/MarkNoShowButton';
 import { DealFactFindTab } from '@/components/standalone-fact-find/DealFactFindTab';
+import { DealNextSteps } from '@/components/standalone-fact-find/DealNextSteps';
+import type { ProposedDocuments } from '@/lib/factFindAssistant';
 import { SplitProgress, useRequestedDealDocs } from '@/components/DealProgress';
 import { dealDocuments } from '@/lib/dealProgress';
 import { useDealFactFind } from '@/hooks/useDealFactFind';
@@ -312,18 +314,19 @@ export function LeadDetailSheet({
       setNewTaskAssignee(user.id);
     }
   }, [showTaskForm, user?.id]);
-  // One copy of the deal's fact find for the header and both tabs.
+  // One copy of the deal's fact find for the header and every tab.
   const factFindFile = useDealFactFind(lead?.id ?? '', isPreviewMode, { enabled: open && !!lead, linksCancelledAt: isPreviewMode ? latestClose(lead as unknown as CloseLead)?.at : null });
   const requestedDealDocs = useRequestedDealDocs(lead?.id ?? '', open && !!lead && !isPreviewMode);
-  /** Raised by the Next steps on the Fact Find tab to open Request documents on the Documents tab. */
-  const [requestSignal, setRequestSignal] = useState(0);
+  /** Raised by the Next steps on the Summary tab: Request documents on the Documents tab, and the answers on the Fact Find tab. */
+  const [requestSignal, setRequestSignal] = useState(0); const [requestProposal, setRequestProposal] = useState<ProposedDocuments[] | null>(null);
+  const [answersSignal, setAnswersSignal] = useState(0);
   // Tabs holding work in progress stay in place, hidden, once opened: leaving and coming back keeps everything typed.
   const docContact = useRef<{ id: string; name: string; email: string | null; phone: string | null; co: ContactOption | null } | null>(null);
   const [visited, setVisited] = useState<ClientFileTab[]>([]);
   const isOpenTab = (tab: ClientFileTab) => activeTab === tab || visited.includes(tab);
   useEffect(() => { if (open) setVisited(tabs => tabs.includes(activeTab) ? tabs : [...tabs, activeTab]); }, [activeTab, open, lead?.id]);
   useEffect(() => {
-    setVisited([activeTab]); setRequestSignal(0);
+    setVisited([activeTab]); setRequestSignal(0); setRequestProposal(null); setAnswersSignal(0);
     setNewNote('');
     setShowTaskForm(false);
   }, [lead?.id, open]);
@@ -1396,6 +1399,17 @@ export function LeadDetailSheet({
 
         <div className="p-6 pb-2">
 
+          {/* Next steps on the fact find: kept in place once opened, so a half-written email survives a tab change. */}
+          {isOpenTab('summary') && (
+          <div hidden={activeTab !== 'summary'}>
+            <div className="ff-paper !bg-transparent mb-5 empty:hidden" key={lead.id}>
+              <DealNextSteps file={factFindFile} sample={isPreviewMode} board={dealBoard}
+                onOpenAnswers={() => { setAnswersSignal(value => value + 1); onTabChange('fact_find'); }}
+                onOpenDocuments={(request, proposal) => { if (request) { setRequestProposal(proposal ?? null); setRequestSignal(value => value + 1); } onTabChange('documents'); }} />
+            </div>
+          </div>
+          )}
+
           {activeTab === 'summary' && (<>
           {/* Referral Partner */}
           <div id="sec-referrals" className="scroll-mt-16 mb-3 rounded-lg border border-border bg-muted/20 overflow-hidden">
@@ -2460,7 +2474,7 @@ export function LeadDetailSheet({
           <div hidden={activeTab !== 'documents'}>
           <div className="ff-paper !bg-transparent space-y-5" data-testid="deal-documents-tab" key={lead.id}>
             <h2 className="text-xl font-semibold">Documents</h2>
-            <DealDocumentChecklist leadId={lead.id} isPreviewMode={isPreviewMode} file={factFindFile} requestSignal={requestSignal} onOpenFactFind={() => onTabChange('fact_find')} onChecklist={setChecklistKeys} onSaved={refreshLead} />
+            <DealDocumentChecklist leadId={lead.id} isPreviewMode={isPreviewMode} file={factFindFile} requestSignal={requestSignal} requestProposal={requestProposal} onOpenFactFind={() => onTabChange('fact_find')} onChecklist={setChecklistKeys} onSaved={refreshLead} />
             <section aria-label="Other documents on this deal" data-testid="deal-documents" className="ff-card p-5 space-y-4">
               <div className="space-y-1"><h3 className="flex items-center gap-2 text-base font-semibold"><FileText className="h-4 w-4 text-primary" />Other documents on this deal</h3><p className="text-xs text-muted-foreground">Requested through the client’s document upload page, with their files, checklists and request tools.</p></div>
               <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2 ">
@@ -2526,8 +2540,7 @@ export function LeadDetailSheet({
           <div hidden={activeTab !== 'fact_find'}>
             <div className="ff-paper !bg-transparent" data-testid="deal-fact-find-tab" key={lead.id}>
               <DealFactFindTab file={factFindFile} sample={isPreviewMode} board={dealBoard} closeHistory={(lead as unknown as CloseLead).close_history}
-                onOpenDocuments={request => { if (request) setRequestSignal(value => value + 1); onTabChange('documents'); }}
-                onDealMoved={refreshLead} onDeleted={(find, outcome) => onFactFindDeleted?.(find, outcome)} />
+                answersSignal={answersSignal} onDealMoved={refreshLead} onDeleted={(find, outcome) => onFactFindDeleted?.(find, outcome)} />
             </div>
           </div>
           )}

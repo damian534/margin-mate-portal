@@ -1,5 +1,6 @@
 import { corsHeaders } from "../_shared/cors.ts";
 import { callerIsStaff, staffOnlyResponse } from "../_shared/staffOnly.ts";
+import { assistantRefusedResponse, isAssistantEmail } from "../_shared/assistantAccount.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
@@ -100,6 +101,8 @@ Deno.serve(async (req) => {
 
     // Staff only: a referral-partner account cannot email about, or write to, a deal.
     if (!(await callerIsStaff(supabaseAdmin, claimsData.claims.sub as string))) return staffOnlyResponse(corsHeaders);
+    // The assistant's account never emails a client.
+    if (isAssistantEmail(claimsData.claims.email)) return assistantRefusedResponse(corsHeaders);
 
     const body = (await req.json()) as Body;
     const { lead_id, recipient_email, recipient_name, recipient_role, recipient_contact_id,

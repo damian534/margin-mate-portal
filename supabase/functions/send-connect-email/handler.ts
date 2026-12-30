@@ -1,12 +1,13 @@
 // The whole decision path for a broker-sent email, with the outside world (sign-in, database, Resend) passed in,
 // so it can be tested without sending anything. Order matters: check the caller, check the deal, validate, send,
 // and only after Resend accepts the message record it.
+import { ASSISTANT_REFUSED, isAssistantEmail } from '../_shared/assistantAccount.ts';
 import { cleanSubject, emailProblems, hasLinkToken, isKind, renderEmailHtml, renderEmailText, sameEmail, senderFor, type ConnectEmailKind } from '../_shared/connectEmail.ts';
 
 export const ALLOWED_ROLES = ['broker', 'broker_staff', 'super_admin'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export type Caller = { id: string; email: string | null; name: string | null; roles: string[] };
+export type Caller = { id: string; /** The verified sign-in email, never the editable profile one. */ signInEmail?: string | null; email: string | null; name: string | null; roles: string[] };
 /** Everything about the deal that the send relies on, read from the database and never from the browser. */
 export type EmailContext = {
   leadId: string;
@@ -40,6 +41,7 @@ export async function handleConnectEmail(raw: unknown, deps: Deps): Promise<Repl
   const caller = await deps.caller();
   if (!caller) return reply(401, { error: 'Please sign in.' });
   if (!caller.roles.some(role => ALLOWED_ROLES.includes(role))) return reply(403, { error: 'Only brokers and their team can send client emails.' });
+  if (isAssistantEmail(caller.signInEmail)) return reply(403, { error: ASSISTANT_REFUSED });
   const input = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const leadId = text(input.lead_id); const factFindId = text(input.fact_find_id);
   if (input.action !== 'prepare' && input.action !== 'send') return reply(400, { error: 'Unknown request.' });

@@ -15,6 +15,7 @@ import { withDealDocuments } from '@/lib/factFindLoad';
 import { FACT_FIND_SELECT, applyStageMove, consentsOf, daysSince, findName, journeyStage, lastActivity, linkState, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
 import { SplitProgress } from '@/components/DealProgress';
 import { dealDocuments } from '@/lib/dealProgress';
+import { nextStepLine } from '@/lib/factFindNextSteps';
 import type { ClientFileTab } from '@/lib/dealFileTabs';
 import type { BrokerStatus } from '@/lib/brokerDocuments';
 import { sampleFactFinds } from '@/lib/factFindSamples';
@@ -190,6 +191,7 @@ export function OnboardingBoard({ deals, allDeals, wipStatuses, loading, onOpenD
                 {find && <Button variant="ghost" size="icon" className={`${FF.iconButton} hover:text-destructive`} disabled={busy} aria-label={`Delete options for ${name}`} title="Delete fact find, lead or both" data-testid="delete-bin" onClick={() => deletion.ask(find)}><Trash2 className="w-3.5 h-3.5" /></Button>}</div>
               <div className={FF.cardChips}>{overview ? <FactFindStatusBadge status={overview.status} /> : <span data-testid="no-fact-find" className={`${FF.chip} ${FF.neutral}`}>No fact find</span>}{overdue && <span className={`${FF.iconChip} ${FF.red}`}><ClipboardList className="w-3 h-3" aria-hidden />Overdue task</span>}</div>
               {(find || docs.total > 0) && <SplitProgress find={find} documents={docs} />}
+              {nextStepLine(find) && <p className={`${FF.meta} font-semibold !text-foreground`} data-testid="next-step-line">{nextStepLine(find)}</p>}
               {find ? <>
                 {overview?.label && <p className={FF.meta}>{overview.label}</p>}
                 <p className={FF.meta}>{daysSince(lastActivity(find))}</p>
@@ -226,6 +228,7 @@ export function OnboardingBoard({ deals, allDeals, wipStatuses, loading, onOpenD
               </div>
             </div>
             {(find || docs.total > 0) && <SplitProgress find={find} documents={docs} className="max-w-md" />}
+            {nextStepLine(find) && <p className={`${FF.meta} font-semibold !text-foreground`} data-testid="next-step-line">{nextStepLine(find)}</p>}
             {find && people.map((applicant, i) => <ApplicantLine key={applicant.id} applicant={applicant} purpose={find.doc_purpose} solo={people.length === 1} disabled={busy || isPreviewMode} onChanged={reload}>{i === people.length - 1 && <AddCoApplicant findId={find.id} dense disabled={busy || isPreviewMode} onAdded={reload} />}</ApplicantLine>)}
           </article>; })}
     </section>}

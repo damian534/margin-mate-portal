@@ -1,24 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ClipboardCheck, Loader2, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
 import type { DealFactFindFile } from '@/hooks/useDealFactFind';
-import { JOURNEY_LABEL, applyStageMove, auditTrail, awaitingDocuments, awaitingReview, applicantRequested, consentsOf, daysSince, dealFactFindState, findName, journeyStage, lastActivity, linkState, type FactFindRow, type JourneyStage } from '@/lib/factFindBroker';
+import { JOURNEY_LABEL, applyStageMove, auditTrail, awaitingDocuments, awaitingReview, applicantRequested, consentsOf, daysSince, dealFactFindState, findName, journeyStage, lastActivity, type FactFindRow, type JourneyStage } from '@/lib/factFindBroker';
 import { purposeLabel } from '../../../supabase/functions/_shared/factFindDocuments';
 import { SplitProgress } from '@/components/DealProgress';
 import { dealDocuments } from '@/lib/dealProgress';
-import { ConnectEmailComposer } from '@/components/ConnectEmailComposer';
-import type { ConnectEmailKind } from '../../../supabase/functions/_shared/connectEmail';
-import { factFindCall } from '@/lib/factFindApi';
 import { entryText, lastClose, type CloseLead } from '@/lib/closeFile';
 import type { DeleteOutcome } from '@/lib/deleteChoice';
-import type { NextStepKey } from '@/lib/factFindNextSteps';
-import { requestedLabels } from '@/lib/factFindRequest';
 import { useDeleteChoice } from '@/components/standalone-fact-find/DeleteChoice';
 import { AddCoApplicant, CombinedPosition, FactFindApplicantPanel, FactFindStatusBadge, factFindOverview } from './FactFindApplicantPanel';
 import { FactFindStateBadge } from './DealFactFindBadge';
 import { CloseOffSchedulePanel } from './FactFindCloseOffSchedule';
-import { NextStepsPanel } from './FactFindNextSteps';
 import { StagePanel, saveStage } from './FactFindStage';
 import { Pipeline } from './FactFindLook';
 import { toast } from 'sonner';
@@ -36,24 +30,32 @@ function brokerStage(find: FactFindRow) {
 }
 
 /**
- * The deal file's Fact Find tab: status and Fact find %, the five Next steps, each applicant's link and answers, the
- * PDF, stage, reminders, audit trail and delete. Requested documents live in the Documents tab only.
+ * The deal file's Fact Find tab: status and Fact find %, each applicant's link and answers, the PDF, stage, reminders,
+ * audit trail and delete. The Next steps live on the Summary tab, requested documents in the Documents tab only.
  */
-export function DealFactFindTab({ file, sample, board, closeHistory, onOpenDocuments, onDealMoved, onDeleted }: {
+export function DealFactFindTab({ file, sample, board, closeHistory, answersSignal, onDealMoved, onDeleted }: {
   file: DealFactFindFile; sample: boolean;
   /** The dashboard the deal sits on, which decides whether the automatic timeline can run. */ board: string | null;
   closeHistory?: CloseLead['close_history'];
-  /** Opens the Documents tab; `request` also opens its Request documents window. */ onOpenDocuments: (request?: boolean) => void;
+  /** Changes when the Next steps on the Summary tab ask to go to the answers. */ answersSignal?: number;
   /** The deal itself may have moved column with its fact find. */ onDealMoved?: () => void | Promise<void>;
   onDeleted: (find: FactFindRow, outcome: DeleteOutcome) => void | Promise<void>;
 }) {
-  const { user } = useAuth(); const [busy, setBusy] = useState(false); const [emailing, setEmailing] = useState<ConnectEmailKind | null>(null);
+  const { user } = useAuth(); const [busy, setBusy] = useState(false);
   const { find, loaded, error, load, changed, change, create } = file;
   const deletion = useDeleteChoice({ sample, onDeleted: async (gone, outcome) => {
     if (outcome.factFindDeleted) { if (sample) change(() => null); else if (!outcome.leadDeleted) await changed(); }
     else await changed();
     await onDeleted(gone, outcome);
   } });
+
+  const ready = !!find; const shown = useRef(0);
+  useEffect(() => {
+    if (!answersSignal || !ready || shown.current === answersSignal) return;
+    shown.current = answersSignal;
+    const frame = requestAnimationFrame(() => document.getElementById('fact-find-answers')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    return () => cancelAnimationFrame(frame);
+  }, [answersSignal, ready]);
 
   if (error) return <div role="alert" className="text-sm text-destructive">{error}<Button variant="outline" className="ml-2" onClick={() => void load()}>Retry fact find</Button></div>;
   if (!loaded) return <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Loading fact find…</p>;
@@ -76,19 +78,7 @@ export function DealFactFindTab({ file, sample, board, closeHistory, onOpenDocum
     catch (e) { change(() => find); toast.error((e as Error).message); }
     await changed();
   };
-  const people = ordered(find); const primary = people[0]; const overview = factFindOverview(find); const closed = lastClose({ close_history: closeHistory });
-  /** Opens the existing tool for one of the Next steps. Nothing here sends anything: each email keeps its own confirmation. */
-  const openStep = (step: NextStepKey) => {
-    if (step === 'review') document.getElementById('fact-find-answers')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    else if (step === 'mycrm') {
-      if (sample) { toast.info('Sample mode — there is no PDF to download.'); return; }
-      void (async () => { for (const applicant of people) { try { const result = await factFindCall({ action: 'pack', applicant_id: applicant.id }); const a = document.createElement('a'); a.href = result.url; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); } catch (e) { toast.error(`${applicant.name}: ${(e as Error).message}`); } } })();
-    }
-    else if (step === 'hello_pack') setEmailing('general');
-    else if (step === 'select_documents') onOpenDocuments(true);
-    else setEmailing('document_request');
-  };
-  const others = people.slice(1).some(applicant => requestedLabels(applicant, find.doc_purpose).length > 0);
+  const people = ordered(find); const overview = factFindOverview(find); const closed = lastClose({ close_history: closeHistory });
 
   return <div className="space-y-5" data-testid="fact-find-detail">
     <header className="space-y-4">
@@ -102,7 +92,6 @@ export function DealFactFindTab({ file, sample, board, closeHistory, onOpenDocum
       <SplitProgress only="fact_find" find={find} documents={dealDocuments(find)} className="max-w-sm" />
       <Pipeline stages={BROKER_STAGES} current={brokerStage(find)} label="Fact find progress" />
     </header>
-    {overview.status === 'signed' && <NextStepsPanel find={find} sample={sample} disabled={busy} onOpen={openStep} onChanged={changed} onSampleChange={ticks => change(item => ({ ...item, next_steps: ticks }))} />}
     <CombinedPosition find={find} />
     <div id="fact-find-answers" className="scroll-mt-16 space-y-5">
       {people.map(applicant => <FactFindApplicantPanel key={applicant.id} applicant={applicant} enteredByName={people.find(other => other.id === applicant.entered_by_applicant_id)?.name} onChanged={changed} disabled={busy} readOnly={sample} />)}
@@ -120,11 +109,6 @@ export function DealFactFindTab({ file, sample, board, closeHistory, onOpenDocum
       <p className="text-sm text-muted-foreground">Delete the fact find only, the lead only, or both. You choose on the next step and see exactly what is removed and kept before anything is deleted.</p>
       <Button variant="outline" className="h-11 sm:h-10 gap-2 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive" data-testid="delete-fact-find" disabled={busy || deletion.busy} onClick={() => deletion.ask(find)}><Trash2 className="w-4 h-4" />Delete…</Button>
     </section>
-    <ConnectEmailComposer open={!!emailing} onOpenChange={next => { if (!next) setEmailing(null); }} kind={emailing ?? 'general'} clientName={findName(find)} target={{ factFindId: find.id }}
-      items={primary ? requestedLabels(primary, find.doc_purpose) : []}
-      note={emailing === 'document_request' && others ? `This email lists ${primary?.name ?? 'the main applicant'}’s documents and carries their link. Co-applicants upload through their own link.` : undefined}
-      sample={sample ? { clientEmail: primary?.email || 'sample.client@example.com', firstName: (primary?.name ?? '').split(' ')[0], brokerName: 'Sample Broker', linkAvailable: linkState(primary?.fact_find_links).state === 'active' } : null}
-      onSent={() => void changed()} />
     {deletion.dialog}
   </div>;
 }

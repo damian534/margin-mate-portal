@@ -39,7 +39,7 @@ Deno.serve(async req => {
         const { data: { user } } = await caller.auth.getUser();
         if (!user) return null;
         const [{ data: roles }, { data: profile }] = await Promise.all([db.from('user_roles').select('role').eq('user_id', user.id), db.from('profiles').select('full_name,email').eq('user_id', user.id).maybeSingle()]);
-        return { id: user.id, email: profile?.email || user.email || null, name: profile?.full_name || null, roles: (roles ?? []).map(row => String(row.role)) };
+        return { id: user.id, signInEmail: user.email ?? null, email: profile?.email || user.email || null, name: profile?.full_name || null, roles: (roles ?? []).map(row => String(row.role)) };
       },
       async context(target) {
         // Read through the caller's own access, so a broker only ever reaches their own brokerage's deals.

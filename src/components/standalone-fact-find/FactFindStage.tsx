@@ -38,6 +38,6 @@ export function StagePanel({ find, onMove, disabled }: { find: FactFindRow; onMo
       {next && <Button className="h-11 sm:h-10 gap-2" disabled={disabled} data-testid="stage-next" onClick={() => onMove(find, next)}>Move to {JOURNEY_LABEL[next]}<ArrowRight className="w-4 h-4" /></Button>}
       <StageSelect find={find} onMove={onMove} disabled={disabled} className="h-11 sm:h-10 w-full sm:w-56" />
     </div>
-    <p className="text-xs text-muted-foreground">Moving a stage is recorded in the audit trail and on the deal’s timeline. Nothing is sent to the client and no workflow is started. When a client submits, the fact find lands at Fact find completed — awaiting review; follow the Next steps above, and use Request documents to choose what to ask for. Reaching Documents requested also moves the deal to Pending Documents on the Onboarding board when it is still in an earlier Onboarding column; moving back never moves the deal.</p>
+    <p className="text-xs text-muted-foreground">Moving a stage is recorded in the audit trail and on the deal’s timeline. Nothing is sent to the client and no workflow is started. When a client submits, the fact find lands at Fact find completed — awaiting review; follow the Next steps on the Summary tab, and use Request documents to choose what to ask for. Reaching Documents requested also moves the deal to Pending Documents on the Onboarding board when it is still in an earlier Onboarding column; moving back never moves the deal.</p>
   </section>;
 }

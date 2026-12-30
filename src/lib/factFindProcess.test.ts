@@ -77,17 +77,17 @@ describe('what staff read once a fact find is completed', () => {
 });
 
 describe('Next steps checklist', () => {
-  it('is exactly the five steps, in order', () => {
-    expect(NEXT_STEPS.map(step => [step.number, step.label])).toEqual([[1, 'Review the fact find'], [2, 'Upload the fact find to MyCRM'], [3, 'Send the Hello Pack'], [4, 'Select the documents to request'], [5, 'Send the document request']]);
+  it('is exactly the seven steps, in order', () => {
+    expect(NEXT_STEPS.map(step => [step.number, step.label])).toEqual([[1, 'Review the fact find'], [2, 'Enter in MyCRM and send the Hello Pack'], [3, 'Credit check'], [4, 'Select the documents to request'], [5, 'Send the document request'], [6, 'Review uploaded documents'], [7, 'Documents complete']]);
     expect(NEXT_STEPS.map(step => step.key)).toEqual([...NEXT_STEP_KEYS]);
     for (const step of NEXT_STEPS) { expect(step.todo.length).toBeGreaterThan(40); expect(step.done.startsWith('Done when')).toBe(true); }
   });
   it('steps are ticked in order and unticked from the end', () => {
-    expect(tickBlocked({}, 'review')).toBeNull(); expect(tickBlocked({}, 'hello_pack')).toBe('Finish step 1 first: Review the fact find.');
-    const two = applyTick(applyTick({}, 'review', true, 'Corina Spiteri', '2026-12-18T03:00:00Z'), 'mycrm', true, 'Corina Spiteri', '2026-12-18T03:05:00Z');
-    expect(two.review).toEqual({ at: '2026-12-18T03:00:00Z', by_name: 'Corina Spiteri' }); expect(currentStep(two)?.key).toBe('hello_pack');
-    expect(untickBlocked(two, 'review')).toBe('Untick step 2 first: Upload the fact find to MyCRM.'); expect(untickBlocked(two, 'mycrm')).toBeNull();
-    expect(Object.keys(applyTick(two, 'mycrm', false, 'x'))).toEqual(['review']);
+    expect(tickBlocked({}, 'review')).toBeNull(); expect(tickBlocked({}, 'credit_check')).toBe('Finish step 1 first: Review the fact find.');
+    const two = applyTick(applyTick({}, 'review', true, 'Corina Spiteri', '2026-12-18T03:00:00Z'), 'mycrm_pack', true, 'Corina Spiteri', '2026-12-18T03:05:00Z');
+    expect(two.review).toEqual({ at: '2026-12-18T03:00:00Z', by_name: 'Corina Spiteri' }); expect(currentStep(two)?.key).toBe('credit_check');
+    expect(untickBlocked(two, 'review')).toBe('Untick step 2 first: Enter in MyCRM and send the Hello Pack.'); expect(untickBlocked(two, 'mycrm_pack')).toBeNull();
+    expect(Object.keys(applyTick(two, 'mycrm_pack', false, 'x'))).toEqual(['review']);
   });
   it('ticking only records who and when: the database step sends nothing and enforces the same order', () => {
     const sql = read('drizzle/migrations/0047_fact_find_process_dec18.sql'); const fn = sql.slice(sql.indexOf('FUNCTION public.fact_find_next_step'), sql.indexOf('FUNCTION public.fact_find_close_off_hold'));

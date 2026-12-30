@@ -414,6 +414,13 @@
       "when": 1798587466950,
       "tag": "0058_close_off_final_team_sign_off",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798594873699,
+      "tag": "0059_next_steps_seven_and_assistant",
+      "breakpoints": true
     }
   ]
 }

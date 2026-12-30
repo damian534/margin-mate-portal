@@ -8,6 +8,7 @@ import { BrokerDocuments } from './BrokerDocuments';
 import { RequestPanel, saveRequest, type RequestResult } from './FactFindRequest';
 import { applyRequest, requestToast, type Selections } from '@/lib/factFindRequest';
 import { useDealFactFind, type DealFactFindFile } from '@/hooks/useDealFactFind';
+import type { ProposedDocuments } from '@/lib/factFindAssistant';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 
@@ -15,7 +16,7 @@ import { toast } from 'sonner';
  * The first half of the deal's Documents tab: the deal's Documents %, the Request documents flow and, for each applicant,
  * the fact-find documents exactly as that client sees them, with the broker's review actions.
  */
-export function DealDocumentChecklist({ leadId, isPreviewMode, file: shared, requestSignal, onOpenFactFind, onChecklist, onSaved }: { leadId: string; isPreviewMode: boolean; /** The deal file's shared copy of the fact find; read here when the section stands alone. */ file?: DealFactFindFile; /** Changes when the Fact Find tab's Next steps ask for the Request documents window. */ requestSignal?: number; onOpenFactFind?: () => void; /** Told which items each applicant's checklist holds (by applicant order), so the deal's own list can drop duplicates. */ onChecklist?: (keys: Record<number, string[]>) => void; onSaved?: () => void | Promise<void> }) {
+export function DealDocumentChecklist({ leadId, isPreviewMode, file: shared, requestSignal, requestProposal, onOpenFactFind, onChecklist, onSaved }: { leadId: string; isPreviewMode: boolean; /** The deal file's shared copy of the fact find; read here when the section stands alone. */ file?: DealFactFindFile; /** Changes when the Summary tab's Next steps ask for the Request documents window. */ requestSignal?: number; /** The draft list that window starts from, when opened from one. */ requestProposal?: ProposedDocuments[] | null; onOpenFactFind?: () => void; /** Told which items each applicant's checklist holds (by applicant order), so the deal's own list can drop duplicates. */ onChecklist?: (keys: Record<number, string[]>) => void; onSaved?: () => void | Promise<void> }) {
   const own = useDealFactFind(leadId, isPreviewMode, { enabled: !shared }); const { find, loaded, error, load, changed, change } = shared ?? own;
   const dealDocs = useRequestedDealDocs(leadId, !isPreviewMode);
   useEffect(() => {
@@ -43,7 +44,7 @@ export function DealDocumentChecklist({ leadId, isPreviewMode, file: shared, req
   const people = find ? [...find.fact_find_applicants].sort((a, b) => a.display_order - b.display_order) : []; const primary = people[0];
   return <div data-testid="deal-document-checklist" className="space-y-5">
     {!error && <div data-testid="deal-documents-summary" className="space-y-1"><SplitProgress only="documents" find={find} documents={dealDocuments(find, dealDocs)} className="max-w-sm" /><p className="text-xs text-muted-foreground">{DOCUMENTS_MEANING}</p></div>}
-    {find && !error && <RequestPanel find={find} onConfirm={confirm} openSignal={requestSignal} composer={{ target: { factFindId: find.id }, onSent: () => void changed(),
+    {find && !error && <RequestPanel find={find} onConfirm={confirm} openSignal={requestSignal} proposal={requestProposal} composer={{ target: { factFindId: find.id }, onSent: () => void changed(),
       sample: isPreviewMode ? { clientEmail: primary?.email || find.leads?.email || 'sample.client@example.com', firstName: (primary?.name ?? '').split(' ')[0], brokerName: 'Sample Broker', linkAvailable: linkState(primary?.fact_find_links).state === 'active' } : null }} />}
     <section aria-label="Fact find documents" data-testid="fact-find-documents" className="ff-card p-5 space-y-4">
       <div className="space-y-1"><h3 className="flex items-center gap-2 text-base font-semibold"><ClipboardList className="h-4 w-4 text-primary" />Fact find documents</h3><p className="text-xs text-muted-foreground">Requested through the client’s fact find link.</p></div>

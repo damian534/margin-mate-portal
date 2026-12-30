@@ -12,6 +12,7 @@ vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'u1', email: '
 vi.mock('@/components/AppHeader', () => ({ AppHeader: () => null }));
 import FactFind from '@/pages/FactFind';
 import { DealFactFindTab } from '@/components/standalone-fact-find/DealFactFindTab';
+import { DealNextSteps } from '@/components/standalone-fact-find/DealNextSteps';
 import type { DealFactFindFile } from '@/hooks/useDealFactFind';
 afterEach(() => { cleanup(); mocks.preview = true; mocks.row = null; });
 
@@ -50,13 +51,21 @@ describe('old fact find links', () => {
 
 describe('the Fact Find tab', () => {
   const file = (find: unknown): DealFactFindFile => ({ find, loaded: true, error: '', load: vi.fn(), changed: vi.fn(), change: vi.fn(), create: vi.fn() }) as never;
-  const show = (find: unknown, onOpenDocuments = vi.fn()) => { render(<QueryClientProvider client={new QueryClient()}><DealFactFindTab file={file(find)} sample board="onboarding" onOpenDocuments={onOpenDocuments} onDeleted={vi.fn()} /></QueryClientProvider>); return onOpenDocuments; };
-  it('shows status, Fact find %, answers, next steps and PDF, and no document list', () => {
-    const opened = show(sampleFactFinds()[3]); const tab = screen.getByTestId('fact-find-detail');
+  const show = (find: unknown) => { render(<QueryClientProvider client={new QueryClient()}><DealFactFindTab file={file(find)} sample board="onboarding" onDeleted={vi.fn()} /></QueryClientProvider>); };
+  it('shows status, Fact find %, answers and PDF, with no document list and no Next steps', () => {
+    show(sampleFactFinds()[3]); const tab = screen.getByTestId('fact-find-detail');
     expect(within(tab).getByTestId('fact-find-progress').textContent).toContain('100%');
-    for (const id of ['documents-progress', 'document-checklist', 'request-panel', 'waiting-on']) expect(within(tab).queryByTestId(id)).toBeNull();
+    for (const id of ['documents-progress', 'document-checklist', 'request-panel', 'waiting-on', 'next-steps']) expect(within(tab).queryByTestId(id)).toBeNull();
     expect(within(tab).getByText(/^(Signed|Submitted) answers$/)).toBeTruthy(); expect(within(tab).getAllByRole('button', { name: /Download answers \(PDF\)/ }).length).toBeGreaterThan(0);
-    within(tab).getByTestId('next-step-open-select_documents').click(); expect(opened).toHaveBeenCalledWith(true);
+  });
+  it('the Next steps sit on Summary and open the tools on the other tabs', () => {
+    const answers = vi.fn(); const documents = vi.fn();
+    render(<QueryClientProvider client={new QueryClient()}><DealNextSteps file={file(sampleFactFinds()[3])} sample board="onboarding" onOpenAnswers={answers} onOpenDocuments={documents} /></QueryClientProvider>);
+    screen.getByTestId('next-step-open-review-answers').click(); expect(answers).toHaveBeenCalledTimes(1); expect(documents).not.toHaveBeenCalled();
+    screen.getByTestId('next-step-open-select_documents-request').click(); expect(documents).toHaveBeenCalledWith(true); cleanup();
+    // Nothing to follow until every applicant has completed the fact find.
+    render(<QueryClientProvider client={new QueryClient()}><DealNextSteps file={file(sampleFactFinds()[1])} sample board="onboarding" onOpenAnswers={answers} onOpenDocuments={documents} /></QueryClientProvider>);
+    expect(screen.queryByTestId('next-steps')).toBeNull();
   });
   it('a deal with no fact find offers to set one up, and nothing offers the retired call mode', () => {
     show(null); expect(screen.getByTestId('fact-find-empty').textContent).toContain('No fact find yet'); expect(screen.queryByRole('button', { name: /call mode/i })).toBeNull(); cleanup();

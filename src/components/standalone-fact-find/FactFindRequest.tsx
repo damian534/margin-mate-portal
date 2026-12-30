@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { CUSTOM_NAME_MAX, MAX_CUSTOM_ITEMS, YEAR_MAX } from '../../../supabase/functions/_shared/factFindDocuments';
 import { derivedStage, documentsRequested, findName, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
 import { applyRequest, basicPreset, cleanCustomName, fullPreset, newCustomKey, factFindComplete, normalise, requestEmail, requestEmailed, requestMessage, requestOptions, requestStatus, requestable, startingSelection, type Selection, type Selections } from '@/lib/factFindRequest';
+import { selectionFrom, type ProposedDocuments } from '@/lib/factFindAssistant';
 import { BankStatementsChip } from './FactFindWaitingOn';
 import { toast } from 'sonner';
 
@@ -69,7 +70,7 @@ function ApplicantPicker({ applicant, purpose, selection, showName, onChange }: 
  * Detail view: what has been requested from each applicant, and the flow to request documents or change the request.
  * Nothing reaches the client until the broker confirms, and Connect never sends a message: the text is there to copy.
  */
-export function RequestPanel({ find, onConfirm, onEmail, composer, disabled, openSignal }: { find: FactFindRow; /** Lets staff review and send the request email from here: the selection is saved only when they press Confirm send. */ composer?: { target: ConnectEmailTarget; sample?: ComposerSample | null; onSent?: () => void }; /** Changes when another part of the page (the Next steps checklist) asks for the request dialog to open. */ openSignal?: number; /** Opens the email composer for this request. Requesting never sends anything by itself. */ onEmail?: () => void; /** Saves the request (or applies it on screen in sample mode); returns what happened, or null if it failed. */ onConfirm: (find: FactFindRow, selections: Selections) => Promise<RequestResult | null>; disabled?: boolean }) {
+export function RequestPanel({ find, onConfirm, onEmail, composer, disabled, openSignal, proposal }: { /** The assistant's approved draft list, when the request dialog is opened from it: ticked to start with, never saved by itself. */ proposal?: ProposedDocuments[] | null; find: FactFindRow; /** Lets staff review and send the request email from here: the selection is saved only when they press Confirm send. */ composer?: { target: ConnectEmailTarget; sample?: ComposerSample | null; onSent?: () => void }; /** Changes when another part of the page (the Next steps checklist) asks for the request dialog to open. */ openSignal?: number; /** Opens the email composer for this request. Requesting never sends anything by itself. */ onEmail?: () => void; /** Saves the request (or applies it on screen in sample mode); returns what happened, or null if it failed. */ onConfirm: (find: FactFindRow, selections: Selections) => Promise<RequestResult | null>; disabled?: boolean }) {
   const [open, setOpen] = useState(false); const [selections, setSelections] = useState<Selections>({}); const [busy, setBusy] = useState(false); const [message, setMessage] = useState(''); const [done, setDone] = useState<RequestResult | null>(null);
   // 'pending' reviews the selection still open in the pop-up (saved only at Confirm send); 'saved' emails the request already saved.
   const [emailing, setEmailing] = useState<null | 'pending' | 'saved'>(null); const [problem, setProblem] = useState('');
@@ -77,8 +78,8 @@ export function RequestPanel({ find, onConfirm, onEmail, composer, disabled, ope
   const sendSaved = composer ? () => setEmailing('saved') : onEmail;
   const people = requestable(find); const requested = documentsRequested(find); const all = [...find.fact_find_applicants].sort((a, b) => a.display_order - b.display_order);
   useEffect(() => { setMessage(''); }, [find.id]);
-  useEffect(() => { if (openSignal && people.length) start(); }, [openSignal]); // eslint-disable-line react-hooks/exhaustive-deps
-  const start = () => { setSelections(Object.fromEntries(people.map(applicant => [applicant.id, startingSelection(applicant, find.doc_purpose)]))); setDone(null); setProblem(''); setOpen(true); };
+  useEffect(() => { if (openSignal && people.length) start(proposal); }, [openSignal]); // eslint-disable-line react-hooks/exhaustive-deps
+  const start = (draft?: ProposedDocuments[] | null) => { setSelections(Object.fromEntries(people.map(applicant => [applicant.id, draft ? selectionFrom(applicant, find.doc_purpose, draft) : startingSelection(applicant, find.doc_purpose)]))); setDone(null); setProblem(''); setOpen(true); };
   const reviewAndSend = () => { if (!total) { setProblem('Tick at least one document first — there is nothing to send yet.'); return; } setProblem(''); setOpen(false); setEmailing('pending'); };
   const total = people.reduce((sum, applicant) => sum + (selections[applicant.id]?.items.length ?? 0), 0);
   const confirm = async () => {
@@ -93,7 +94,7 @@ export function RequestPanel({ find, onConfirm, onEmail, composer, disabled, ope
     {!complete && people.length > 0 && <p className="text-xs text-muted-foreground" data-testid="request-before-completion">Requesting documents now does not complete the fact find or move the deal: the deal stays in its current stage and the fact find reminders carry on.</p>}
     <ul className="space-y-1 text-sm">{all.map(applicant => <li key={applicant.id} data-testid="request-status" className="flex flex-wrap gap-x-2"><span className="font-medium break-words min-w-0">{applicant.name}</span><span className="text-muted-foreground">{requestStatus(applicant).label}</span></li>)}</ul>
     <div className="flex flex-wrap gap-2">
-      <Button className="h-11 sm:h-10 gap-2" disabled={disabled || !people.length} data-testid="request-documents" onClick={start}><ClipboardList className="w-4 h-4" />{requested ? 'Change document request' : 'Request documents'}</Button>
+      <Button className="h-11 sm:h-10 gap-2" disabled={disabled || !people.length} data-testid="request-documents" onClick={() => start()}><ClipboardList className="w-4 h-4" />{requested ? 'Change document request' : 'Request documents'}</Button>
       {requested && <Button variant="outline" className="h-11 sm:h-10 gap-2" data-testid="copy-request-message" onClick={() => { const text = requestMessage(find); setMessage(text); void copy(text, 'Client message copied'); }}><Copy className="w-4 h-4" />Copy client message</Button>}
       {requested && sendSaved && <Button variant="outline" className="h-11 sm:h-10 gap-2" data-testid="email-request" onClick={sendSaved}><Mail className="w-4 h-4" />Send email to client</Button>}
     </div>
