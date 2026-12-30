@@ -63,15 +63,15 @@ describe('the Fact Find tab', () => {
     const answers = vi.fn(); const documents = vi.fn();
     render(<QueryClientProvider client={new QueryClient()}><DealNextSteps file={file(sampleFactFinds()[3])} sample board="onboarding" onOpenAnswers={answers} onOpenDocuments={documents} /></QueryClientProvider>);
     screen.getByTestId('next-step-open-review-answers').click(); expect(answers).toHaveBeenCalledTimes(1); expect(documents).not.toHaveBeenCalled();
-    screen.getByTestId('next-step-open-select_documents-request').click(); expect(documents).toHaveBeenCalledWith(true); cleanup();
+    screen.getByTestId('next-step-open-send_request-request').click(); expect(documents).toHaveBeenCalledWith(true); cleanup();
     // The full panel waits until every applicant has completed the fact find.
     render(<QueryClientProvider client={new QueryClient()}><DealNextSteps file={file(sampleFactFinds()[1])} sample board="onboarding" onOpenAnswers={answers} onOpenDocuments={documents} /></QueryClientProvider>);
     expect(screen.queryByTestId('next-steps')).toBeNull(); expect(screen.getByTestId('onboarding-waiting').textContent).toBe('Waiting for the fact find to be completed');
   });
   it('Summary has one status line that opens Onboarding, including when all steps are done', () => {
     const open = vi.fn(); const { rerender } = render(<DealOnboardingStatus find={sampleFactFinds()[3]} onOpen={open} />);
-    expect(screen.getByTestId('summary-onboarding-status').textContent).toBe('Onboarding: Step 3 of 7 · Credit check'); screen.getByTestId('summary-onboarding-status').click(); expect(open).toHaveBeenCalledTimes(1);
-    rerender(<DealOnboardingStatus find={sampleFactFinds()[4]} onOpen={open} />); expect(screen.getByTestId('summary-onboarding-status').textContent).toBe('Onboarding: All 7 steps done');
+    expect(screen.getByTestId('summary-onboarding-status').textContent).toBe('Onboarding: Step 3 of 6 · Credit check'); screen.getByTestId('summary-onboarding-status').click(); expect(open).toHaveBeenCalledTimes(1);
+    rerender(<DealOnboardingStatus find={sampleFactFinds()[4]} onOpen={open} />); expect(screen.getByTestId('summary-onboarding-status').textContent).toBe('Onboarding: All 6 steps done');
     rerender(<DealOnboardingStatus find={null} onOpen={open} />); expect(screen.getByTestId('summary-onboarding-status').textContent).toBe('Onboarding: Waiting for the fact find to be completed');
   });
   it('a deal with no fact find offers to set one up, and nothing offers the retired call mode', () => {

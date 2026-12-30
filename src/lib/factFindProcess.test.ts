@@ -77,8 +77,8 @@ describe('what staff read once a fact find is completed', () => {
 });
 
 describe('Next steps checklist', () => {
-  it('is exactly the seven steps, in order', () => {
-    expect(NEXT_STEPS.map(step => [step.number, step.label])).toEqual([[1, 'Review the fact find'], [2, 'Enter in MyCRM and send the Hello Pack'], [3, 'Credit check'], [4, 'Select the documents to request'], [5, 'Send the document request'], [6, 'Review uploaded documents'], [7, 'Documents complete']]);
+  it('is exactly the six steps, in order', () => {
+    expect(NEXT_STEPS.map(step => [step.number, step.label])).toEqual([[1, 'Review the fact find'], [2, 'Enter in MyCRM and send the Hello Pack'], [3, 'Credit check'], [4, 'Approve and send the document request'], [5, 'Review uploaded documents'], [6, 'Documents complete']]);
     expect(NEXT_STEPS.map(step => step.key)).toEqual([...NEXT_STEP_KEYS]);
     for (const step of NEXT_STEPS) { expect(step.todo.length).toBeGreaterThan(40); expect(step.done.startsWith('Done when')).toBe(true); }
   });

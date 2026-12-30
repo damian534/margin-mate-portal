@@ -17,16 +17,13 @@ export const NEXT_STEPS: NextStep[] = [
   { key: 'credit_check', number: 3, label: NEXT_STEP_LABEL.credit_check, short: 'Credit check', tools: [],
     todo: 'Once the client accepts the privacy consent, run the Veda credit check and update their liabilities in MyCRM to match the report.',
     done: 'Done when the credit report is in and the liabilities in MyCRM are updated.' },
-  { key: 'select_documents', number: 4, label: NEXT_STEP_LABEL.select_documents, short: 'Select documents', tools: [{ tool: 'request', label: 'Open Request documents' }],
-    todo: 'Open Request documents and tick only what the credit report doesn’t already cover. Set the year on income statement, tax return, NOA and BAS items. Saving the selection does not email the client.',
-    done: 'Done when the request is confirmed and this fact find shows “Documents requested”.' },
-  { key: 'send_request', number: 5, label: NEXT_STEP_LABEL.send_request, short: 'Send document request', tools: [{ tool: 'request_email', label: 'Open document request email' }],
-    todo: 'Damian approves the exact email and list. Before it goes you see the client’s name, their email address and every document; it is sent only when you press Confirm send.',
+  { key: 'send_request', number: 4, label: NEXT_STEP_LABEL.send_request, short: 'Approve and send request', tools: [{ tool: 'request', label: 'Open Request documents' }, { tool: 'request_email', label: 'Open document request email' }],
+    todo: 'The assistant can propose a draft list, limited to what the credit report doesn’t already cover. Damian checks it in Request documents, changes anything and sets the years, then presses Review and send. The email shows the client’s name, their address and every document, and goes only on Confirm send.',
     done: 'Done when the document request email has been sent to the client.' },
-  { key: 'review_documents', number: 6, label: NEXT_STEP_LABEL.review_documents, short: 'Review documents', tools: [{ tool: 'documents', label: 'Open Documents' }],
+  { key: 'review_documents', number: 5, label: NEXT_STEP_LABEL.review_documents, short: 'Review documents', tools: [{ tool: 'documents', label: 'Open Documents' }],
     todo: 'Check each uploaded document. The assistant can recommend Checked OK or draft a reason to decline; Damian decides on the Documents tab.',
     done: 'Done when every uploaded document has been approved or declined.' },
-  { key: 'documents_complete', number: 7, label: NEXT_STEP_LABEL.documents_complete, short: 'Documents complete', tools: [{ tool: 'documents', label: 'Open Documents' }],
+  { key: 'documents_complete', number: 6, label: NEXT_STEP_LABEL.documents_complete, short: 'Documents complete', tools: [{ tool: 'documents', label: 'Open Documents' }],
     todo: 'Confirm that every requested document is in and Checked OK, with nothing left to re-upload.',
     done: 'Done when every requested document is Checked OK.' },
 ];
@@ -47,12 +44,17 @@ export function halfDone(ticks: Ticks): { ticked: string; missing: string; tick:
   const half = OLD_HALVES.find(key => has(ticks, key));
   return half ? { ticked: NEXT_STEP_LABEL[half], missing: NEXT_STEP_LABEL[OLD_HALVES.find(key => key !== half)!], tick: ticks![half] } : null;
 }
+/**
+ * Choosing the documents was a step of its own until 30 Dec 2026. That tick alone never finishes the merged step, which needs
+ * the request approved and sent (`send_request`), so it is shown on the open step and kept in the history.
+ */
+export const selectedEarlier = (ticks: Ticks): StepTick | null => has(ticks, 'select_documents') && !isTicked(ticks, 'send_request') ? ticks!.select_documents : null;
 /** A file whose later steps were ticked before this step existed. The step is still open; no tick is made up for it. */
 export const skippedEarlier = (ticks: Ticks, key: NextStepKey) => !isTicked(ticks, key) && NEXT_STEPS.some(later => later.number > NEXT_STEPS.find(s => s.key === key)!.number && isTicked(ticks, later.key));
 export const doneCount = (ticks: Ticks) => NEXT_STEPS.filter(step => isTicked(ticks, step.key)).length;
-/** The first step not yet ticked, or null when all seven are done. */
+/** The first step not yet ticked, or null when all six are done. */
 export const currentStep = (ticks: Ticks): NextStep | null => NEXT_STEPS.find(step => !isTicked(ticks, step.key)) ?? null;
-/** One line for a board card, e.g. "Step 3 of 7 · Credit check". Null until every applicant has completed the fact find. */
+/** One line for a board card, e.g. "Step 3 of 6 · Credit check". Null until every applicant has completed the fact find. */
 export function nextStepLine(find: Pick<FactFindRow, 'next_steps' | 'fact_find_applicants'> | null | undefined): string | null {
   if (!find?.fact_find_applicants.length || !find.fact_find_applicants.every(applicant => applicant.signed_at)) return null;
   const step = currentStep(find.next_steps);

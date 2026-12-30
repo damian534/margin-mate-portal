@@ -11,7 +11,7 @@ export const purposeLabel = (value?: string | null) => PURPOSES.find(p => p[0] =
 
 export type DocItem = { key: string; group: 'id' | 'docs'; name: string; hint: string; section: string; multiple: boolean; placeholder?: boolean; /** Asked for only if it applies; never counted as missing. */ optional?: boolean };
 export type DocUpload = { item: string | null; status?: string | null; rejection_reason?: string | null; /** The broker marked it received through the BankStatements link: no file is held. */ external?: boolean; files: { id: string; file_name?: string; uploaded_at?: string; test?: boolean }[] };
-export type DocState = { purpose: string | null; id_type: string | null; /** 'manual' when documents are asked for only after a broker's request. */ mode?: string | null; /** What the broker has requested, once they have. */ request?: { items?: string[] | null; custom?: { key: string; name: string }[] | null; years?: Record<string, string> | null; removed?: string[] | null } | null; /** The brokerage's own BankStatements link, when it has one. */ bank_link?: string | null; uploads: DocUpload[]; /** Items the broker has said are not needed. */ waived?: string[] };
+export type DocState = { purpose: string | null; id_type: string | null; /** 'manual' when documents are asked for only after a broker's request. */ mode?: string | null; /** What the broker has requested, once they have. */ request?: { items?: string[] | null; custom?: CustomDoc[] | null; years?: Record<string, string> | null; removed?: string[] | null } | null; /** The brokerage's own BankStatements link, when it has one. */ bank_link?: string | null; uploads: DocUpload[]; /** Items the broker has said are not needed. */ waived?: string[] };
 type Job = { type?: string; also_other?: string; structure?: string; bas_registered?: string };
 type Answers = { addresses?: { living?: string }[]; jobs?: Job[]; properties?: { rented?: string }[] };
 /**
@@ -151,18 +151,30 @@ export const PHOTO_ID = 'photo_id';
 /** Every template a broker can tick. The database function that saves a request accepts exactly these keys. */
 export const REQUEST_KEYS = [PHOTO_ID, 'medicare', 'payslip_recent', 'payslip_previous', 'income_statement', 'bank_statements', 'bank_savings', 'tax_returns', 'noa', 'company_tax_returns', 'bas', 'business_bank', 'loan_statements', 'rates_notice', 'rental_income', 'rental_ledger', 'contract_of_sale'] as const;
 export const MAX_CUSTOM_ITEMS = 10; export const CUSTOM_NAME_MAX = 120;
+/** The sections an extra document can be added under, in checklist order. The database function accepts exactly these. */
+export const REQUEST_SECTIONS = ['Identity', 'Income', BANK_STATEMENTS_SECTION, 'Tax Returns', 'Additional'] as const;
+export const CUSTOM_NOTE_MAX = 200;
 export const isCustomKey = (key: string) => /^custom_[a-z0-9]{6,20}$/.test(key);
-export type CustomDoc = { key: string; name: string };
+export type CustomDoc = { key: string; name: string; /** The section it was added under. Items saved before sections existed have none and read as Additional. */ section?: string | null; /** What the client reads under the name. */ note?: string | null };
+export const customSection = (doc: Pick<CustomDoc, 'section'>) => (REQUEST_SECTIONS as readonly string[]).includes(doc.section ?? '') ? doc.section! : 'Additional';
 export type DocRequest = { items?: string[] | null; custom?: CustomDoc[] | null; /** The year or period chosen for year-bearing items, by item key. */ years?: Record<string, string> | null; /** Request keys a broker took off the list, so nothing brings them back by itself. */ removed?: string[] | null; requested_at?: string | null; updated_at?: string | null };
 export const isManualMode = (mode: string | null | undefined) => mode === 'manual';
 export const hasRequest = (request: DocRequest | null | undefined): request is DocRequest => !!request && Array.isArray(request.items);
 /** The key a checklist item is requested under: the photo ID items share one. */
 export const requestKey = (entry: { key: string; group: string }) => entry.group === 'id' && entry.key !== 'medicare' ? PHOTO_ID : entry.key;
-const customItems = (request: DocRequest | null | undefined): DocItem[] => (request?.custom ?? []).filter(c => c && isCustomKey(c.key) && typeof c.name === 'string' && c.name.trim()).map(c => item(c.key, 'docs', c.name.trim(), 'Requested by your broker.', 'Additional', true));
-/** Everything a broker can request from this applicant, in checklist order, plus any items they added themselves. */
+const customItems = (request: DocRequest | null | undefined): DocItem[] => (request?.custom ?? []).filter(c => c && isCustomKey(c.key) && typeof c.name === 'string' && c.name.trim())
+  // Always in the 'docs' group, even under Identity: it is never the client's photo ID and never decides whether their ID is in.
+  .map(c => item(c.key, 'docs', c.name.trim(), c.note?.trim() || 'Requested by your broker.', customSection(c), true));
+/** Puts each extra item after the last item of its own section, so every list and email keeps the sections in order. */
+function withCustom(items: DocItem[], extra: DocItem[]) {
+  const list = [...items];
+  for (const entry of extra) { const last = list.map(i => i.section).lastIndexOf(entry.section); list.splice(last < 0 ? list.length : last + 1, 0, entry); }
+  return list;
+}
+/** Everything a broker can request from this applicant, in checklist order, with any items they added themselves at the end of their section. */
 export function documentCatalogue(idType: string | null | undefined, answers: Answers | null | undefined, request?: DocRequest | null): DocItem[] {
   const t = templates(idType, answers, request?.years);
-  return [...t.photo, t.medicare, t.payslip_recent, t.payslip_previous, t.income_statement, t.bank_statements, t.bank_savings, t.tax_returns, ...(t.company ? [] : [t.noa]), t.company_tax_returns, t.bas, t.business_bank, t.loan_statements, t.rates_notice, t.rental_income, t.rental_ledger, t.contract_of_sale, ...customItems(request)];
+  return withCustom([...t.photo, t.medicare, t.payslip_recent, t.payslip_previous, t.income_statement, t.bank_statements, t.bank_savings, t.tax_returns, ...(t.company ? [] : [t.noa]), t.company_tax_returns, t.bas, t.business_bank, t.loan_statements, t.rates_notice, t.rental_income, t.rental_ledger, t.contract_of_sale], customItems(request));
 }
 export type ChecklistSource = { purpose?: string | null; idType?: string | null; answers?: Answers | null; /** 'manual' once signed under the broker-request flow; anything else keeps the automatic checklist. */ mode?: string | null; request?: DocRequest | null; uploads?: DocUpload[] };
 /**

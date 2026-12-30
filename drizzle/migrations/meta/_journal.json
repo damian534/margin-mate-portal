@@ -421,6 +421,20 @@
       "when": 1798594873699,
       "tag": "0059_next_steps_seven_and_assistant",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1798609043446,
+      "tag": "0060_six_steps_and_section_documents",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1798609172655,
+      "tag": "0061_section_documents_saved_whole",
+      "breakpoints": true
     }
   ]
 }

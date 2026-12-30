@@ -21,11 +21,11 @@ beforeEach(() => { rpc.mockClear(); invoke.mockClear(); auth.role = 'broker'; })
 afterEach(cleanup);
 
 describe('Next steps panel on a completed fact find', () => {
-  it('shows the seven steps in order, each with what to do and what done means', () => {
+  it('shows the six steps in order, each with what to do and what done means', () => {
     render(<NextStepsPanel find={find()} onOpen={vi.fn()} onChanged={vi.fn()} />);
     const titles = screen.getAllByRole('heading', { level: 3 }).map(h => h.textContent);
-    expect(titles).toEqual(['Step 1 — Review the fact find', 'Step 2 — Enter in MyCRM and send the Hello Pack', 'Step 3 — Credit check', 'Step 4 — Select the documents to request', 'Step 5 — Send the document request', 'Step 6 — Review uploaded documents', 'Step 7 — Documents complete']);
-    expect(screen.getByTestId('next-steps-count').textContent).toBe('0 of 7 done · now: step 1');
+    expect(titles).toEqual(['Step 1 — Review the fact find', 'Step 2 — Enter in MyCRM and send the Hello Pack', 'Step 3 — Credit check', 'Step 4 — Approve and send the document request', 'Step 5 — Review uploaded documents', 'Step 6 — Documents complete']);
+    expect(screen.getByTestId('next-steps-count').textContent).toBe('0 of 6 done · now: step 1');
     expect(screen.getByTestId('next-step-review').getAttribute('data-state')).toBe('current');
     expect((screen.getByTestId('next-step-tick-mycrm_pack') as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('next-steps').textContent).toContain('It never emails, texts or sends anything to the client.');
@@ -42,10 +42,14 @@ describe('Next steps panel on a completed fact find', () => {
     const onOpen = vi.fn();
     render(<NextStepsPanel find={find({ review: { at: '2026-12-18T03:00:00Z', by_name: 'Corina Spiteri' } })} onOpen={onOpen} onChanged={vi.fn()} />);
     expect(screen.getByTestId('next-step-who-review').textContent).toContain('Ticked by Corina Spiteri');
-    expect(screen.getByTestId('next-steps-count').textContent).toBe('1 of 7 done · now: step 2');
+    expect(screen.getByTestId('next-steps-count').textContent).toBe('1 of 6 done · now: step 2');
     fireEvent.click(screen.getByTestId('next-step-open-mycrm_pack-email')); expect(onOpen).toHaveBeenCalledWith('email'); expect(rpc).not.toHaveBeenCalled();
     // The document request email cannot be opened before documents are selected.
-    expect((screen.getByTestId('next-step-open-send_request-request_email') as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId('next-step-open-send_request-request_email') as HTMLButtonElement).disabled).toBe(true); expect((screen.getByTestId('next-step-open-send_request-request') as HTMLButtonElement).disabled).toBe(false);
+  });
+  it('a file where only the documents were selected before the steps merged says so and leaves the step open', () => {
+    const tick = { at: '2026-12-18T03:00:00Z', by_name: 'Corina Spiteri' }; render(<NextStepsPanel find={find({ review: tick, mycrm_pack: tick, credit_check: tick, select_documents: tick })} onOpen={vi.fn()} onChanged={vi.fn()} />);
+    expect(screen.getByTestId('next-step-send_request').getAttribute('data-state')).toBe('current'); expect(screen.getByTestId('next-step-selected').textContent).toContain('already selected on the earlier checklist, by Corina Spiteri');
   });
   it('sample mode ticks on screen only', () => {
     const onSampleChange = vi.fn();

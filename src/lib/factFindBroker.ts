@@ -211,10 +211,13 @@ export function auditTrail(find: FactFindRow): AuditEvent[] {
   }
   return events.sort((a, b) => b.at.localeCompare(a.at));
 }
-/** The seven internal steps after a fact find is completed, in order. The database function accepts these keys, and the two older ones below. */
-export const NEXT_STEP_KEYS = ['review', 'mycrm_pack', 'credit_check', 'select_documents', 'send_request', 'review_documents', 'documents_complete'] as const;
-/** `mycrm` and `hello_pack` were separate steps until 30 Dec 2026: kept so earlier ticks still read in the history. */
-export const NEXT_STEP_LABEL: Record<string, string> = { review: 'Review the fact find', mycrm_pack: 'Enter in MyCRM and send the Hello Pack', credit_check: 'Credit check', select_documents: 'Select the documents to request', send_request: 'Send the document request', review_documents: 'Review uploaded documents', documents_complete: 'Documents complete', mycrm: 'Upload the fact find to MyCRM', hello_pack: 'Send the Hello Pack' };
+/**
+ * The six internal steps after a fact find is completed, in order. `send_request` is the merged “Approve and send” step; choosing
+ * documents (`select_documents`) was a step of its own until 30 Dec 2026. The database function accepts these keys and the older ones below.
+ */
+export const NEXT_STEP_KEYS = ['review', 'mycrm_pack', 'credit_check', 'send_request', 'review_documents', 'documents_complete'] as const;
+/** `mycrm`, `hello_pack` and `select_documents` were separate steps until 30 Dec 2026: kept so earlier ticks still read in the history. */
+export const NEXT_STEP_LABEL: Record<string, string> = { review: 'Review the fact find', mycrm_pack: 'Enter in MyCRM and send the Hello Pack', credit_check: 'Credit check', select_documents: 'Select the documents to request', send_request: 'Approve and send the document request', review_documents: 'Review uploaded documents', documents_complete: 'Documents complete', mycrm: 'Upload the fact find to MyCRM', hello_pack: 'Send the Hello Pack' };
 export const stepLabel = (key: string) => NEXT_STEP_LABEL[key] ?? key;
 const REMINDER_NAME: Record<string, string> = { day2_not_started: 'Day 2 reminder', day5_not_started: 'Day 5 reminder', day10_not_started: 'Day 7 reminder', started_not_signed: 'Started but not finished reminder', close_off_warning: 'Close-off warning', close_off_final: 'File closed email' };
 /** One line for an automatic send, skip, failure or close. */

@@ -15,7 +15,8 @@ async function selectExtra() {
   const dialog = await screen.findByRole('dialog');
   const person = within(dialog).getAllByTestId('request-applicant')[0];
   fireEvent.click(within(person).getByTestId('preset-basic'));
-  fireEvent.change(within(person).getByRole('textbox', { name: 'Add another document for Frankie Review (Sample)' }), { target: { value: 'TEST gift letter' } });
+  fireEvent.click(within(person).getByRole('button', { name: 'Add a document under Additional for Frankie Review (Sample)' }));
+  fireEvent.change(within(person).getByLabelText('Document name'), { target: { value: 'TEST gift letter' } });
   fireEvent.click(within(person).getByTestId('add-custom'));
   expect(within(person).getByRole('checkbox', { name: /TEST gift letter/ })).toHaveAttribute('aria-checked', 'true');
   return dialog;
@@ -39,6 +40,18 @@ describe('shared Documents review manual checklist', () => {
     expect(mocks.rpc).toHaveBeenCalledTimes(1);
     expect(mocks.rpc).toHaveBeenCalledWith('fact_find_request_documents', expect.objectContaining({ _fact_find_id: 'sample-6', _requests: expect.arrayContaining([expect.objectContaining({ applicant_id: 'sample-a6', custom: expect.arrayContaining([expect.objectContaining({ name: 'TEST gift letter' })]) })]) }));
     expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+  it('adds one document under Identity for both applicants, with its note, and keeps it after saving and reopening', async () => {
+    show(true); fireEvent.click(await screen.findByTestId('request-documents')); let dialog = await screen.findByRole('dialog');
+    const people = () => within(dialog).getAllByTestId('request-applicant'); const extras = () => people().map(person => within(person).queryAllByRole('checkbox', { name: /TEST passport/ }).length);
+    fireEvent.click(within(people()[0]).getByRole('button', { name: 'Add a document under Identity for Frankie Review (Sample)' }));
+    fireEvent.click(within(people()[0]).getByTestId('add-custom')); expect(within(people()[0]).getByRole('alert').textContent).toBe('Give the document a name.');
+    fireEvent.change(within(people()[0]).getByLabelText('Document name'), { target: { value: 'TEST passport' } }); fireEvent.change(within(people()[0]).getByLabelText('Note for the client (optional)'), { target: { value: 'Certified copy' } });
+    fireEvent.click(within(people()[0]).getByRole('radio', { name: 'Both applicants' })); fireEvent.click(within(people()[0]).getByTestId('add-custom')); expect(extras()).toEqual([1, 1]);
+    fireEvent.click(within(dialog).getByTestId('confirm-request')); await waitFor(() => expect(screen.getByTestId('request-panel')).toHaveAttribute('data-requested', 'true'));
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Close' })[0]); await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByTestId('request-documents')); dialog = await screen.findByRole('dialog'); expect(extras()).toEqual([1, 1]); expect(within(people()[1]).getByTestId('request-note').textContent).toBe('Note: Certified copy');
+    expect(mocks.rpc).not.toHaveBeenCalled(); expect(mocks.invoke).not.toHaveBeenCalled();
   });
   it('cancel never writes or sends', async () => {
     mocks.find = sampleFactFinds()[5]; show(false);

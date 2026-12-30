@@ -3,7 +3,7 @@ import { ArrowRight, Check, ListChecks, Loader2, Undo2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { findName, type FactFindRow } from '@/lib/factFindBroker';
-import { NEXT_STEPS, TICK_NOTE, applyTick, currentStep, doneCount, halfDone, isTicked, skippedEarlier, tickBlocked, tickOf, untickBlocked, type NextStepKey, type NextStepTool } from '@/lib/factFindNextSteps';
+import { NEXT_STEPS, TICK_NOTE, applyTick, currentStep, doneCount, halfDone, isTicked, selectedEarlier, skippedEarlier, tickBlocked, tickOf, untickBlocked, type NextStepKey, type NextStepTool } from '@/lib/factFindNextSteps';
 import { toast } from 'sonner';
 
 /** Saves one tick through the database function, which checks access and the step order and writes the audit entries. Sends nothing. */
@@ -14,7 +14,7 @@ export async function saveNextStep(findId: string, step: NextStepKey, done: bool
 const when = (iso?: string) => iso ? new Date(iso).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' }) : '';
 
 /**
- * The seven internal steps after a client completes their fact find, in order, each with what to do, what "done"
+ * The six internal steps after a client completes their fact find, in order, each with what to do, what "done"
  * means, buttons to the existing tools, and who ticked it and when. A tick is a record only: every email to the
  * client stays its own action with its own confirmation.
  */
@@ -29,7 +29,7 @@ export function NextStepsPanel({ find, sample, disabled, onOpen, onChanged, onSa
   assistant?: (step: NextStepKey) => ReactNode;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const ticks = find.next_steps ?? {}; const current = currentStep(ticks); const count = doneCount(ticks); const half = halfDone(ticks);
+  const ticks = find.next_steps ?? {}; const current = currentStep(ticks); const count = doneCount(ticks); const half = halfDone(ticks); const selected = selectedEarlier(ticks);
   const requested = find.fact_find_applicants.some(applicant => Array.isArray(applicant.doc_request?.items));
   const tick = async (key: NextStepKey, done: boolean) => {
     const blocked = done ? tickBlocked(ticks, key) : untickBlocked(ticks, key);
@@ -45,10 +45,10 @@ export function NextStepsPanel({ find, sample, disabled, onOpen, onChanged, onSa
       <h2 className="text-lg font-semibold flex items-center gap-2"><ListChecks className="w-5 h-5 text-primary" />Next steps</h2>
       <span className="text-sm text-muted-foreground" data-testid="next-steps-count">{count} of {NEXT_STEPS.length} done{current ? ` · now: step ${current.number}` : ' · all done'}</span>
     </div>
-    <p className="text-sm text-muted-foreground">{findName(find)} has completed the fact find. Work through these seven steps in order. {TICK_NOTE}</p>
+    <p className="text-sm text-muted-foreground">{findName(find)} has completed the fact find. Work through these six steps in order. {TICK_NOTE}</p>
     <ol className="space-y-3">{NEXT_STEPS.map(step => {
       const done = isTicked(ticks, step.key); const tickInfo = tickOf(ticks, step.key); const active = current?.key === step.key; const blocked = done ? untickBlocked(ticks, step.key) : tickBlocked(ticks, step.key);
-      const cannotOpen = step.key === 'send_request' && !requested;
+      const cannotOpen = (tool: NextStepTool) => tool === 'request_email' && !requested;
       return <li key={step.key} data-testid={`next-step-${step.key}`} data-state={done ? 'done' : active ? 'current' : 'later'} className={`rounded-lg border p-4 space-y-2 ${done ? 'border-success/40 bg-success/5' : active ? 'border-primary bg-card' : 'border-border bg-card'}`}>
         <div className="flex flex-wrap items-start gap-3">
           <span aria-hidden className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-bold ${done ? 'bg-success text-success-foreground' : active ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>{done ? <Check className="w-4 h-4" /> : step.number}</span>
@@ -59,11 +59,12 @@ export function NextStepsPanel({ find, sample, disabled, onOpen, onChanged, onSa
             {done && <p className="text-sm font-medium text-success" data-testid={`next-step-who-${step.key}`}>Ticked by {tickInfo?.by_name ?? 'a team member'} · {when(tickInfo?.at)}</p>}
             {step.key === 'mycrm_pack' && half && <p className="text-sm text-muted-foreground" data-testid="next-step-half">Already ticked on the earlier checklist: {half.ticked}, by {half.tick.by_name ?? 'a team member'} · {when(half.tick.at)}. Still to do: {half.missing}.</p>}
             {step.key === 'credit_check' && skippedEarlier(ticks, step.key) && <p className="text-sm text-muted-foreground" data-testid="next-step-skipped">Later steps on this file were ticked before the credit check step existed. Those ticks are kept; tick this one once the credit check is done.</p>}
-            {cannotOpen && !done && <p className="text-xs text-muted-foreground">Available once the documents are selected in step 4.</p>}
+            {step.key === 'send_request' && selected && <p className="text-sm text-muted-foreground" data-testid="next-step-selected">Documents were already selected on the earlier checklist, by {selected.by_name ?? 'a team member'} · {when(selected.at)}. This step is done once the request has been approved and sent.</p>}
+            {step.tools.some(({ tool }) => cannotOpen(tool)) && !done && <p className="text-xs text-muted-foreground">The document request email opens on its own once a request is saved. Before that, use Review and send in Request documents.</p>}
           </div>
         </div>
         <div className="flex flex-wrap gap-2 sm:pl-10">
-          {step.tools.map(({ tool, label }) => <Button key={tool} type="button" variant="outline" className="h-11 sm:h-9 gap-1.5" disabled={disabled || cannotOpen} data-testid={`next-step-open-${step.key}-${tool}`} onClick={() => onOpen(tool)}>{label}<ArrowRight className="w-3.5 h-3.5" /></Button>)}
+          {step.tools.map(({ tool, label }) => <Button key={tool} type="button" variant="outline" className="h-11 sm:h-9 gap-1.5" disabled={disabled || cannotOpen(tool)} data-testid={`next-step-open-${step.key}-${tool}`} onClick={() => onOpen(tool)}>{label}<ArrowRight className="w-3.5 h-3.5" /></Button>)}
           {done
             ? <Button type="button" variant="ghost" className="h-11 sm:h-9 gap-1.5 text-muted-foreground" disabled={disabled || !!busy || !!blocked} title={blocked ?? 'Untick this step'} data-testid={`next-step-untick-${step.key}`} onClick={() => void tick(step.key, false)}>{busy === step.key ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Undo2 className="w-3.5 h-3.5" />}Untick</Button>
             : <Button type="button" className="h-11 sm:h-9 gap-1.5" disabled={disabled || !!busy || !!blocked} title={blocked ?? undefined} data-testid={`next-step-tick-${step.key}`} onClick={() => void tick(step.key, true)}>{busy === step.key ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}Mark step {step.number} done</Button>}

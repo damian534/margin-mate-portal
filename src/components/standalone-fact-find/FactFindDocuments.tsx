@@ -124,7 +124,7 @@ export function FactFindDocuments({ demo, token, answers, signed, onBack, busine
         {groupedChecklist(items.filter(i => !i.placeholder)).map(group => { const counted = group.items.filter(i => !i.optional);
           return <div key={group.title} className="space-y-3" data-testid="doc-group" data-group={group.title}>
             <div className="flex items-baseline justify-between gap-3 border-b-2 border-foreground pb-2"><h2 className="ff-eyebrow !text-foreground">{group.title === 'Identity' ? 'Your ID' : group.title}</h2><span className="text-xs text-muted-foreground" data-testid="group-count">{counted.filter(i => isIn(i.key)).length} of {counted.length} in</span></div>
-            {group.title === 'Identity' && <><button type="button" className="text-sm underline underline-offset-4 min-h-11 text-left" onClick={() => setView('id')}>Use {docs.id_type === 'passport' ? 'driver licence' : 'passport'} instead</button>{oldIdNote}</>}
+            {group.title === 'Identity' && group.items.some(i => i.group === 'id') && <><button type="button" className="text-sm underline underline-offset-4 min-h-11 text-left" onClick={() => setView('id')}>Use {docs.id_type === 'passport' ? 'driver licence' : 'passport'} instead</button>{oldIdNote}</>}
             {group.items.map(card)}
           </div>; })}
       </>}

@@ -1,10 +1,10 @@
 // Pure helpers behind the broker's "Request documents" flow: what can be ticked, the presets, what a confirmation
 // changes, and the copy-ready client message. The database function fact_find_request_documents applies the same rules.
 import { earnsWage, runsBusiness } from '../../supabase/functions/_shared/factFindAnswers';
-import { CUSTOM_NAME_MAX, MAX_CUSTOM_ITEMS, PHOTO_ID, PURPOSES, YEAR_DEFAULTS, YEAR_KEYS, cleanYear, documentCatalogue, documentChecklist, hasRequest, isBankStatementItem, isCustomKey, isYearKey, requestKey, yearFor, type CustomDoc, type DocRequest } from '../../supabase/functions/_shared/factFindDocuments';
+import { CUSTOM_NAME_MAX, CUSTOM_NOTE_MAX, MAX_CUSTOM_ITEMS, PHOTO_ID, PURPOSES, YEAR_DEFAULTS, YEAR_KEYS, cleanYear, customSection, documentCatalogue, documentChecklist, hasRequest, isBankStatementItem, isCustomKey, isYearKey, requestKey, yearFor, type CustomDoc, type DocRequest } from '../../supabase/functions/_shared/factFindDocuments';
 import { JOURNEY_LABEL, derivedStage, findName, journeyStage, type FactFindApplicantRow, type FactFindRow, type JourneyStage, type RequestEntry } from './factFindBroker';
 
-export type RequestOption = { /** The key the item is requested under (one for the photo ID, whichever type). */ key: string; name: string; section: string; /** Holds a file, a received mark or a review: stays on the checklist even if unticked. */ locked: boolean; /** On the checklist the brokerage's templates would build for this applicant. */ suggested: boolean; bank: boolean; custom: boolean; /** Can carry a year or period (income statement, tax returns, NOA, BAS). `name` already shows it. */ yearKey: boolean; year: string };
+export type RequestOption = { /** The key the item is requested under (one for the photo ID, whichever type). */ key: string; name: string; section: string; /** Holds a file, a received mark or a review: stays on the checklist even if unticked. */ locked: boolean; /** On the checklist the brokerage's templates would build for this applicant. */ suggested: boolean; bank: boolean; custom: boolean; /** The note typed for the client on an extra document. */ note: string; /** Can carry a year or period (income statement, tax returns, NOA, BAS). `name` already shows it. */ yearKey: boolean; year: string };
 export type Selection = { items: string[]; custom: CustomDoc[]; /** Year or period per year-bearing item; an item left out uses its starting year. */ years?: Record<string, string> };
 /** How a year-bearing item is named in the audit trail, matching the database function. */
 export const YEAR_ITEM_NAME: Record<string, string> = { income_statement: 'Income statement', tax_returns: 'Tax returns', noa: 'ATO Notices of Assessment', company_tax_returns: 'Company / trust tax returns', bas: 'BAS statements' };
@@ -28,13 +28,13 @@ export function basicPreset(applicant: FactFindApplicantRow) {
 export function lockedKeys(applicant: FactFindApplicantRow) {
   return unique((applicant.document_requests ?? []).filter(row => row.fact_find_item && !row.superseded_at && !row.removed_at).map(row => ['licence_front', 'licence_back', 'passport'].includes(row.fact_find_item!) ? PHOTO_ID : row.fact_find_item!));
 }
-/** Everything the broker can tick for one applicant, in checklist order, with any extra items they added last. */
+/** Everything the broker can tick for one applicant, in checklist order, with any extra items they added at the end of their section. */
 export function requestOptions(applicant: FactFindApplicantRow, purpose?: string | null, custom: CustomDoc[] = applicant.doc_request?.custom ?? [], years: Record<string, string> | null | undefined = applicant.doc_request?.years): RequestOption[] {
   const locked = new Set(lockedKeys(applicant)); const suggested = new Set(fullPreset(applicant, purpose)); const options: RequestOption[] = [];
   for (const item of documentCatalogue(applicant.doc_id_type, applicant.answers, { custom, years })) {
     const key = requestKey(item);
     if (options.some(option => option.key === key)) continue;
-    options.push({ key, name: key === PHOTO_ID ? PHOTO_ID_LABEL : item.name, section: item.group === 'id' ? 'Identity' : item.section, locked: locked.has(key), suggested: suggested.has(key), bank: isBankStatementItem(item), custom: isCustomKey(key), yearKey: isYearKey(key), year: isYearKey(key) ? yearFor(key, years) : '' });
+    options.push({ key, name: key === PHOTO_ID ? PHOTO_ID_LABEL : item.name, section: item.group === 'id' ? 'Identity' : item.section, locked: locked.has(key), suggested: suggested.has(key), bank: isBankStatementItem(item), custom: isCustomKey(key), note: custom.find(entry => entry.key === key)?.note?.trim() ?? '', yearKey: isYearKey(key), year: isYearKey(key) ? yearFor(key, years) : '' });
   }
   return options;
 }
@@ -57,7 +57,30 @@ export function normalise(applicant: FactFindApplicantRow, selection: Selection,
   return { items, custom: selection.custom.filter(entry => items.includes(entry.key)).slice(0, MAX_CUSTOM_ITEMS), years };
 }
 export const cleanCustomName = (name: string) => name.replace(/\s+/g, ' ').trim().slice(0, CUSTOM_NAME_MAX);
+export const cleanCustomNote = (note: string) => note.replace(/\s+/g, ' ').trim().slice(0, CUSTOM_NOTE_MAX);
 export const newCustomKey = (random = Math.random) => `custom_${Array.from({ length: 10 }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(random() * 36)]).join('')}`;
+/**
+ * Adds one extra document under a section, for one applicant or several at once. Each applicant gets their own item, so it
+ * can be removed, uploaded and reviewed separately. Someone who already has it there is skipped; nothing is added to anyone
+ * when one of them is at the limit. Only the open selection changes: nothing is saved or sent.
+ */
+export function addExtraDocument(people: FactFindApplicantRow[], selections: Selections, entry: { name: string; section: string; note?: string }, purpose?: string | null, makeKey: () => string = newCustomKey): { selections: Selections; added: string[]; problem?: undefined } | { problem: string } {
+  const name = cleanCustomName(entry.name); const note = cleanCustomNote(entry.note ?? '');
+  if (!name) return { problem: 'Give the document a name.' };
+  const of = (id: string): Selection => selections[id] ?? { items: [], custom: [] };
+  const need = people.filter(person => !of(person.id).custom.some(doc => customSection(doc) === entry.section && cleanCustomName(doc.name).toLowerCase() === name.toLowerCase()));
+  if (!need.length) return { problem: `“${name}” is already listed there.` };
+  const full = need.find(person => of(person.id).custom.length >= MAX_CUSTOM_ITEMS);
+  if (full) return { problem: `${full.name} already has ${MAX_CUSTOM_ITEMS} extra documents, which is the most each applicant can have. Nothing was added.` };
+  const next = { ...selections };
+  for (const person of need) {
+    const current = of(person.id); const key = makeKey();
+    next[person.id] = normalise(person, { ...current, items: [...current.items, key], custom: [...current.custom, { key, name, section: entry.section, ...(note ? { note } : {}) }] }, purpose);
+  }
+  return { selections: next, added: need.map(person => person.name) };
+}
+/** How an item reads in an email or copied message. An extra document added under a section carries that section and its note. */
+export const messageLabel = (option: Pick<RequestOption, 'name' | 'section' | 'custom' | 'note'>) => option.custom ? `${option.name}${option.section === 'Additional' ? '' : ` (${option.section})`}${option.note ? ` — ${option.note}` : ''}` : option.name;
 export function requestDiff(before: string[], after: string[]) {
   return { added: after.filter(key => !before.includes(key)), removed: before.filter(key => !after.includes(key)) };
 }
@@ -105,7 +128,7 @@ export function requestStatus(applicant: FactFindApplicantRow) {
 /** The display labels of what is currently requested from one applicant, in checklist order: the list a document request email carries. */
 export function requestedLabels(applicant: FactFindApplicantRow, purpose?: string | null) {
   const chosen = normalise(applicant, { items: savedItems(applicant), custom: applicant.doc_request?.custom ?? [], years: applicant.doc_request?.years ?? undefined }, purpose);
-  return requestOptions(applicant, purpose, chosen.custom, chosen.years).filter(option => chosen.items.includes(option.key)).map(option => option.name);
+  return requestOptions(applicant, purpose, chosen.custom, chosen.years).filter(option => chosen.items.includes(option.key)).map(messageLabel);
 }
 /** Copy-ready text for the broker to send themselves (nothing is sent by Connect). One block per applicant. */
 export function requestMessage(find: FactFindRow, selections?: Selections) {
@@ -114,7 +137,7 @@ export function requestMessage(find: FactFindRow, selections?: Selections) {
     const options = requestOptions(applicant, find.doc_purpose, chosen.custom, chosen.years).filter(option => chosen.items.includes(option.key));
     if (!options.length) return '';
     const bank = options.some(option => option.bank);
-    return [`Hi ${applicant.name.trim().split(' ')[0]}, ${applicant.signed_at ? 'thanks for completing your fact find. To' : 'to'} keep things moving, could you please send through:`, ...options.map(option => `• ${option.name}`), `You can add them using the same personal link ${applicant.signed_at ? 'you used' : 'we sent you'} for your fact find — your progress is saved.${applicant.signed_at ? '' : ' You can add documents before or after finishing the fact find.'}${bank ? ' For bank statements, please use the red “Send statements via BankStatements” button on that page.' : ''}`].join('\n');
+    return [`Hi ${applicant.name.trim().split(' ')[0]}, ${applicant.signed_at ? 'thanks for completing your fact find. To' : 'to'} keep things moving, could you please send through:`, ...options.map(option => `• ${messageLabel(option)}`), `You can add them using the same personal link ${applicant.signed_at ? 'you used' : 'we sent you'} for your fact find — your progress is saved.${applicant.signed_at ? '' : ' You can add documents before or after finishing the fact find.'}${bank ? ' For bank statements, please use the red “Send statements via BankStatements” button on that page.' : ''}`].join('\n');
   }).filter(Boolean).join('\n\n');
 }
 export const requestToast = (find: FactFindRow, result: { first: boolean; stageMoved: boolean }) => `${result.first ? 'Documents requested for' : 'Document request updated for'} ${findName(find)}${result.stageMoved ? ` — moved to ${JOURNEY_LABEL.documents_requested}` : ''}`;
@@ -128,7 +151,7 @@ export const sampleDemoRequest = (answers: { jobs?: unknown[] } | null | undefin
 export function requestEmail(find: FactFindRow, selections?: Selections) {
   const people = requestable(find).map(applicant => {
     const chosen = normalise(applicant, selections?.[applicant.id] ?? { items: savedItems(applicant), custom: applicant.doc_request?.custom ?? [], years: applicant.doc_request?.years ?? undefined }, find.doc_purpose);
-    return { applicant, labels: requestOptions(applicant, find.doc_purpose, chosen.custom, chosen.years).filter(option => chosen.items.includes(option.key)).map(option => option.name) };
+    return { applicant, labels: requestOptions(applicant, find.doc_purpose, chosen.custom, chosen.years).filter(option => chosen.items.includes(option.key)).map(messageLabel) };
   }).filter(person => person.labels.length);
   const first = (name: string) => name.trim().split(' ')[0] || name;
   const items = people.length > 1 ? people.flatMap(person => person.labels.map(label => `${first(person.applicant.name)}: ${label}`)) : people[0]?.labels ?? [];

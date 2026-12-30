@@ -1,9 +1,9 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { PHOTO_ID, REQUEST_KEYS, awaitingRequest, checklistFor, dealChecklistKeys, documentCatalogue, documentChecklist, isBankStatementItem } from '../../supabase/functions/_shared/factFindDocuments';
+import { PHOTO_ID, REQUEST_KEYS, REQUEST_SECTIONS, documentProgress, groupedChecklist, awaitingRequest, checklistFor, dealChecklistKeys, documentCatalogue, documentChecklist, isBankStatementItem } from '../../supabase/functions/_shared/factFindDocuments';
 import { applicantDocuments, auditTrail, awaitingReview, dealFactFindState, stateText, derivedStage, groupByStage, journeyStage, type FactFindApplicantRow, type FactFindRow } from './factFindBroker';
-import { applyRequest, basicPreset, fullPreset, lockedKeys, normalise, requestMessage, requestOptions, requestStatus, requestable, sampleDemoRequest, startingSelection } from './factFindRequest';
+import { addExtraDocument, applyRequest, basicPreset, fullPreset, lockedKeys, normalise, requestEmail, requestMessage, requestOptions, requestStatus, requestable, sampleDemoRequest, startingSelection } from './factFindRequest';
 import { dealDocuments, documentsLabel } from './dealProgress';
 import { sampleFactFinds } from './factFindSamples';
 
@@ -138,6 +138,37 @@ describe('confirming a request', () => {
     const text = requestMessage(applyRequest(find([person()]), BASIC, 'x').find);
     expect(text).toContain('Hi Alex,'); expect(text).toContain('• Most recent payslip'); expect(text).toContain('Send statements via BankStatements'); expect(text).not.toMatch(/https?:\/\//);
   });
+});
+
+describe('an extra document under a section', () => {
+  const pair = () => find([person(), person({ id: 'a2', name: 'Gia (Dummy)', display_order: 1, answers: soleTrader })]); const start = { a1: { items: ['medicare'], custom: [] }, a2: { items: ['medicare', 'tax_returns'], custom: [] } };
+  const add = (entry: { name: string; section: string; note?: string }, ids = ['a1', 'a2'], from: Parameters<typeof addExtraDocument>[1] = start) => { let n = 0; return addExtraDocument(pair().fact_find_applicants.filter(a => ids.includes(a.id)), from, entry, 'buying', () => `custom_${entry.section.slice(0, 3).toLowerCase()}000${n++}`); };
+  const ok = (result: ReturnType<typeof add>) => { if (!('selections' in result)) throw new Error(result.problem); return result; };
+  it('goes to one applicant or to both, each with their own item', () => {
+    const both = ok(add({ name: ' Passport ', section: 'Identity', note: 'Certified  copy' })); expect(both.added).toEqual(['Alex Pilot (Dummy)', 'Gia (Dummy)']);
+    expect(both.selections.a1.custom).toEqual([{ key: 'custom_ide0000', name: 'Passport', section: 'Identity', note: 'Certified copy' }]); expect(both.selections.a2.custom[0].key).toBe('custom_ide0001');
+    const one = ok(add({ name: 'Bonus letter', section: 'Income' }, ['a2'])); expect(one.selections.a1).toBe(start.a1); expect(one.selections.a2.custom).toEqual([{ key: 'custom_inc0000', name: 'Bonus letter', section: 'Income' }]);
+  });
+  it('needs a name, is not added twice, and adds to nobody when one applicant is at the limit', () => {
+    expect(add({ name: '  ', section: 'Identity' }).problem).toBe('Give the document a name.');
+    const first = ok(add({ name: 'Passport', section: 'Identity' }, ['a1'])); expect(add({ name: 'passport', section: 'Identity' }, ['a1'], first.selections).problem).toContain('already listed'); expect(ok(add({ name: 'passport', section: 'Identity' }, ['a1', 'a2'], first.selections)).added).toEqual(['Gia (Dummy)']);
+    const custom = Array.from({ length: 10 }, (_, i) => ({ key: `custom_full0${i}`, name: `Doc ${i}` })); expect(add({ name: 'Passport', section: 'Identity' }, ['a1', 'a2'], { ...start, a2: { items: custom.map(c => c.key), custom } }).problem).toContain('Gia (Dummy) already has 10');
+  });
+  it('keeps its section and note through saving, reopening, the email and the client checklist', () => {
+    const { find: after } = applyRequest(pair(), ok(add({ name: 'Passport', section: 'Identity', note: 'Certified copy' })).selections, 'x');
+    expect(startingSelection(after.fact_find_applicants[1], 'buying').custom).toEqual([{ key: 'custom_ide0001', name: 'Passport', section: 'Identity', note: 'Certified copy' }]);
+    expect(requestEmail(after).items).toEqual(['Alex: Medicare card', 'Alex: Passport (Identity) — Certified copy', 'Gia: Medicare card', 'Gia: Passport (Identity) — Certified copy', 'Gia: Tax returns — last 2 years']); expect(requestMessage(after)).toContain('• Passport (Identity) — Certified copy');
+    const saved = after.fact_find_applicants[1]; const list = checklistFor({ purpose: 'buying', idType: saved.doc_id_type, answers: saved.answers as never, mode: 'manual', request: saved.doc_request })!;
+    expect(groupedChecklist(list).map(group => [group.title, group.items.map(item => [item.name, item.hint])])[0]).toEqual(['Identity', [['Medicare card', expect.any(String)], ['Passport', 'Certified copy']]]);
+    // Being asked for a document called “Passport” never makes or breaks “ID received”.
+    expect(documentProgress(list, [{ item: 'medicare', files: [{ id: 'x' }] }])).toMatchObject({ total: 3, complete: 1, idReceived: true });
+  });
+  it('under Bank Statements it goes through the BankStatements link like the others there', () => expect(isBankStatementItem(documentCatalogue('passport', wage, { custom: [{ key: 'custom_ban0000', name: 'Offset account', section: 'Bank Statements' }] }).find(item => item.key === 'custom_ban0000')!)).toBe(true));
+  it('an item saved before sections existed still reads as Additional, worded exactly as before', () => {
+    const old = applyRequest(find([person()]), { a1: { items: ['medicare', 'custom_gift01'], custom: [{ key: 'custom_gift01', name: 'Gift letter' }] } }, 'x').find;
+    expect(requestEmail(old).items).toEqual(['Medicare card', 'Gift letter']); expect(applicantDocuments(old.fact_find_applicants[0], 'buying')!.lines.at(-1)!.item).toMatchObject({ name: 'Gift letter', section: 'Additional', hint: 'Requested by your broker.' });
+  });
+  it('the database accepts exactly the same sections', () => { const sql = readFileSync('supabase/sql/six_steps_and_section_documents.sql', 'utf8'); expect([...sql.match(/_section NOT IN \('', ([^)]+)\)/)![1].matchAll(/'([^']+)'/g)].map(m => m[1])).toEqual([...REQUEST_SECTIONS]); });
 });
 
 describe('the database request function', () => {

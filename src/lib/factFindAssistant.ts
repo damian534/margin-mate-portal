@@ -15,8 +15,12 @@ export type ProposedDocuments = { applicant_id: string; items: string[]; custom:
 export type ProposedReview = { document_request_id: string; name: string; recommend: 'checked' | 'decline'; reason: string | null };
 export type AssistantRequest = { id: string; step: string; status: AssistantStatus; reason: string | null; proposal?: { applicants?: ProposedDocuments[]; reviews?: ProposedReview[] } | null; proposal_status?: 'draft' | 'approved' | 'dismissed' | null; created_at: string; updated_at: string };
 
-export const ASSISTANT_STEPS = ['mycrm_pack', 'credit_check', 'select_documents', 'review_documents'] as const satisfies readonly NextStepKey[];
+export const ASSISTANT_STEPS = ['mycrm_pack', 'credit_check', 'select_documents', 'review_documents'] as const;
 export type AssistantStep = typeof ASSISTANT_STEPS[number];
+/** What the assistant can be asked on a step: on “Approve and send” it proposes the list, still asked for as `select_documents`. */
+export const assistantStepOn = (step: NextStepKey): AssistantStep | null => step === 'send_request' ? 'select_documents' : isAssistantStep(step) ? step : null;
+/** The step an assistant request belongs to. */
+export const stepOf = (step: string): NextStepKey => step === 'select_documents' ? 'send_request' : step as NextStepKey;
 export const isAssistantStep = (key: string): key is AssistantStep => (ASSISTANT_STEPS as readonly string[]).includes(key);
 export const STATUS_WORDS: Record<AssistantStatus, string> = { requested: 'Requested', in_progress: 'In progress', waiting_client: 'Waiting for client', needs_damian: 'Needs Damian', done: 'Done', failed: 'Failed' };
 export const isActive = (request?: AssistantRequest | null) => !!request && request.status !== 'done' && request.status !== 'failed';
@@ -30,9 +34,9 @@ export const latestRequest = (find: FactFindRow, step: string): AssistantRequest
 export function askBlocked(find: FactFindRow, step: AssistantStep, who: { email?: string | null; closed: boolean }): string | null {
   if (!isApproverEmail(who.email)) return 'Only Damian can ask the assistant.';
   if (who.closed) return 'This deal is closed.';
-  if (isTicked(find.next_steps, step)) return 'This step is already ticked.';
+  if (isTicked(find.next_steps, stepOf(step))) return 'This step is already ticked.';
   if (isActive(latestRequest(find, step))) return 'The assistant already has this step.';
-  return tickBlocked(find.next_steps, step);
+  return tickBlocked(find.next_steps, stepOf(step));
 }
 /**
  * Step 3 waits on the client accepting the privacy consent in MyCRM, which Connect cannot see. It reads as waiting until
@@ -46,7 +50,7 @@ export function waitingForConsent(find: FactFindRow) {
 /** The proposed list to show on step 4, until the step is ticked: a draft to decide on, or an approved one to open again. */
 export function proposedDocuments(find: FactFindRow): { request: AssistantRequest; people: { id: string; name: string; documents: string[] }[]; approved: boolean } | null {
   const request = latestRequest(find, 'select_documents'); const approved = request?.proposal_status === 'approved';
-  if (!request?.proposal?.applicants || isTicked(find.next_steps, 'select_documents') || !(approved || (request.proposal_status === 'draft' && isActive(request)))) return null;
+  if (!request?.proposal?.applicants || isTicked(find.next_steps, stepOf('select_documents')) || !(approved || (request.proposal_status === 'draft' && isActive(request)))) return null;
   const people = request.proposal.applicants.flatMap(entry => {
     const applicant = find.fact_find_applicants.find(person => person.id === entry.applicant_id);
     if (!applicant) return [];
@@ -63,7 +67,7 @@ export function selectionFrom(applicant: FactFindRow['fact_find_applicants'][num
 /** Sample mode, on screen only: a new request, one decision, or a tick that closes what was open. */
 export const withSampleRequest = (find: FactFindRow, step: AssistantStep, at = new Date().toISOString()): FactFindRow => ({ ...find, fact_find_assistant_requests: [...(find.fact_find_assistant_requests ?? []), { id: `sample-request-${step}-${at}`, step, status: 'requested', reason: null, created_at: at, updated_at: at }] });
 export const withDecision = (find: FactFindRow, id: string, decision: Decision): FactFindRow => ({ ...find, fact_find_assistant_requests: (find.fact_find_assistant_requests ?? []).map(request => request.id !== id ? request : decision === 'cancel' ? { ...request, status: 'failed', reason: 'Cancelled by Damian' } : { ...request, status: 'done', proposal_status: decision === 'approve' ? 'approved' : 'dismissed', reason: `Draft list ${decision === 'approve' ? 'approved' : 'dismissed'} by Damian` }) });
-export const withTicks = (find: FactFindRow, ticks: Record<string, StepTick>): FactFindRow => ({ ...find, next_steps: ticks, fact_find_assistant_requests: (find.fact_find_assistant_requests ?? []).map(request => isActive(request) && isTicked(ticks, request.step) ? { ...request, status: 'done', reason: 'Step ticked by Sample Broker' } : request) });
+export const withTicks = (find: FactFindRow, ticks: Record<string, StepTick>): FactFindRow => ({ ...find, next_steps: ticks, fact_find_assistant_requests: (find.fact_find_assistant_requests ?? []).map(request => isActive(request) && isTicked(ticks, stepOf(request.step)) ? { ...request, status: 'done', reason: 'Step ticked by Sample Broker' } : request) });
 
 export class AssistantError extends Error { constructor(message: string, public code = '') { super(message); } }
 /** Asks the assistant to do one step. The server decides whether it may be asked and sends the notice; nothing goes to the client. */

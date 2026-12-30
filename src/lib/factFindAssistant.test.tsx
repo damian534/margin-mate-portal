@@ -12,9 +12,9 @@ import { FunctionsHttpError } from '@supabase/supabase-js';
 import { handleAssistant, type AssistantDeps } from '../../supabase/functions/fact-find-assistant/handler';
 import { handleConnectEmail } from '../../supabase/functions/send-connect-email/handler';
 import { StepAssistant } from '@/components/standalone-fact-find/FactFindAssistant';
-import { ASSISTANT_STEPS, askBlocked, selectionFrom, waitingForConsent, type AssistantRequest } from './factFindAssistant';
+import { askBlocked, assistantStepOn, selectionFrom, waitingForConsent, type AssistantRequest } from './factFindAssistant';
 import type { FactFindRow } from './factFindBroker';
-import { NEXT_STEPS, applyTick, currentStep, doneCount, halfDone, isTicked, nextStepLine, skippedEarlier, tickBlocked, tickOf, untickBlocked } from './factFindNextSteps';
+import { NEXT_STEPS, applyTick, currentStep, doneCount, halfDone, isTicked, nextStepLine, selectedEarlier, skippedEarlier, tickBlocked, tickOf, untickBlocked } from './factFindNextSteps';
 import { sampleFactFinds } from './factFindSamples';
 
 const at = (hour: number) => `2026-12-29T0${hour}:00:00Z`; const by = (hour: number, by_name = 'Corina Dummy') => ({ at: at(hour), by_name });
@@ -33,25 +33,33 @@ describe('ticks saved on the earlier five steps', () => {
   });
   it('a file already past the old steps 4 and 5 keeps those ticks, shows the credit check as open and is never stuck', () => {
     const old = { review: by(1), mycrm: by(2), hello_pack: by(3), select_documents: by(4), send_request: by(5) };
-    expect(isTicked(old, 'credit_check')).toBe(false); expect(skippedEarlier(old, 'credit_check')).toBe(true); expect(doneCount(old)).toBe(4);
+    expect(isTicked(old, 'credit_check')).toBe(false); expect(skippedEarlier(old, 'credit_check')).toBe(true); expect(doneCount(old)).toBe(3);
     expect(tickBlocked(old, 'credit_check')).toBeNull(); expect(tickBlocked(old, 'review_documents')).toBe('Finish step 3 first: Credit check.');
     const checked = applyTick(old, 'credit_check', true, 'Damian Dummy', at(6)); expect(currentStep(checked)?.key).toBe('review_documents'); expect(checked.send_request).toEqual(by(5));
-    expect(untickBlocked(old, 'send_request')).toBeNull(); expect(untickBlocked(old, 'mycrm_pack')).toBe('Untick step 4 first: Select the documents to request.');
+    expect(untickBlocked(old, 'send_request')).toBeNull(); expect(untickBlocked(old, 'mycrm_pack')).toBe('Untick step 4 first: Approve and send the document request.');
+  });
+  it('the merged document step is done only from the old “Send” tick; a lone “Select” tick is kept, shown and not counted', () => {
+    const selected = { ...three, select_documents: by(4) };
+    expect(isTicked(selected, 'send_request')).toBe(false); expect(selectedEarlier(selected)).toEqual(by(4)); expect(doneCount(selected)).toBe(3); expect(nextStepLine(dummy(selected))).toBe('Step 4 of 6 · Approve and send request');
+    expect(tickBlocked(selected, 'send_request')).toBeNull(); expect(askBlocked(dummy(selected), 'select_documents', { email: DAMIAN, closed: false })).toBeNull(); expect(tickBlocked(selected, 'review_documents')).toBe('Finish step 4 first: Approve and send the document request.');
+    // A tick on the merged step needs no “Select” tick, and undoing it leaves the earlier one alone.
+    const sent = applyTick(selected, 'send_request', true, 'Damian Dummy', at(5)); expect(currentStep(sent)?.key).toBe('review_documents'); expect(selectedEarlier(sent)).toBeNull(); expect(askBlocked(dummy(sent), 'select_documents', { email: DAMIAN, closed: false })).toBe('This step is already ticked.');
+    expect(applyTick(sent, 'send_request', false, 'x')).toEqual(selected); expect(nextStepLine(dummy({ ...three, send_request: by(4) }))).toBe('Step 5 of 6 · Review documents');
   });
   it('unticking step 2 undoes both earlier ticks together, and a lone earlier tick is left alone', () => {
     expect(Object.keys(applyTick({ review: by(1), mycrm: by(2), hello_pack: by(3) }, 'mycrm_pack', false, 'x'))).toEqual(['review']);
     expect(Object.keys(applyTick({ review: by(1), mycrm: by(2), mycrm_pack: by(3) }, 'mycrm_pack', false, 'x'))).toEqual(['review', 'mycrm']);
   });
   it('the board line names the first open step, and only once every applicant has completed', () => {
-    expect(nextStepLine(dummy({ review: by(1), mycrm_pack: by(2) }))).toBe('Step 3 of 7 · Credit check'); expect(nextStepLine(dummy({}))).toBe('Step 1 of 7 · Review fact find');
-    expect(nextStepLine(dummy(Object.fromEntries(NEXT_STEPS.map(step => [step.key, by(1)]))))).toBe('All 7 steps done'); expect(nextStepLine(sampleFactFinds()[1])).toBeNull(); expect(nextStepLine(null)).toBeNull();
+    expect(nextStepLine(dummy({ review: by(1), mycrm_pack: by(2) }))).toBe('Step 3 of 6 · Credit check'); expect(nextStepLine(dummy({}))).toBe('Step 1 of 6 · Review fact find');
+    expect(nextStepLine(dummy(Object.fromEntries(NEXT_STEPS.map(step => [step.key, by(1)]))))).toBe('All 6 steps done'); expect(nextStepLine(sampleFactFinds()[1])).toBeNull(); expect(nextStepLine(null)).toBeNull();
   });
 });
 
 describe('who may ask, and when', () => {
   const who = { email: DAMIAN, closed: false };
-  it('is offered on steps 2, 3, 4 and 6 only', () => {
-    expect(NEXT_STEPS.filter(step => (ASSISTANT_STEPS as readonly string[]).includes(step.key)).map(step => step.number)).toEqual([2, 3, 4, 6]);
+  it('is offered on steps 2, 3, 4 and 5 only, and step 4 still asks for select_documents', () => {
+    expect(NEXT_STEPS.filter(step => assistantStepOn(step.key)).map(step => [step.number, assistantStepOn(step.key)])).toEqual([[2, 'mycrm_pack'], [3, 'credit_check'], [4, 'select_documents'], [5, 'review_documents']]);
     render(<>{NEXT_STEPS.map(step => <StepAssistant key={step.key} find={dummy({})} step={step.key} email={DAMIAN} closed={false} onChanged={vi.fn()} onSample={vi.fn()} onUseList={vi.fn()} onOpenDocuments={vi.fn()} />)}</>);
     expect(screen.getAllByRole('button', { name: 'Ask Assistant' })).toHaveLength(4);
   });
@@ -109,16 +117,16 @@ describe('asking on the server', () => {
 });
 
 describe('the step on screen', () => {
-  const show = (find: FactFindRow, step: 'select_documents' | 'review_documents' | 'credit_check', extra: object = {}) => { const props = { onChanged: vi.fn(), onSample: vi.fn(), onUseList: vi.fn(), onOpenDocuments: vi.fn() }; render(<StepAssistant find={find} step={step} email={DAMIAN} closed={false} {...props} {...extra} />); return props; };
+  const show = (find: FactFindRow, step: 'send_request' | 'review_documents' | 'credit_check', extra: object = {}) => { const props = { onChanged: vi.fn(), onSample: vi.fn(), onUseList: vi.fn(), onOpenDocuments: vi.fn() }; render(<StepAssistant find={find} step={step} email={DAMIAN} closed={false} {...props} {...extra} />); return props; };
   const proposal = { applicants: [{ applicant_id: 'sample-a6', items: ['payslip_recent'], custom: [{ key: 'custom_giftletter', name: 'Gift letter' }] }] };
   it('says the assistant is not connected and keeps the step as it was', async () => {
     invoke.mockResolvedValueOnce({ data: null, error: new FunctionsHttpError(new Response(JSON.stringify({ error: 'Assistant not connected yet. Nothing was sent.', code: 'not_connected' }), { status: 503 })) });
-    show(dummy(three), 'select_documents'); fireEvent.click(screen.getByTestId('ask-assistant-select_documents'));
+    show(dummy(three), 'send_request'); fireEvent.click(screen.getByTestId('ask-assistant-select_documents'));
     expect((await screen.findByTestId('assistant-notice-select_documents')).textContent).toBe('Assistant not connected yet. Nothing was sent.'); expect(screen.queryByTestId('assistant-status-select_documents')).toBeNull();
     expect(invoke).toHaveBeenCalledWith('fact-find-assistant', { body: { fact_find_id: dummy({}).id, step: 'select_documents' } }); expect(rpc).not.toHaveBeenCalled();
   });
   it('approving a draft list records the approval and opens the request window; it never requests a document itself', async () => {
-    const props = show(dummy(three, [request('select_documents', 'needs_damian', { reason: 'Two documents', proposal, proposal_status: 'draft' })]), 'select_documents');
+    const props = show(dummy(three, [request('select_documents', 'needs_damian', { reason: 'Two documents', proposal, proposal_status: 'draft' })]), 'send_request');
     expect(screen.getByTestId('assistant-draft-list').textContent).toContain('nothing has been requested'); expect(screen.getByTestId('assistant-draft-list').textContent).toContain('Gift letter');
     fireEvent.click(screen.getByTestId('assistant-use-list')); await waitFor(() => expect(props.onUseList).toHaveBeenCalledWith(proposal.applicants));
     expect(rpc.mock.calls).toEqual([['fact_find_assistant_decide', { _request_id: 'r-select_documents', _decision: 'approve' }]]);
@@ -128,7 +136,7 @@ describe('the step on screen', () => {
     expect(new Set(start.items)).toEqual(new Set(['photo_id', 'payslip_recent', 'custom_giftletter'])); expect(start.custom.map(doc => doc.name)).toEqual(['Gift letter']);
   });
   it('other staff can read a draft list but not decide on it', () => {
-    show(dummy(three, [request('select_documents', 'needs_damian', { proposal, proposal_status: 'draft' })]), 'select_documents', { email: 'corina@example.com' });
+    show(dummy(three, [request('select_documents', 'needs_damian', { proposal, proposal_status: 'draft' })]), 'send_request', { email: 'corina@example.com' });
     expect(screen.getByTestId('assistant-draft-list')).toBeTruthy(); expect(screen.queryByTestId('assistant-use-list')).toBeNull(); expect(screen.queryByTestId('assistant-cancel-select_documents')).toBeNull();
   });
   it('shows each status with its reason', () => {

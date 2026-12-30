@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Bot, Loader2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { FactFindRow } from '@/lib/factFindBroker';
-import { NOT_CONNECTED, STATUS_WORDS, WAITING_CONSENT, askAssistant, askBlocked, decideRequest, isActive, isAssistantStep, latestRequest, proposedDocuments, waitingForConsent, withDecision, withSampleRequest, type AssistantStatus, type Decision, type ProposedDocuments } from '@/lib/factFindAssistant';
+import { NOT_CONNECTED, STATUS_WORDS, WAITING_CONSENT, askAssistant, askBlocked, assistantStepOn, decideRequest, isActive, latestRequest, proposedDocuments, waitingForConsent, withDecision, withSampleRequest, type AssistantStatus, type Decision, type ProposedDocuments } from '@/lib/factFindAssistant';
 import { currentStep, isTicked, type NextStepKey } from '@/lib/factFindNextSteps';
 import { isApproverEmail } from '../../../supabase/functions/_shared/assistantAccount';
 import { toast } from 'sonner';
@@ -14,17 +14,18 @@ const when = (iso: string) => new Date(iso).toLocaleString('en-AU', { dateStyle:
  * The assistant's part of one Next step: the Ask Assistant button beside the step's own controls, how the request is
  * going, and any draft it left for Damian. Asking never ticks a step, requests a document or sends anything to the client.
  */
-export function StepAssistant({ find, step, email, closed, sample, disabled, onChanged, onSample, onUseList, onOpenDocuments }: {
+export function StepAssistant({ find, step: panelStep, email, closed, sample, disabled, onChanged, onSample, onUseList, onOpenDocuments }: {
   find: FactFindRow; step: NextStepKey; /** The signed-in email, only to show who may ask; the server checks it for itself. */ email?: string | null; closed: boolean; sample?: boolean; disabled?: boolean;
   onChanged: () => void | Promise<void>; /** Sample mode: apply a change on this screen only. */ onSample: (change: (find: FactFindRow) => FactFindRow) => void;
   /** Opens the Request documents window with the proposed items ticked, unsaved. */ onUseList: (proposal: ProposedDocuments[]) => void; onOpenDocuments: () => void;
 }) {
   const [busy, setBusy] = useState(false); const [notice, setNotice] = useState('');
-  if (!isAssistantStep(step)) return null;
-  const request = latestRequest(find, step); const active = isActive(request); const ticked = isTicked(find.next_steps, step);
+  const step = assistantStepOn(panelStep);
+  if (!step) return null;
+  const request = latestRequest(find, step); const active = isActive(request); const ticked = isTicked(find.next_steps, panelStep);
   const approver = sample || isApproverEmail(email);
   const blocked = askBlocked(find, step, { email: sample ? 'damian@margin.com.au' : email, closed });
-  const now = currentStep(find.next_steps)?.key === step; const proposal = step === 'select_documents' ? proposedDocuments(find) : null;
+  const now = currentStep(find.next_steps)?.key === panelStep; const proposal = step === 'select_documents' ? proposedDocuments(find) : null;
   const reviews = step === 'review_documents' && active ? request?.proposal?.reviews ?? [] : [];
   const ask = async () => {
     setNotice('');

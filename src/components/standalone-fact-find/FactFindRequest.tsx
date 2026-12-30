@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
 import { ConnectEmailComposer, type ComposerSample } from '@/components/ConnectEmailComposer';
 import type { ConnectEmailTarget } from '@/lib/connectEmailApi';
 import { ClipboardList, Copy, FileText, Loader2, Lock, Mail, Plus, Send, X } from 'lucide-react';
@@ -6,10 +6,12 @@ import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { CUSTOM_NAME_MAX, MAX_CUSTOM_ITEMS, YEAR_MAX } from '../../../supabase/functions/_shared/factFindDocuments';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { CUSTOM_NAME_MAX, CUSTOM_NOTE_MAX, YEAR_MAX } from '../../../supabase/functions/_shared/factFindDocuments';
 import { derivedStage, documentsRequested, findName, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
-import { applyRequest, basicPreset, cleanCustomName, fullPreset, newCustomKey, factFindComplete, normalise, requestEmail, requestEmailed, requestMessage, requestOptions, requestStatus, requestable, startingSelection, type Selection, type Selections } from '@/lib/factFindRequest';
+import { addExtraDocument, applyRequest, basicPreset, fullPreset, factFindComplete, normalise, requestEmail, requestEmailed, requestMessage, requestOptions, requestStatus, requestable, startingSelection, type Selection, type Selections } from '@/lib/factFindRequest';
 import { selectionFrom, type ProposedDocuments } from '@/lib/factFindAssistant';
 import { BankStatementsChip } from './FactFindWaitingOn';
 import { toast } from 'sonner';
@@ -26,15 +28,32 @@ export async function saveRequest(find: FactFindRow, selections: Selections): Pr
 }
 const copy = async (text: string, done: string) => { try { await navigator.clipboard.writeText(text); toast.success(done); } catch { toast.success('Ready — copy it from the box'); } };
 
-/** One applicant's tick list: presets, grouped templates, held items locked, and the broker's own extra items. */
-function ApplicantPicker({ applicant, purpose, selection, showName, onChange }: { applicant: FactFindApplicantRow; purpose?: string | null; selection: Selection; showName: boolean; onChange: (next: Selection) => void }) {
-  const [extra, setExtra] = useState('');
+type AddExtra = (entry: { name: string; section: string; note: string }, everyone: boolean) => { problem?: string; added?: string[] };
+/** “Add a document” under one section of one applicant's list: a name, an optional note, and on a joint deal who it is for. */
+function AddDocument({ applicant, section, others, onAdd }: { applicant: FactFindApplicantRow; section: string; /** How many other applicants are on the deal. */ others: number; onAdd: AddExtra }) {
+  const [open, setOpen] = useState(false); const [name, setName] = useState(''); const [note, setNote] = useState(''); const [who, setWho] = useState<'one' | 'all'>('one'); const [problem, setProblem] = useState(''); const [done, setDone] = useState('');
+  const id = `add-${applicant.id}-${section.replace(/\s+/g, '-')}`; const everyone = others === 1 ? 'Both applicants' : 'All applicants';
+  const close = () => { setOpen(false); setName(''); setNote(''); setWho('one'); setProblem(''); };
+  const add = () => { const result = onAdd({ name, section, note }, who === 'all'); if (result.problem) { setProblem(result.problem); return; } setDone(others ? `Added for ${(result.added ?? []).join(' and ')}.` : ''); close(); };
+  const enter = (event: KeyboardEvent) => { if (event.key === 'Enter') { event.preventDefault(); add(); } };
+  if (!open) return <div className="flex flex-wrap items-center gap-2 pt-1"><Button type="button" variant="ghost" className="h-11 sm:h-8 gap-1.5 px-2 text-xs text-primary hover:text-primary" aria-label={`Add a document under ${section} for ${applicant.name}`} data-testid="add-document" onClick={() => { setDone(''); setOpen(true); }}><Plus className="w-3.5 h-3.5" />Add a document</Button>{done && <span role="status" className="text-xs text-muted-foreground">{done}</span>}</div>;
+  return <div role="group" aria-label={`Add a document under ${section} for ${applicant.name}`} className="mt-2 space-y-3 rounded-lg border border-border bg-muted/40 p-3" data-testid="add-document-form">
+    <div className="space-y-1"><Label htmlFor={`${id}-name`}>Document name</Label><Input id={`${id}-name`} autoFocus className="h-11 sm:h-9 bg-card" maxLength={CUSTOM_NAME_MAX} value={name} aria-invalid={!!problem} onChange={event => { setName(event.target.value); setProblem(''); }} onKeyDown={enter} /></div>
+    <div className="space-y-1"><Label htmlFor={`${id}-note`}>Note for the client (optional)</Label><Input id={`${id}-note`} className="h-11 sm:h-9 bg-card" maxLength={CUSTOM_NOTE_MAX} value={note} onChange={event => setNote(event.target.value)} onKeyDown={enter} /></div>
+    {others > 0 && <RadioGroup value={who} onValueChange={value => setWho(value as 'one' | 'all')} aria-label="Who is it for?" className="flex flex-wrap gap-x-5 gap-y-1">
+      {([['one', `${applicant.name} only`], ['all', everyone]] as const).map(([value, label]) => <div key={value} className="flex min-h-9 items-center gap-2"><RadioGroupItem id={`${id}-${value}`} value={value} /><Label htmlFor={`${id}-${value}`} className="font-normal">{label}</Label></div>)}</RadioGroup>}
+    {problem && <p role="alert" className="text-sm font-medium text-destructive">{problem}</p>}
+    <div className="flex gap-2"><Button type="button" className="h-11 sm:h-9" data-testid="add-custom" onClick={add}>Add to {section}</Button><Button type="button" variant="ghost" className="h-11 sm:h-9" onClick={close}>Cancel</Button></div>
+  </div>;
+}
+
+/** One applicant's tick list: presets, grouped templates, held items locked, and the broker's own extra items in each section. */
+function ApplicantPicker({ applicant, purpose, selection, showName, others, onAdd, onChange }: { others: number; onAdd: AddExtra; applicant: FactFindApplicantRow; purpose?: string | null; selection: Selection; showName: boolean; onChange: (next: Selection) => void }) {
   const options = requestOptions(applicant, purpose, selection.custom, selection.years); const sections = [...new Set(options.map(option => option.section))];
   const set = (items: string[], custom = selection.custom) => onChange(normalise(applicant, { items, custom, years: selection.years }, purpose));
   // The year or period is typed here, before anything is sent; the name above it is exactly what the client will read.
   const setYear = (key: string, year: string) => onChange({ ...selection, years: { ...(selection.years ?? {}), [key]: year.slice(0, YEAR_MAX) } });
   const toggle = (key: string, on: boolean) => set(on ? [...selection.items, key] : selection.items.filter(item => item !== key));
-  const add = () => { const name = cleanCustomName(extra); if (!name || selection.custom.length >= MAX_CUSTOM_ITEMS) return; const key = newCustomKey(); setExtra(''); set([...selection.items, key], [...selection.custom, { key, name }]); };
   const preset = 'h-10 sm:h-8 px-3 text-xs';
   return <section className="space-y-3" data-testid="request-applicant" data-applicant={applicant.name} aria-label={`Documents for ${applicant.name}`}>
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -52,6 +71,7 @@ function ApplicantPicker({ applicant, purpose, selection, showName, onChange }: 
           <Checkbox id={id} className="mt-0.5 h-5 w-5" checked={checked} disabled={option.locked} onCheckedChange={value => toggle(option.key, value === true)} />
           <div className="min-w-0 flex-1"><label htmlFor={id} className="block text-sm leading-5 break-words cursor-pointer">{option.name}
             <span className="flex flex-wrap items-center gap-1.5 pt-1 empty:hidden">{option.bank && <BankStatementsChip />}{option.locked && <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-semibold"><Lock className="w-3 h-3" aria-hidden />Already received — kept</span>}{option.suggested && !option.locked && <span className="text-[11px] text-muted-foreground">Suggested from their answers</span>}{option.custom && <span className="text-[11px] text-muted-foreground">Added by you</span>}</span>
+            {option.note && <span className="block pt-0.5 text-xs text-muted-foreground" data-testid="request-note">Note: {option.note}</span>}
           </label>
             {option.yearKey && checked && <span className="mt-2 flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted-foreground">Year / period</span>
@@ -61,8 +81,8 @@ function ApplicantPicker({ applicant, purpose, selection, showName, onChange }: 
           </div>
           {option.custom && !option.locked && <Button type="button" variant="ghost" size="icon" className="h-9 w-9 shrink-0 text-muted-foreground" aria-label={`Remove ${option.name}`} onClick={() => set(selection.items.filter(item => item !== option.key), selection.custom.filter(entry => entry.key !== option.key))}><X className="w-4 h-4" /></Button>}
         </li>; })}</ul>
+      <AddDocument applicant={applicant} section={section} others={others} onAdd={onAdd} />
     </div>)}
-    <div className="flex gap-2"><Input aria-label={`Add another document for ${applicant.name}`} className="h-11 sm:h-9" placeholder="Add another document, e.g. Gift letter" maxLength={CUSTOM_NAME_MAX} value={extra} onChange={event => setExtra(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add(); } }} /><Button type="button" variant="outline" className="h-11 sm:h-9 gap-1.5 shrink-0" disabled={!cleanCustomName(extra) || selection.custom.length >= MAX_CUSTOM_ITEMS} data-testid="add-custom" onClick={add}><Plus className="w-4 h-4" />Add</Button></div>
   </section>;
 }
 
@@ -81,6 +101,11 @@ export function RequestPanel({ find, onConfirm, onEmail, composer, disabled, ope
   useEffect(() => { if (openSignal && people.length) start(proposal); }, [openSignal]); // eslint-disable-line react-hooks/exhaustive-deps
   const start = (draft?: ProposedDocuments[] | null) => { setSelections(Object.fromEntries(people.map(applicant => [applicant.id, draft ? selectionFrom(applicant, find.doc_purpose, draft) : startingSelection(applicant, find.doc_purpose)]))); setDone(null); setProblem(''); setOpen(true); };
   const reviewAndSend = () => { if (!total) { setProblem('Tick at least one document first — there is nothing to send yet.'); return; } setProblem(''); setOpen(false); setEmailing('pending'); };
+  const addExtra = (applicant: FactFindApplicantRow, entry: { name: string; section: string; note: string }, everyone: boolean) => {
+    const result = addExtraDocument(everyone ? people : [applicant], selections, entry, find.doc_purpose);
+    if ('selections' in result) setSelections(result.selections);
+    return result;
+  };
   const total = people.reduce((sum, applicant) => sum + (selections[applicant.id]?.items.length ?? 0), 0);
   const confirm = async () => {
     if (!total && !requested) { setProblem('Tick at least one document first — there is nothing to save yet.'); return; }
@@ -109,8 +134,8 @@ export function RequestPanel({ find, onConfirm, onEmail, composer, disabled, ope
           <DialogFooter className="gap-2"><Button variant="ghost" className="h-11 sm:h-10" onClick={() => setOpen(false)}>Close</Button><Button variant="outline" className="h-11 sm:h-10 gap-2" data-testid="copy-message" onClick={() => void copy(message, 'Client message copied')}><Copy className="w-4 h-4" />Copy message</Button>{sendSaved && requested && <Button className="h-11 sm:h-10 gap-2" data-testid="email-request-done" onClick={() => { setOpen(false); sendSaved(); }}><Mail className="w-4 h-4" />Send email to client</Button>}</DialogFooter>
         </> : <>
           <DialogHeader><DialogTitle>{requested ? 'Change document request' : 'Request documents'} — {findName(find)}</DialogTitle>
-            <DialogDescription>Tick what you need{people.length > 1 ? ' from each applicant' : ''}, and set the year on income statement, tax return, NOA and BAS items. Nothing is ticked for you and nothing is sent from this window: review the email on the next step, or save the selection without emailing. Unticking removes an outstanding request; anything already received stays.</DialogDescription></DialogHeader>
-          <div className="space-y-8">{people.map(applicant => <ApplicantPicker key={applicant.id} applicant={applicant} purpose={find.doc_purpose} showName={all.length > 1} selection={selections[applicant.id] ?? { items: [], custom: [], years: {} }} onChange={next => setSelections(current => ({ ...current, [applicant.id]: next }))} />)}</div>
+            <DialogDescription>Tick what you need{people.length > 1 ? ' from each applicant' : ''}, and set the year on income statement, tax return, NOA and BAS items. To ask for something else, add it under its section. Nothing is ticked for you and nothing is sent from this window: review the email on the next step, or save the selection without emailing. Unticking removes an outstanding request; anything already received stays.</DialogDescription></DialogHeader>
+          <div className="space-y-8">{people.map(applicant => <ApplicantPicker key={applicant.id} applicant={applicant} purpose={find.doc_purpose} showName={all.length > 1} others={people.length - 1} onAdd={(entry, everyone) => addExtra(applicant, entry, everyone)} selection={selections[applicant.id] ?? { items: [], custom: [], years: {} }} onChange={next => setSelections(current => ({ ...current, [applicant.id]: next }))} />)}</div>
           {problem && <p role="alert" className="text-sm font-medium text-destructive" data-testid="request-problem">{problem}</p>}
           <DialogFooter className="gap-2 sm:items-center"><span className="text-xs text-muted-foreground sm:mr-auto" data-testid="request-total"><FileText className="inline w-3.5 h-3.5 mr-1" aria-hidden />{total} document{total === 1 ? '' : 's'} in this request</span>
             <Button variant="ghost" className="h-11 sm:h-10" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
