@@ -1,4 +1,5 @@
 import { corsHeaders } from "../_shared/cors.ts";
+import { authenticateCronRequest } from "../_shared/cron-auth.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { loadChecklistDuplicates } from "../_shared/dealChecklist.ts";
 import { declinedDealDocumentChaseable, reminderStopped } from "./rules.ts";
@@ -163,6 +164,10 @@ async function chaseFactFindRequests(admin: any, summary: { sent: number; skippe
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { Allow: "POST, OPTIONS" } });
+  // Only the daily schedule, which holds the shared secret, may run this job. Nothing is read, created or sent before this.
+  const denied = authenticateCronRequest(req);
+  if (denied) return denied;
 
   const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
   const summary = { scanned: 0, sent: 0, skipped: 0, errors: 0 as number, details: [] as any[] };
