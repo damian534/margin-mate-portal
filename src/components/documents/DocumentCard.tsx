@@ -5,7 +5,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { BROKER_STATUS_LABEL, brokerSummary, type BrokerStatus } from '@/lib/brokerDocuments';
-import { DOCUMENTS_MEANING, documentsLabel } from '@/lib/dealProgress';
+import { DOCUMENTS_MEANING, documentsDisplay, documentsLabel, reuploadLabel } from '@/lib/dealProgress';
+import { DocumentsBar, DocumentsLegend } from './DocumentsBar';
 import { openClientFile } from '@/lib/openClientFile';
 import { toast } from 'sonner';
 
@@ -66,20 +67,20 @@ export function DocumentCard(p: DocumentCardProps) {
   </li>;
 }
 
-/** The Documents measure for this list (Checked OK of what was requested), with what is left to do beside it. */
+/** The Documents measure for this list (uploaded of what was requested, and how many of those are checked), with what is left to do beside it. */
 export function DocumentProgress({ statuses, countTestId = 'documents-count' }: { statuses: BrokerStatus[]; countTestId?: string }) {
-  const s = brokerSummary(statuses);
+  const s = brokerSummary(statuses); const { percent } = documentsDisplay(s);
   return <div className="space-y-2" data-testid="broker-progress">
-    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><span className="text-sm font-medium" title={DOCUMENTS_MEANING} data-testid={countTestId}>Documents <span className="text-xl font-bold tabular-nums">{s.percent === null ? '—' : `${s.percent}%`}</span> · {documentsLabel(s)}</span>
-      <span className="flex flex-wrap gap-x-3 text-sm" data-testid="broker-counts"><span>{s.toCheck} to check</span>{s.reupload > 0 && <span className="text-destructive">{s.reupload} need{s.reupload === 1 ? 's' : ''} re-upload</span>}<span className="text-muted-foreground">{s.outstanding} not yet uploaded</span>{s.waived > 0 && <span className="text-muted-foreground">{s.waived} waived</span>}{s.notSent > 0 && <span className="text-muted-foreground">{s.notSent} not sent yet</span>}</span></div>
-    <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label="Documents checked OK" aria-valuemin={0} aria-valuemax={100} aria-valuenow={s.percent ?? undefined}><div className="h-full bg-primary transition-all" style={{ width: `${s.percent ?? 0}%` }} /></div>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><span className="text-sm font-medium" title={DOCUMENTS_MEANING} data-testid={countTestId}>Documents <span className="text-xl font-bold tabular-nums">{percent === null ? '—' : `${percent}%`}</span>{percent !== null && ' uploaded'} · {documentsLabel(s)}</span>
+      <span className="flex flex-wrap gap-x-3 text-sm" data-testid="broker-counts"><span>{s.toCheck} to check</span>{s.reupload > 0 && <span className="text-destructive">{reuploadLabel(s)}</span>}<span className="text-muted-foreground">{s.outstanding} not yet uploaded</span>{s.waived > 0 && <span className="text-muted-foreground">{s.waived} waived</span>}{s.notSent > 0 && <span className="text-muted-foreground">{s.notSent} not sent yet</span>}</span></div>
+    <DocumentsBar docs={s} className="h-2" /><DocumentsLegend docs={s} className="text-xs" />
   </div>;
 }
 
 export function DocumentGroup({ title, statuses, children }: { title: string; statuses: BrokerStatus[]; children: ReactNode }) {
   const s = brokerSummary(statuses);
   return <section className="space-y-3" data-testid="broker-doc-group" data-group={title}>
-    <div className="flex items-baseline justify-between gap-3 border-b-2 border-foreground pb-2"><h3 className="text-xs font-bold uppercase tracking-wider">{title}</h3>{s.total > 0 && <span className="text-xs text-muted-foreground" data-testid="group-count">{s.checked} of {s.total} checked OK</span>}</div>
+    <div className="flex items-baseline justify-between gap-3 border-b-2 border-foreground pb-2"><h3 className="text-xs font-bold uppercase tracking-wider">{title}</h3>{s.total > 0 && <span className="text-xs text-muted-foreground" data-testid="group-count">{documentsLabel(s)}{s.reupload > 0 && <span className="text-destructive"> · {reuploadLabel(s)}</span>}</span>}</div>
     <ul className="space-y-3">{children}</ul>
   </section>;
 }

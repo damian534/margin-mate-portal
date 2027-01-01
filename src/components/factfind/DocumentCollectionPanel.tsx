@@ -953,7 +953,7 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
                         Sent {ts ? new Date(ts).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}
                       </p>
                       <div className="flex items-center gap-2">
-                        <span className="text-[11px] text-amber-800">{collected}/{docs.length} received</span>
+                        <span className="text-[11px] text-amber-800">{collected} of {docs.length} uploaded, {docs.filter(d => d.status === 'approved').length} checked</span>
                         <Button
                           size="sm"
                           variant="ghost"

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { JOURNEY_LABEL, JOURNEY_STAGES, activeDealDocuments, applyStageMove, auditTrail, dealFactFindState, deletionSummary, derivedStage, groupByStage, journeyStage, nextStage, resolveStage, type FactFindApplicantRow, type FactFindRow } from './factFindBroker';
 import { documentChecklist } from '../../supabase/functions/_shared/factFindDocuments';
-import { dealDocuments, documentsLabel } from './dealProgress';
+import { dealDocuments, documentsDisplay, documentsLabel } from './dealProgress';
 import { isSampleFactFind, sampleFactFinds } from './factFindSamples';
 
 const answers = { jobs: [{ type: 'full_time' }] } as never;
@@ -108,7 +108,7 @@ describe('fact find kanban grouping', () => {
     expect(groupByStage(before).documents_requested).toHaveLength(1);
     expect(groupByStage(after).documents_requested).toHaveLength(0); expect(groupByStage(after).documents_complete).toHaveLength(1);
   });
-  it('counts documents x of y for the card', () => { expect(documentsLabel(dealDocuments(pending()))).toBe('Not requested'); const docs = dealDocuments(docsIn()); expect(docs.clientIn).toBe(docs.clientTotal); });
+  it('counts documents x of y for the card', () => { expect(documentsLabel(dealDocuments(pending()))).toBe('Not requested'); const docs = dealDocuments(docsIn()); expect(documentsDisplay(docs)).toMatchObject({ allUploaded: true, complete: false }); });
   it('sample mode has a made-up fact find in every column', () => { const samples = sampleFactFinds(Date.parse('2026-12-14T00:00:00Z')); expect(samples.every(isSampleFactFind)).toBe(true); expect(JOURNEY_STAGES.every(stage => groupByStage(samples)[stage].length > 0)).toBe(true); });
 });
 

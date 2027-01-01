@@ -458,7 +458,7 @@ describe('the deal side panel', () => {
     expect(panel.getByTestId('deal-panel-name').textContent).toBe('Alex Pilot'); expect(panel.getByTestId('deal-panel-amount').textContent).toBe('$500,000'); expect(panel.getByTestId('status-chip').textContent).toBe('Booked');
     await panel.findByTestId('panel-loan'); expect(loadDeal).toHaveBeenCalledWith('lead-a');
     expect(panel.getAllByTestId('panel-split')).toHaveLength(2); expect(panel.getByTestId('panel-client').textContent).toContain('alex@example.com'); expect(panel.getByTestId('panel-client').textContent).toContain('Casey Pilot');
-    expect(panel.getByTestId('panel-doc-summary').textContent).toContain('50%1 of 2 checked OK');
+    expect(panel.getByTestId('panel-doc-summary').textContent).toContain('50% uploaded1 of 2 uploaded, 1 checked');
     expect(panel.getAllByTestId('panel-task')).toHaveLength(1); expect(panel.getByTestId('panel-task').textContent).toContain('Overdue'); expect(panel.getByTestId('panel-tasks').textContent).toContain('1 completed task');
     expect(panel.getByTestId('panel-note').textContent).toContain('Damian Medici'); expect(panel.getByTestId('send-client-email')).toBeTruthy();
   });

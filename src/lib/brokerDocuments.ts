@@ -17,8 +17,8 @@ export function statusFromRequest(doc: { status: string; requested_at?: string |
 }
 /**
  * The one count of requested documents. `percent` is Checked OK out of the documents still needed: a document not sent
- * to the client, or waived, is left out, and null means there is nothing to measure. `clientIn` of `clientTotal` is
- * what the client's own page says, where anything they have sent counts as in.
+ * to the client, or waived, is left out, and null means there is nothing to measure. Screens show documentsDisplay
+ * (src/lib/dealProgress.ts) instead, so uploads waiting for a check are never read as 0%.
  */
 export function brokerSummary(statuses: BrokerStatus[]) {
   const count = (status: BrokerStatus) => statuses.filter(entry => entry === status).length;
@@ -26,7 +26,7 @@ export function brokerSummary(statuses: BrokerStatus[]) {
   const total = statuses.length - waived - notSent;
   // Rounding never shows 100% while something is still to be checked.
   const percent = !total ? null : checked === total ? 100 : Math.min(99, Math.round(100 * checked / total));
-  return { total, checked, percent, toCheck, reupload: count('reupload'), outstanding: count('not_uploaded'), waived, notSent, clientIn: toCheck + checked + waived, clientTotal: total + waived };
+  return { total, checked, percent, toCheck, reupload: count('reupload'), outstanding: count('not_uploaded'), waived, notSent };
 }
 
 // ── Client upload page grouping, shared by the client page and the broker view of it ──────────────────────────────────

@@ -84,7 +84,7 @@ describe('confirming a request', () => {
     const { find: after, changed, first, stageMoved } = applyRequest({ ...find([person()]), ...atSigning }, BASIC, 'Damian Medici', '2026-12-14T04:00:00Z');
     expect([changed, first, stageMoved]).toEqual([true, true, true]);
     expect(keys(after.fact_find_applicants[0])).toEqual(['passport', 'medicare', 'payslip_recent', 'payslip_previous', 'bank_statements']);
-    expect(documentsLabel(dealDocuments(after))).toBe('0 of 5 checked OK'); expect(dealChecklistKeys('buying', after.fact_find_applicants)[0]).toEqual(['passport', 'medicare', 'payslip_recent', 'payslip_previous', 'bank_statements']);
+    expect(documentsLabel(dealDocuments(after))).toBe('0 of 5 uploaded, 0 checked'); expect(dealChecklistKeys('buying', after.fact_find_applicants)[0]).toEqual(['passport', 'medicare', 'payslip_recent', 'payslip_previous', 'bank_statements']);
   });
   it('moves the stage to Documents requested and records who asked for what', () => {
     const { find: after } = applyRequest({ ...find([person()]), ...atSigning }, BASIC, 'Damian Medici', '2026-12-14T04:00:00Z');

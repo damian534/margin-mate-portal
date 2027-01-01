@@ -47,9 +47,9 @@ describe('requesting before the fact find is completed', () => {
   });
   it('makes the chosen documents outstanding, and a received one clears before the fact find is finished', () => {
     const find = requested().find;
-    expect(waiting(find)).toEqual(['medicare', 'bank_statements']); expect(documentsLabel(dealDocuments(find))).toBe('0 of 2 checked OK');
+    expect(waiting(find)).toEqual(['medicare', 'bank_statements']); expect(documentsLabel(dealDocuments(find))).toBe('0 of 2 uploaded, 0 checked');
     const partly = received(find, 'medicare');
-    expect(waiting(partly)).toEqual(['bank_statements']); expect(documentsLabel(dealDocuments(partly))).toBe('0 of 2 checked OK');
+    expect(waiting(partly)).toEqual(['bank_statements']); expect(documentsLabel(dealDocuments(partly))).toBe('1 of 2 uploaded, 0 checked');
     expect(dealChecklistKeys(partly.doc_purpose, partly.fact_find_applicants)[0]).toEqual(expect.arrayContaining(['medicare', 'bank_statements']));
   });
   it('records who asked, when and for what, and the email separately', () => {
@@ -107,7 +107,7 @@ describe('carry-over when the fact find is submitted later', () => {
   it('keeps the request, what was received and the history, with nothing asked twice', () => {
     const before = received(emailed(requested().find), 'medicare'); const after = submitted(before);
     expect(after.fact_find_applicants[0].doc_request).toEqual(before.fact_find_applicants[0].doc_request);
-    expect(waiting(after)).toEqual(['bank_statements']); expect(documentsLabel(dealDocuments(after))).toBe('0 of 2 checked OK');
+    expect(waiting(after)).toEqual(['bank_statements']); expect(documentsLabel(dealDocuments(after))).toBe('1 of 2 uploaded, 0 checked');
     expect(after.request_history).toEqual(before.request_history); expect(chaseStart(after)).toEqual(chaseStart(before));
     expect(derivedStage(after)).toBe('documents_requested');
     expect(applyRequest(after, pick(after, ['medicare', 'bank_statements']), 'TEST Staff').changed).toBe(false);

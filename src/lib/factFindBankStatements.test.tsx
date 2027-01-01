@@ -85,7 +85,7 @@ describe('requested-documents checklist (Fact Finds page and deal Documents tab 
     render(<BrokerDocuments applicant={applicant([{ fact_find_item: 'medicare', status: 'approved', document_request_files: [{ id: 'f', file_name: 'm.jpg', uploaded_at: '2026-12-10T03:00:00Z' }] }])} find={{ doc_purpose: 'refinancing' }} />);
     const groups = within(screen.getByTestId('document-checklist')).getAllByRole('heading', { level: 3 }).map(h => h.textContent);
     expect(groups[0]).toBe('Identity'); expect(groups).toContain('Bank Statements');
-    expect(screen.getByTestId('documents-count').textContent).toBe(`Documents ${Math.round(100 / list.filter(i => !i.optional).length)}% · 1 of ${list.filter(i => !i.optional).length} checked OK`);
+    expect(screen.getByTestId('documents-count').textContent).toBe(`Documents ${Math.round(100 / list.filter(i => !i.optional).length)}% uploaded · 1 of ${list.filter(i => !i.optional).length} uploaded, 1 checked`);
     expect(screen.getByTestId('id-received')).toHaveAttribute('data-received', 'false');
     expect(within(screen.getByTestId('broker-doc-medicare')).getByTestId('doc-state')).toHaveAttribute('data-state', 'checked');
     expect(within(screen.getByTestId('broker-doc-medicare')).getByText('m.jpg')).toBeInTheDocument();
@@ -128,8 +128,8 @@ describe('deal Documents tab', () => {
     const section = await screen.findByTestId('deal-document-checklist');
     await within(section).findByTestId('document-checklist');
     const total = list.filter(i => !i.optional).length;
-    expect(within(section).getByTestId('deal-documents-summary').textContent).toContain(`0 of ${total} checked OK · 1 to check`);
-    expect(within(section).getByTestId('documents-count').textContent).toBe(`Documents 0% · 0 of ${total} checked OK`);
+    expect(within(section).getByTestId('deal-documents-summary').textContent).toContain(`1 of ${total} uploaded, 0 checked`);
+    expect(within(section).getByTestId('documents-count').textContent).toBe(`Documents ${Math.round(100 / total)}% uploaded · 1 of ${total} uploaded, 0 checked`);
     expect(within(section).getByTestId('id-received')).toBeInTheDocument();
     expect(within(within(section).getByTestId('broker-doc-bank_statements')).getByTestId('doc-state')).toHaveAttribute('data-state', 'received');
     expect(within(section).getAllByTestId('bank-chip').length).toBe(4);

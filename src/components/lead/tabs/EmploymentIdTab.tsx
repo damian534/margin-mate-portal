@@ -115,7 +115,7 @@ export function EmploymentIdTab({ leadId, isPreviewMode }: Props) {
         icon={BadgeCheck}
         title="Identification"
         tone={idDocs.length && idDocs.every(d => d.status === 'approved') ? 'success' : 'neutral'}
-        subtitle={idDocs.length ? `${idDocs.filter(d => d.status === 'approved').length} of ${idDocs.length} verified` : 'No ID documents requested'}
+        subtitle={idDocs.length ? `${idDocs.filter(d => d.status === 'uploaded' || d.status === 'approved').length} of ${idDocs.length} uploaded, ${idDocs.filter(d => d.status === 'approved').length} verified` : 'No ID documents requested'}
       >
         {idDocs.length === 0 ? (
           <p className="text-sm text-muted-foreground py-3 text-center">
