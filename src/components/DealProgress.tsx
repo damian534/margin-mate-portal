@@ -17,7 +17,8 @@ export function SplitProgress({ find, documents, only, showEmpty = false, classN
   const state = !find ? 'Not set up' : done ? 'Completed' : percent === 0 ? 'Not started' : 'In progress';
   const shown = documentsDisplay(documents);
   const first = only !== 'documents' && (!!find || showEmpty); const second = only !== 'fact_find';
-  return <div className={`grid gap-3 text-xs ${first && second ? 'grid-cols-2' : 'grid-cols-1'} ${className}`} data-testid="split-progress">
+  // Side by side where both figures fit, one above the other on a narrow board card.
+  return <div className={`grid gap-3 text-xs grid-cols-[repeat(auto-fit,minmax(min(10rem,100%),1fr))] ${className}`} data-testid="split-progress">
     {first && <div className="min-w-0 space-y-1" data-testid="fact-find-progress" title="How much of the fact find is completed. Documents do not affect it.">
       <p className={FF.cardFigures}><span className="text-muted-foreground">Fact find</span><span className="font-semibold tabular-nums">{percent === null ? '—' : `${percent}%`}</span></p>
       <Bar label="Fact find" percent={percent} none="Not set up" tone={done ? 'bg-success' : 'bg-primary'} /><p className="text-[11px] leading-4 text-muted-foreground">{state}</p></div>}
