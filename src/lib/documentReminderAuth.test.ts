@@ -36,7 +36,9 @@ beforeAll(async () => {
     serve: (handler: typeof fake.handler) => { fake.handler = handler; },
   });
   vi.stubGlobal('fetch', async (url: string) => { fake.work.push(`fetch ${url}`); return Response.json({ id: 'fake-email' }); });
-  await import('../../supabase/functions/send-document-reminders/index');
+  // Held in a variable so the app's typecheck does not follow it into the server function's own runtime types.
+  const functionFile = '../../supabase/functions/send-document-reminders/index.ts';
+  await import(/* @vite-ignore */ functionFile);
 });
 
 beforeEach(() => {
