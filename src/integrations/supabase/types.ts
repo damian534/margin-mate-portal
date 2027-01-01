@@ -4972,6 +4972,10 @@ export type Database = {
         Args: { _rebuild?: boolean; _rows: Json }
         Returns: Json
       }
+      commission_import_sync: {
+        Args: { _rows: Json; _run_id?: string }
+        Returns: Json
+      }
       commission_is_admin: {
         Args: Record<PropertyKey, never>
         Returns: boolean

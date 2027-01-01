@@ -65,3 +65,6 @@ verify_jwt = true
 
 [functions.deal-close-off]
 verify_jwt = true
+
+[functions.commissions-import]
+verify_jwt = false
