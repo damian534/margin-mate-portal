@@ -15,9 +15,10 @@ import { cn } from '@/lib/utils';
 import { z } from 'zod';
 import { RequestMirDialog } from './RequestMirDialog';
 import { logAudit } from '@/lib/leadAudit';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { TemplateYearDialog, applyYears, yearItems } from './TemplateYearDialog';
 import { isValidEmail } from '@/lib/email';
+import { DocumentSendDialog, type DocumentSend } from './DocumentSendDialog';
+import { outcomeLines, type DocumentCopy } from '@/lib/dealDocumentSend';
 import { askedThroughChecklist, isBankStatementRequest, requestChecklistItem, requestUntouched, requestsToSend } from '../../../supabase/functions/_shared/factFindDocuments';
 import { BankStatementsChip } from '@/components/standalone-fact-find/FactFindWaitingOn';
 
@@ -141,7 +142,6 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
   const [newApplicantType, setNewApplicantType] = useState<string>('PAYG');
   const [newApplicantEmail, setNewApplicantEmail] = useState('');
   const [newApplicantPhone, setNewApplicantPhone] = useState('');
-  const [isRequesting, setIsRequesting] = useState(false);
   const [showDuplicates, setShowDuplicates] = useState(false);
   const [isZipping, setIsZipping] = useState(false);
   const [addingTo, setAddingTo] = useState<{ section: string; applicantId: string | null } | null>(null);
@@ -748,234 +748,53 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
   const groups = portalGroups(visibleDocs);
   // Duplicates of a fact-find checklist item are never sent, shown or not: the client is asked for those through the checklist.
   const toSend = requestsToSend(documents, d => !!checklistItemFor(d));
-  const unrequestedDocs = toSend.fresh;
   // All outstanding docs (never-requested + previously-requested-but-still-pending/rejected). Approved/uploaded are excluded.
   const allOutstandingDocs = toSend.all;
 
-  const requestDocuments = async () => {
-    if (unrequestedDocs.length === 0) {
-      toast.info('No new documents to request');
-      return;
-    }
-    setIsRequesting(true);
-    try {
-      if (!isPreviewMode) {
-        const ids = unrequestedDocs.map(d => d.id);
-        const nowIso = new Date().toISOString();
-        const { error } = await supabase
-          .from('document_requests')
-          .update({ requested_at: nowIso } as any)
-          .in('id', ids);
-        if (error) { toast.error('Failed to mark requested'); return; }
-
-        // Log activity in timeline
-        try {
-          const { data: userData } = await supabase.auth.getUser();
-          const docsByApplicantForNote = unrequestedDocs.reduce<Record<string, DocumentRequest[]>>((acc, doc) => {
-            const key = doc.applicant_id || PRIMARY_APPLICANT_FALLBACK_ID;
-            acc[key] = [...(acc[key] || []), doc];
-            return acc;
-          }, {});
-          const lines = Object.entries(docsByApplicantForNote).map(([applicantId, docs]) => {
-            const applicant = applicants.find(a => a.id === applicantId || (isPrimaryFallback(applicantId) && a.display_order === 0));
-            const name = applicant?.name || 'Primary Applicant';
-            return `${name}:\n${docs.map(d => `• ${d.name}`).join('\n')}`;
-          }).join('\n\n');
-          const content = `📄 Requested ${unrequestedDocs.length} document${unrequestedDocs.length === 1 ? '' : 's'}\n\n${lines}`;
-          await supabase.from('notes').insert({ lead_id: leadId, content, author_id: userData?.user?.id ?? null } as any);
-        } catch {}
-
-        // Send documents-only portal emails to each applicant with newly requested docs.
-        const { data: sessionData } = await supabase.auth.getSession();
-        const accessToken = sessionData?.session?.access_token;
-        if (accessToken) {
-          const docsByApplicant = unrequestedDocs.reduce<Record<string, DocumentRequest[]>>((acc, doc) => {
-            const key = doc.applicant_id || PRIMARY_APPLICANT_FALLBACK_ID;
-            acc[key] = [...(acc[key] || []), doc];
-            return acc;
-          }, {});
-          await Promise.all(Object.entries(docsByApplicant).map(async ([applicantId, docs]) => {
-            const applicant = applicants.find(a => a.id === applicantId || (isPrimaryFallback(applicantId) && a.display_order === 0));
-            const applicantEmail = isValidEmail(applicant?.email) ? applicant?.email : null;
-            const fallback = isValidEmail(primaryEmail) && applicant?.display_order === 0 ? primaryEmail : null;
-            const recipientEmail = applicantEmail || fallback;
-            if (!recipientEmail) return;
-            const groupsMap = docs.reduce<Record<string, string[]>>((acc, d) => {
-              const sec = d.section || 'Other';
-              acc[sec] = [...(acc[sec] || []), d.name];
-              return acc;
-            }, {});
-            const document_groups = Object.entries(groupsMap).map(([section, names]) => ({ section, names }));
-            // Use the actual saved applicant id to scope the portal link to this person's docs only.
-            const scopedApplicantId = (applicant && !isPrimaryFallback(applicant.id)) ? applicant.id : (docs.find(d => d.applicant_id)?.applicant_id || null);
-            await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-fact-find`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-              body: JSON.stringify({
-                lead_id: leadId,
-                app_url: 'https://connect.margin.com.au',
-                mode: 'documents',
-                recipient_email: recipientEmail,
-                recipient_name: applicant?.name,
-                document_names: docs.map(d => d.name),
-                document_groups,
-                applicant_id: scopedApplicantId,
-              }),
-            }).catch(() => {});
-          }));
-        }
-        await refreshAll();
-      } else {
-        setDocuments(prev => prev.map(d => unrequestedDocs.some(u => u.id === d.id) ? { ...d, requested_at: new Date().toISOString() } : d));
-      }
-      toast.success(`Requested ${unrequestedDocs.length} document${unrequestedDocs.length === 1 ? '' : 's'} from client`);
-    } finally {
-      setIsRequesting(false);
-    }
-  };
-
-  /** Who the request would be emailed to, worked out the same way the send does: shown in the confirmation before anything goes. */
-  const [confirmRequest, setConfirmRequest] = useState(false);
-  const requestRecipients = () => {
-    const groups = allOutstandingDocs.reduce<Record<string, number>>((acc, doc) => { const key = doc.applicant_id || PRIMARY_APPLICANT_FALLBACK_ID; acc[key] = (acc[key] || 0) + 1; return acc; }, {});
-    return Object.entries(groups).map(([applicantId, count]) => {
-      const applicant = applicants.find(a => a.id === applicantId || (isPrimaryFallback(applicantId) && a.display_order === 0));
-      const email = isValidEmail(applicant?.email) ? applicant?.email : (isValidEmail(primaryEmail) && applicant?.display_order === 0 ? primaryEmail : null);
-      return { name: applicant?.name || primaryName, email: email ?? null, count };
+  /** The request waiting for its last check, if any. Nothing is saved or sent while it is only open. */
+  const [sending, setSending] = useState<(DocumentSend & { batchId?: string; lender?: string | null }) | null>(null);
+  /** Splits documents between the applicants they are for: each gets their own email, address and link. */
+  const copiesFor = (docs: DocumentRequest[], payload: (docs: DocumentRequest[]) => Record<string, unknown>): DocumentCopy[] => {
+    const people = new Map<string, DocumentRequest[]>();
+    for (const doc of docs) { const applicant = applicants.find(a => a.id === doc.applicant_id) ?? applicants.find(a => a.display_order === 0); const id = applicant?.id ?? PRIMARY_APPLICANT_FALLBACK_ID; people.set(id, [...(people.get(id) ?? []), doc]); }
+    return [...people].map(([id, own]) => {
+      const applicant = applicants.find(a => a.id === id); const primary = !applicant || applicant.display_order === 0;
+      return { id, name: applicant?.name || primaryName, email: isValidEmail(applicant?.email) ? applicant!.email!.trim() : primary && isValidEmail(primaryEmail) ? primaryEmail : null, count: own.length, docIds: own.map(d => d.id), payload: { lead_id: leadId, app_url: 'https://connect.margin.com.au', applicant_id: isPrimaryFallback(id) ? null : id, ...payload(own) } };
     });
   };
-  const resendDocumentsLink = async () => {
-    if (allOutstandingDocs.length === 0) {
-      toast.info('No outstanding documents to request');
-      return;
-    }
-    setIsRequesting(true);
-    try {
-      if (isPreviewMode) {
-        toast.success('Requested documents (preview)');
-        return;
-      }
-      const { data: sessionData } = await supabase.auth.getSession();
-      const accessToken = sessionData?.session?.access_token;
-      if (!accessToken) { toast.error('Not authenticated'); return; }
-
-      const docsByApplicant = allOutstandingDocs.reduce<Record<string, DocumentRequest[]>>((acc, doc) => {
-        const key = doc.applicant_id || PRIMARY_APPLICANT_FALLBACK_ID;
-        acc[key] = [...(acc[key] || []), doc];
-        return acc;
-      }, {});
-
-      let sent = 0;
-      await Promise.all(Object.entries(docsByApplicant).map(async ([applicantId, docs]) => {
-        const applicant = applicants.find(a => a.id === applicantId || (isPrimaryFallback(applicantId) && a.display_order === 0));
-        const applicantEmail = isValidEmail(applicant?.email) ? applicant?.email : null;
-        const fallback = isValidEmail(primaryEmail) && applicant?.display_order === 0 ? primaryEmail : null;
-        const recipientEmail = applicantEmail || fallback;
-        if (!recipientEmail) return;
-        // Split: rejected docs go in their own "action required" section with reasons;
-        // pending docs go in the standard "documents requested" list.
-        const pendingDocs = docs.filter(d => d.status !== 'rejected');
-        const rejectedDocs = docs.filter(d => d.status === 'rejected');
-        const groupsMap = pendingDocs.reduce<Record<string, string[]>>((acc, d) => {
-          const sec = d.section || 'Other';
-          acc[sec] = [...(acc[sec] || []), d.name];
-          return acc;
-        }, {});
-        const document_groups = Object.entries(groupsMap).map(([section, names]) => ({ section, names }));
-        const rejected_documents = rejectedDocs.map(d => ({
-          name: d.name,
-          reason: d.rejection_reason || '',
-          section: d.section || 'Other',
-        }));
-        const scopedApplicantId = (applicant && !isPrimaryFallback(applicant.id)) ? applicant.id : (docs.find(d => d.applicant_id)?.applicant_id || null);
-        const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-fact-find`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-          body: JSON.stringify({
-            lead_id: leadId,
-            app_url: 'https://connect.margin.com.au',
-            mode: 'documents',
-            recipient_email: recipientEmail,
-            recipient_name: applicant?.name,
-            document_names: pendingDocs.map(d => d.name),
-            document_groups,
-            rejected_documents,
-            applicant_id: scopedApplicantId,
-          }),
-        }).catch(() => null);
-        if (res && res.ok) sent += 1;
-      }));
-
-      // Update requested_at timestamp on all resent documents
-      try {
-        const ids = allOutstandingDocs.map(d => d.id);
-        await supabase.from('document_requests').update({ requested_at: new Date().toISOString() } as any).in('id', ids);
-        await refreshAll();
-      } catch {}
-
-      // Log to timeline
-      try {
-        const { data: userData } = await supabase.auth.getUser();
-        const content = `📄 Requested ${allOutstandingDocs.length} outstanding document${allOutstandingDocs.length === 1 ? '' : 's'}`;
-        await supabase.from('notes').insert({ lead_id: leadId, content, author_id: userData?.user?.id ?? null } as any);
-      } catch {}
-
-      if (sent === 0) toast.error('No applicant emails on file to send to');
-      else toast.success(`Requested documents from ${sent} applicant${sent === 1 ? '' : 's'}`);
-    } finally {
-      setIsRequesting(false);
-    }
+  const openRequest = () => {
+    const copies = copiesFor(allOutstandingDocs, docs => {
+      // Rejected documents go in their own "action required" section with reasons.
+      const waiting = docs.filter(d => d.status !== 'rejected'); const sections = [...new Set(waiting.map(d => d.section || 'Other'))];
+      return { mode: 'documents', document_names: waiting.map(d => d.name), document_groups: sections.map(section => ({ section, names: waiting.filter(d => (d.section || 'Other') === section).map(d => d.name) })), rejected_documents: docs.filter(d => d.status === 'rejected').map(d => ({ name: d.name, reason: d.rejection_reason || '', section: d.section || 'Other' })) };
+    });
+    setSending({ title: `Send the document request for ${primaryName}?`, sender: 'send-fact-find', copies, warnings: applicants.filter(a => !copies.some(copy => copy.id === a.id)).map(a => `Nothing is outstanding for ${a.name} in this list, so they will not be emailed.`) });
   };
-
-  const resendMirBatch = async (batchId: string, docs: DocumentRequest[]) => {
+  const openMirResend = async (batchId: string, docs: DocumentRequest[]) => {
     if (isPreviewMode) { toast.success('Resent MIR (preview)'); return; }
     setResendingBatchId(batchId);
     try {
-      const { data: batch, error: batchErr } = await (supabase as any)
-        .from('mir_requests').select('*').eq('id', batchId).maybeSingle();
-      if (batchErr || !batch) { toast.error('Could not load original MIR'); return; }
-
-      const recipientEmail = (batch.recipient_emails && batch.recipient_emails[0]) || null;
-      const applicant = applicants.find(a => a.id === docs[0].applicant_id);
-      const recipient = recipientEmail || applicant?.email || null;
-      if (!recipient) { toast.error('No recipient email on file'); return; }
-
-      const { data: sessionData } = await supabase.auth.getSession();
-      const accessToken = sessionData?.session?.access_token;
-      if (!accessToken) { toast.error('Not authenticated'); return; }
-
-      const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-mir-request`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-        body: JSON.stringify({
-          lead_id: leadId,
-          app_url: 'https://connect.margin.com.au',
-          document_names: docs.map(d => d.name),
-          recipient_email: recipient,
-          recipient_name: applicant?.name,
-          lender: batch.lender || undefined,
-          message: batch.message || undefined,
-          from_email: batch.from_email,
-          from_name: batch.from_name || undefined,
-          reply_to: batch.from_email,
-        }),
-      });
-      if (!res.ok) { toast.error('Resend failed'); return; }
-
-      const nowIso = new Date().toISOString();
-      await supabase.from('document_requests').update({ mir_requested_at: nowIso, requested_at: nowIso } as any).in('id', docs.map(d => d.id));
-
-      try {
-        const { data: userData } = await supabase.auth.getUser();
-        const summary = `📨 MIR resent${batch.lender ? ` (${batch.lender})` : ''} to ${applicant?.name || recipient}\n${docs.map(d => `• ${d.name}`).join('\n')}`;
-        await supabase.from('notes').insert({ lead_id: leadId, content: summary, author_id: userData?.user?.id ?? null } as any);
-      } catch {}
-
-      toast.success('MIR resent');
-      await refreshAll();
-    } finally {
-      setResendingBatchId(null);
+      const { data: batch, error } = await (supabase as any).from('mir_requests').select('*').eq('id', batchId).maybeSingle();
+      if (error || !batch) { toast.error('Could not load original MIR'); return; }
+      const copies = copiesFor(docs, own => ({ document_names: own.map(d => d.name), lender: batch.lender || undefined, message: batch.message || undefined, from_email: batch.from_email, from_name: batch.from_name || undefined, reply_to: batch.from_email })).map(copy => ({ ...copy, payload: { ...copy.payload, applicant_id: copy.id } }));
+      setSending({ title: 'Resend the lender document request?', sender: 'send-mir-request', copies, batchId, lender: batch.lender });
+    } finally { setResendingBatchId(null); }
+  };
+  /** Marks and records only what went: someone whose email failed keeps their documents as they were, ready to retry. */
+  const afterSend = async (copies: DocumentCopy[], results: Record<string, { status: string; error?: string }>, sentNow: DocumentCopy[]) => {
+    const mir = sending?.sender === 'send-mir-request'; const nowIso = new Date().toISOString();
+    // With no address saved the request is still marked, as before, so the document shows on a link staff share themselves.
+    // An unconfirmed email may have arrived, so its documents must be there when the client opens the link.
+    const reached = [...sentNow, ...copies.filter(copy => results[copy.id]?.status === 'unknown')];
+    const marked = reached.length ? [...reached, ...copies.filter(copy => !copy.email)].flatMap(copy => copy.docIds) : [];
+    if (marked.length) {
+      const { error } = await supabase.from('document_requests').update({ requested_at: nowIso, ...(mir ? { mir_requested_at: nowIso } : {}) } as any).in('id', marked);
+      if (error) toast.error('The email was sent, but the documents could not be marked as requested.');
     }
+    const { data: userData } = await supabase.auth.getUser(); const total = copies.reduce((sum, copy) => sum + copy.count, 0);
+    const heading = mir ? `📨 MIR resent${sending?.lender ? ` (${sending.lender})` : ''}` : `📄 Document request: ${total} outstanding document${total === 1 ? '' : 's'}`;
+    await supabase.from('notes').insert({ lead_id: leadId, content: `${heading}\n${outcomeLines(copies, results).join('\n')}`, author_id: userData?.user?.id ?? null } as any);
+    await refreshAll();
   };
 
   return (
@@ -1007,8 +826,8 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
             <AlertTriangle className="w-3.5 h-3.5" /> Request MIR
           </Button>
           {allOutstandingDocs.length > 0 ? (
-            <Button size="sm" className="h-8 text-xs gap-1.5 bg-foreground text-background hover:bg-foreground/90" data-testid="request-documents-send" onClick={() => setConfirmRequest(true)} disabled={isRequesting}>
-              <Send className="w-3.5 h-3.5" /> {isRequesting ? 'Sending…' : `Request Documents (${allOutstandingDocs.length})`}
+            <Button size="sm" className="h-8 text-xs gap-1.5 bg-foreground text-background hover:bg-foreground/90" data-testid="request-documents-send" onClick={openRequest}>
+              <Send className="w-3.5 h-3.5" /> {`Request Documents (${allOutstandingDocs.length})`}
             </Button>
           ) : (
             <Button size="sm" className="h-8 text-xs gap-1.5" disabled>
@@ -1139,7 +958,7 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
                           size="sm"
                           variant="ghost"
                           className="h-6 text-[11px] gap-1 text-amber-900 hover:bg-amber-100 px-2"
-                          onClick={() => resendMirBatch(batchId, docs)}
+                          onClick={() => void openMirResend(batchId, docs)}
                           disabled={resendingBatchId === batchId}
                         >
                           <Mail className="w-3 h-3" /> {resendingBatchId === batchId ? 'Sending…' : 'Resend'}
@@ -1280,8 +1099,8 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
           </div>
           <div className="flex items-center gap-2 shrink-0">
             {allOutstandingDocs.length > 0 ? (
-              <Button size="sm" className="h-8 text-xs gap-1.5" data-testid="request-documents-send" onClick={() => setConfirmRequest(true)} disabled={isRequesting}>
-                <Send className="w-3.5 h-3.5" /> {isRequesting ? 'Sending…' : `Request Documents (${allOutstandingDocs.length})`}
+              <Button size="sm" className="h-8 text-xs gap-1.5" data-testid="request-documents-send" onClick={openRequest}>
+                <Send className="w-3.5 h-3.5" /> {`Request Documents (${allOutstandingDocs.length})`}
               </Button>
             ) : (
               <Button size="sm" className="h-8 text-xs gap-1.5" disabled>
@@ -1292,17 +1111,7 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
         </div>
         {actionsSlot}
       </div>
-      <AlertDialog open={confirmRequest} onOpenChange={setConfirmRequest}>
-        <AlertDialogContent data-testid="request-documents-confirm">
-          <AlertDialogHeader><AlertDialogTitle>Send the document request for {primaryName}?</AlertDialogTitle>
-            <AlertDialogDescription asChild><div className="space-y-2 text-sm text-muted-foreground">
-              <p>This emails the client their document list and upload link. Check who it goes to:</p>
-              <ul className="list-disc pl-5 space-y-1">{requestRecipients().map(person => <li key={person.name + person.email}><span className="font-medium text-foreground">{person.name}</span> — {person.email ? <>to <span className="font-medium text-foreground">{person.email}</span></> : 'no valid email saved, so they will NOT be emailed'} · {person.count} document{person.count === 1 ? '' : 's'}</li>)}</ul>
-              <p>Nothing is sent until you press Send request.</p>
-            </div></AlertDialogDescription></AlertDialogHeader>
-          <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction data-testid="request-documents-go" onClick={() => void resendDocumentsLink()}>Send request</AlertDialogAction></AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DocumentSendDialog send={sending} sample={isPreviewMode} onClose={() => setSending(null)} onResult={afterSend} />
       <DeclineDialog name={declining?.name ?? null} onCancel={() => setDeclining(null)} onConfirm={reason => { const doc = declining; setDeclining(null); if (doc) void updateStatus(doc.id, 'rejected', reason); }} />
       <RemoveDialog target={removing ? { name: removing.name, who: applicants.find(a => a.id === removing.applicant_id)?.name, files: filesOf(removing).length } : null} busy={!!busyDoc} onCancel={() => setRemoving(null)} onConfirm={() => { if (removing) void removeDocumentRequest(removing); }} />
       <TemplateYearDialog open={!!yearCheck} templateName={yearCheck?.template.name ?? ''} clientName={primaryName} items={yearCheck?.template.items ?? []} onCancel={() => setYearCheck(null)} onConfirm={years => void confirmYears(years)} />

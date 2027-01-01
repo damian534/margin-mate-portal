@@ -2,7 +2,8 @@
 // changes, and the copy-ready client message. The database function fact_find_request_documents applies the same rules.
 import { earnsWage, runsBusiness } from '../../supabase/functions/_shared/factFindAnswers';
 import { CUSTOM_NAME_MAX, CUSTOM_NOTE_MAX, MAX_CUSTOM_ITEMS, PHOTO_ID, PURPOSES, YEAR_DEFAULTS, YEAR_KEYS, cleanYear, customSection, documentCatalogue, documentChecklist, hasRequest, isBankStatementItem, isCustomKey, isYearKey, requestKey, yearFor, type CustomDoc, type DocRequest } from '../../supabase/functions/_shared/factFindDocuments';
-import { JOURNEY_LABEL, derivedStage, findName, journeyStage, type FactFindApplicantRow, type FactFindRow, type JourneyStage, type RequestEntry } from './factFindBroker';
+import { factFindRecipients, sameAddress } from '../../supabase/functions/_shared/documentRecipients';
+import { JOURNEY_LABEL, derivedStage, findName, journeyStage, linkState, type FactFindApplicantRow, type FactFindRow, type JourneyStage, type RequestEntry } from './factFindBroker';
 
 export type RequestOption = { /** The key the item is requested under (one for the photo ID, whichever type). */ key: string; name: string; section: string; /** Holds a file, a received mark or a review: stays on the checklist even if unticked. */ locked: boolean; /** On the checklist the brokerage's templates would build for this applicant. */ suggested: boolean; bank: boolean; custom: boolean; /** The note typed for the client on an extra document. */ note: string; /** Can carry a year or period (income statement, tax returns, NOA, BAS). `name` already shows it. */ yearKey: boolean; year: string };
 export type Selection = { items: string[]; custom: CustomDoc[]; /** Year or period per year-bearing item; an item left out uses its starting year. */ years?: Record<string, string> };
@@ -155,9 +156,23 @@ export function requestEmail(find: FactFindRow, selections?: Selections) {
   }).filter(person => person.labels.length);
   const first = (name: string) => name.trim().split(' ')[0] || name;
   const items = people.length > 1 ? people.flatMap(person => person.labels.map(label => `${first(person.applicant.name)}: ${label}`)) : people[0]?.labels ?? [];
-  const primary = find.fact_find_applicants.find(applicant => applicant.display_order === 0); const others = people.filter(person => person.applicant.display_order !== 0);
-  const note = !people.length ? '' : `Documents in this request — ${people.map(person => `${person.applicant.name}: ${person.labels.join(', ')}`).join(' · ')}.${others.length ? ` The upload button opens ${primary?.name ?? 'the main applicant'}’s page; ${others.map(person => person.applicant.name).join(', ')} upload${others.length === 1 ? 's' : ''} through their own link.` : ''}`;
-  return { items, note, people: people.map(person => ({ name: person.applicant.name, labels: person.labels })) };
+  const joint = find.fact_find_applicants.length > 1;
+  const note = !people.length ? '' : `Documents in this request — ${people.map(person => `${person.applicant.name}: ${person.labels.join(', ')}`).join(' · ')}.${joint ? ' Each applicant gets their own email, listing only their documents, with their own upload link.' : ''}`;
+  return { items, note, people: people.map(person => ({ name: person.applicant.name, labels: person.labels })), documents: people.map(person => ({ applicantId: person.applicant.id, labels: person.labels })) };
+}
+/** Sample mode's stand-in for what the server knows about the client, sender and every applicant. */
+export function sampleComposer(find: FactFindRow) {
+  const people = requestable(find); const lead = { first_name: people[0]?.name.split(' ')[0], email: people[0]?.email || find.leads?.email || 'sample.client@example.com' };
+  return { clientEmail: lead.email, firstName: lead.first_name ?? '', brokerName: 'Sample Broker', linkAvailable: linkState(people[0]?.fact_find_links).state === 'active',
+    recipients: factFindRecipients(lead, people.map(person => ({ ...person, email: person.email ?? null }))).map(person => ({ ...person, linkActive: linkState(people.find(row => row.id === person.applicantId)?.fact_find_links).state === 'active', lastEmailedAt: null })) };
+}
+/** Joint deals: who has been emailed the request and who it was asked of but never reached. Read from the links each email carried. */
+export function requestReach(find: FactFindRow) {
+  const sent = (find.email_history ?? []).filter(entry => entry?.kind === 'document_request' && entry.at).sort((a, b) => a.at.localeCompare(b.at));
+  return requestable(find).filter(applicant => hasRequest(applicant.doc_request) && (applicant.doc_request.items ?? []).length).map(applicant => {
+    const links = new Set((applicant.fact_find_links ?? []).map(link => link.id)); const known = (id?: string | null) => !!id && find.fact_find_applicants.some(person => (person.fact_find_links ?? []).some(link => link.id === id));
+    return { name: applicant.name, last: sent.filter(entry => known(entry.link_id) ? links.has(entry.link_id!) : sameAddress(entry.to, applicant.email) || applicant.display_order === 0).at(-1) ?? null };
+  });
 }
 /** The latest document request email sent for this fact find, if any: saving a request alone never counts as sent. */
 export function requestEmailed(find: FactFindRow) {

@@ -3,6 +3,9 @@
 export type ConnectEmailKind = 'document_request' | 'general';
 export const SECURE_LINK = '{{secure_link}}';
 export const LINK_TEXT: Record<ConnectEmailKind, string> = { document_request: 'Upload your documents securely', general: 'Open your secure Margin Connect link' };
+/** On a joint deal one message is written for everyone; these become each applicant's own first name and documents. */
+export const FIRST_NAME = '{{first_name}}';
+export const DOCUMENTS = '{{documents}}';
 export const SUBJECT_MAX = 200;
 export const BODY_MAX = 10_000;
 export const DOCUMENT_REQUEST_SUBJECT = 'Documents needed for your application — Margin Connect';
@@ -91,6 +94,22 @@ const signOff = (brokerName?: string | null) => ['Kind regards,', (brokerName ??
 export function documentRequestBody(input: { firstName?: string | null; items: string[]; brokerName?: string | null }) {
   return [`Hi ${first(input.firstName)},`, '', 'To keep your application moving, could you please upload the following documents:', '',
     ...input.items.map(item => `• ${item}`), '', SECURE_LINK, '', 'If you have any questions, just reply to this email.', '', signOff(input.brokerName)].join('\n');
+}
+/** The shared message for a joint deal: the usual wording with each applicant's name and documents left to fill in. */
+export const jointRequestBody = (brokerName?: string | null) => documentRequestBody({ firstName: FIRST_NAME, items: [DOCUMENTS], brokerName });
+/** One applicant's own message. A bullet holding the documents token becomes one bullet per document. */
+export function personalise(body: string, person: { firstName: string; items: string[] }) {
+  return body.replace(/\r\n?/g, '\n').split('\n').flatMap(line => line.replace(BULLET, '$1').trim() === DOCUMENTS ? person.items.map(item => `• ${item}`) : [line.split(DOCUMENTS).join(person.items.join(', '))])
+    .join('\n').split(FIRST_NAME).join(person.firstName.trim() || 'there');
+}
+/** What stops a joint request being sent. Every copy must carry that applicant's own link and documents. */
+export function jointProblems(input: { subject: string; body: string; people: { firstName: string; items: string[] }[] }): FieldProblems {
+  const problems = emailProblems({ to: 'each@applicant.example', subject: input.subject, body: input.body, linkAvailable: true });
+  if (!input.people.length) problems.to = 'There is nobody to send this to. Add a valid email address for at least one applicant.';
+  if (!problems.body && !hasLinkToken(input.body)) problems.body = `Keep ${SECURE_LINK} in the message: it becomes each applicant’s own upload link.`;
+  if (!problems.body && !input.body.includes(DOCUMENTS)) problems.body = `Keep ${DOCUMENTS} in the message: it becomes each applicant’s own list of documents.`;
+  if (!problems.body && input.people.some(person => personalise(input.body, person).length > BODY_MAX)) problems.body = `Keep the message to ${BODY_MAX.toLocaleString('en-AU')} characters once the documents are filled in.`;
+  return problems;
 }
 /** General email: a greeting and the broker's sign-off, nothing else. */
 export const generalBody = (input: { firstName?: string | null; brokerName?: string | null }) => [`Hi ${first(input.firstName)},`, '', '', '', signOff(input.brokerName)].join('\n');

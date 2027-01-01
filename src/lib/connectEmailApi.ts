@@ -4,7 +4,9 @@ import type { ConnectEmailKind } from '../../supabase/functions/_shared/connectE
 
 export type ConnectEmailTarget = { leadId?: string; factFindId?: string };
 /** What the server knows about this client and sender; the browser never supplies any of it. */
-export type ConnectEmailContext = { from: string; replyTo: string | null; clientEmail: string | null; clientFirstName: string | null; brokerName: string | null; linkAvailable: boolean };
+export type ConnectEmailContext = { from: string; replyTo: string | null; clientEmail: string | null; clientFirstName: string | null; brokerName: string | null; linkAvailable: boolean; /** Every applicant on the fact find, main applicant first. */ recipients?: EmailRecipient[]; /** On the deal but not on the fact find, so never emailed from it. */ notOnFactFind?: string[] };
+export type EmailRecipient = { applicantId: string; name: string; firstName: string; email: string | null; badEmail: string | null; linkActive: boolean; lastEmailedAt: string | null };
+export type EmailResult = { applicantId: string; status: 'sent' | 'failed' | 'unknown'; error?: string; logged?: boolean };
 /** `sent` is false when the email definitely did not go, null when that could not be confirmed. */
 export class ConnectEmailError extends Error { constructor(message: string, public sent: boolean | null = false) { super(message); } }
 
@@ -20,10 +22,19 @@ const target = (to: ConnectEmailTarget) => to.factFindId ? { fact_find_id: to.fa
 /** Reads the sender, the client's email on file and whether they hold an active link. Creates and changes nothing. */
 export async function prepareConnectEmail(to: ConnectEmailTarget): Promise<ConnectEmailContext> {
   const data = await call({ action: 'prepare', ...target(to) });
-  return { from: String(data.from ?? ''), replyTo: (data.reply_to as string | null) ?? null, clientEmail: (data.client_email as string | null) ?? null, clientFirstName: (data.client_first_name as string | null) ?? null, brokerName: (data.broker_name as string | null) ?? null, linkAvailable: !!data.link_available };
+  return { from: String(data.from ?? ''), replyTo: (data.reply_to as string | null) ?? null, clientEmail: (data.client_email as string | null) ?? null, clientFirstName: (data.client_first_name as string | null) ?? null, brokerName: (data.broker_name as string | null) ?? null, linkAvailable: !!data.link_available, notOnFactFind: (data.not_on_fact_find as string[] | undefined) ?? [],
+    recipients: ((data.recipients as Record<string, unknown>[] | undefined) ?? []).map(row => ({ applicantId: String(row.applicant_id), name: String(row.name), firstName: String(row.first_name), email: (row.email as string | null) ?? null, badEmail: (row.bad_email as string | null) ?? null, linkActive: !!row.link_active, lastEmailedAt: (row.last_emailed_at as string | null) ?? null })) };
 }
 /** Sends one email. `attemptId` stays the same for a retry of the same reviewed email, so it can never go twice. */
 export async function sendConnectEmail(to: ConnectEmailTarget, email: { kind: ConnectEmailKind; to: string; subject: string; body: string; attemptId: string }) {
   const data = await call({ action: 'send', ...target(to), kind: email.kind, to: email.to, subject: email.subject, body: email.body, attempt_id: email.attemptId });
   return { logged: !!data.logged, linkIncluded: !!data.link_included };
+}
+/**
+ * A joint deal's document request: one email per applicant, each answered separately. `notEmailing` names everyone left out, so
+ * the server can refuse if somebody was missed. A retry sends the same `attemptId` and only the applicants still waiting.
+ */
+export async function sendJointRequest(to: ConnectEmailTarget, email: { subject: string; attemptId: string; messages: { applicantId: string; to: string; body: string }[]; notEmailing: string[] }): Promise<EmailResult[]> {
+  const data = await call({ action: 'send', ...target(to), kind: 'document_request', subject: email.subject, attempt_id: email.attemptId, recipients: email.messages.map(row => ({ applicant_id: row.applicantId, to: row.to, body: row.body })), not_emailing: email.notEmailing });
+  return ((data.results as Record<string, unknown>[] | undefined) ?? []).map(row => ({ applicantId: String(row.applicant_id), status: row.status as EmailResult['status'], error: row.error as string | undefined, logged: row.logged as boolean | undefined }));
 }

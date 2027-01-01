@@ -1,12 +1,12 @@
 import { useEffect } from 'react';
 import { ClipboardList, Loader2 } from 'lucide-react';
-import { applicantUploads, auditTrail, linkState, type FactFindRow } from '@/lib/factFindBroker';
+import { applicantUploads, auditTrail, type FactFindRow } from '@/lib/factFindBroker';
 import { dealChecklistKeys, supersededId } from '../../../supabase/functions/_shared/factFindDocuments';
 import { SplitProgress, useRequestedDealDocs } from '@/components/DealProgress';
 import { DOCUMENTS_MEANING, dealDocuments } from '@/lib/dealProgress';
 import { BrokerDocuments } from './BrokerDocuments';
 import { RequestPanel, saveRequest, type RequestResult } from './FactFindRequest';
-import { applyRequest, requestToast, type Selections } from '@/lib/factFindRequest';
+import { applyRequest, requestToast, sampleComposer, type Selections } from '@/lib/factFindRequest';
 import { useDealFactFind, type DealFactFindFile } from '@/hooks/useDealFactFind';
 import type { ProposedDocuments } from '@/lib/factFindAssistant';
 import { Button } from '@/components/ui/button';
@@ -41,11 +41,11 @@ export function DealDocumentChecklist({ leadId, isPreviewMode, file: shared, req
   if (!loaded) return <section aria-label="Fact find documents" aria-busy="true" data-testid="deal-documents-loading" className="ff-card p-5">
     <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Loading requested documents…</p>
   </section>;
-  const people = find ? [...find.fact_find_applicants].sort((a, b) => a.display_order - b.display_order) : []; const primary = people[0];
+  const people = find ? [...find.fact_find_applicants].sort((a, b) => a.display_order - b.display_order) : [];
   return <div data-testid="deal-document-checklist" className="space-y-5">
     {!error && <div data-testid="deal-documents-summary" className="space-y-1"><SplitProgress only="documents" find={find} documents={dealDocuments(find, dealDocs)} className="max-w-sm" /><p className="text-xs text-muted-foreground">{DOCUMENTS_MEANING}</p></div>}
     {find && !error && <RequestPanel find={find} onConfirm={confirm} openSignal={requestSignal} proposal={requestProposal} composer={{ target: { factFindId: find.id }, onSent: () => void changed(),
-      sample: isPreviewMode ? { clientEmail: primary?.email || find.leads?.email || 'sample.client@example.com', firstName: (primary?.name ?? '').split(' ')[0], brokerName: 'Sample Broker', linkAvailable: linkState(primary?.fact_find_links).state === 'active' } : null }} />}
+      sample: isPreviewMode ? sampleComposer(find) : null }} />}
     <section aria-label="Fact find documents" data-testid="fact-find-documents" className="ff-card p-5 space-y-4">
       <div className="space-y-1"><h3 className="flex items-center gap-2 text-base font-semibold"><ClipboardList className="h-4 w-4 text-primary" />Fact find documents</h3><p className="text-xs text-muted-foreground">Requested through the client’s fact find link.</p></div>
       {error ? <div role="alert" className="text-sm text-destructive">{error}<Button variant="outline" className="ml-2" onClick={() => void load()}>Retry documents</Button></div>

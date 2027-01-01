@@ -2,7 +2,8 @@
 // so it can be tested without sending anything. Order matters: check the caller, check the deal, validate, send,
 // and only after Resend accepts the message record it.
 import { ASSISTANT_REFUSED, isAssistantEmail } from '../_shared/assistantAccount.ts';
-import { cleanSubject, emailProblems, hasLinkToken, isKind, renderEmailHtml, renderEmailText, sameEmail, senderFor, type ConnectEmailKind } from '../_shared/connectEmail.ts';
+import { type Recipient, sameAddress } from '../_shared/documentRecipients.ts';
+import { DOCUMENTS, FIRST_NAME, cleanSubject, emailProblems, hasLinkToken, isKind, renderEmailHtml, renderEmailText, sameEmail, senderFor, type ConnectEmailKind } from '../_shared/connectEmail.ts';
 
 export const ALLOWED_ROLES = ['broker', 'broker_staff', 'super_admin'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -15,17 +16,26 @@ export type EmailContext = {
   factFindId: string | null;
   clientEmail: string | null; clientFirstName: string | null;
   /** The primary applicant's active personal link, if they hold one. */
-  link: { factFindId: string; applicantId: string; expiresAt: string } | null;
+  link: PersonalLink | null;
+  /** Every applicant on the deal's fact find, with the address and link saved for each. Absent when there is no fact find. */
+  recipients?: DealApplicant[];
+  /** People on the deal who are not on the fact find, so they have no personal link and are never emailed from it. */
+  notOnFactFind?: string[];
 };
+/** `expiresAt` is null when the applicant holds no active link: one is then created with the usual expiry. */
+export type PersonalLink = { factFindId: string; applicantId: string; expiresAt: string | null };
+export type DealApplicant = Recipient & { link: PersonalLink; /** When a document request last went to them. */ lastEmailedAt: string | null };
+/** What happened to one applicant's email. `unknown` means no answer came back: confirming the same attempt again is safe. */
+export type RecipientResult = { applicant_id: string; name: string; to: string; status: 'sent' | 'failed' | 'unknown'; logged?: boolean; error?: string };
 export type Outgoing = { from: string; replyTo: string | null; to: string; subject: string; html: string; text: string; idempotencyKey: string };
 export type SendOutcome = { ok: true; id: string } | { ok: false; status: number; detail: string };
-export type EmailRecord = { leadId: string; factFindId: string | null; actor: string; kind: ConnectEmailKind; to: string; subject: string; resendId: string; linkId: string | null; offFile: boolean };
+export type EmailRecord = { leadId: string; factFindId: string | null; actor: string; kind: ConnectEmailKind; to: string; subject: string; resendId: string; linkId: string | null; offFile: boolean; /** Set when the email went to one applicant of a joint deal. */ recipientName?: string | null };
 export interface Deps {
   caller(): Promise<Caller | null>;
   /** Null when the caller cannot manage this deal or fact find. */
   context(target: { leadId?: string; factFindId?: string }): Promise<EmailContext | null>;
   /** Adds a working link beside the client's active one for this send attempt; the same attempt always gives the same link. */
-  mintLink(link: NonNullable<EmailContext['link']>, attemptId: string): Promise<{ id: string; url: string; created: boolean }>;
+  mintLink(link: PersonalLink, attemptId: string): Promise<{ id: string; url: string; created: boolean }>;
   dropLink(id: string): Promise<void>;
   send(email: Outgoing): Promise<SendOutcome>;
   /** True when the audit trail and timeline entries were written. */
@@ -50,42 +60,92 @@ export async function handleConnectEmail(raw: unknown, deps: Deps): Promise<Repl
   if (!context) return reply(403, { error: 'You cannot access this client.' });
   const sender = senderFor(caller.name, caller.email);
   if (input.action === 'prepare') {
-    return reply(200, { ok: true, from: sender.from, reply_to: sender.replyTo, client_email: context.clientEmail, client_first_name: context.clientFirstName, broker_name: caller.name, link_available: !!context.link });
+    return reply(200, { ok: true, from: sender.from, reply_to: sender.replyTo, client_email: context.clientEmail, client_first_name: context.clientFirstName, broker_name: caller.name, link_available: !!context.link, not_on_fact_find: context.notOnFactFind ?? [],
+      recipients: (context.recipients ?? []).map(person => ({ applicant_id: person.applicantId, name: person.name, first_name: person.firstName, primary: person.primary, email: person.email, bad_email: person.badEmail, link_active: !!person.link.expiresAt, last_emailed_at: person.lastEmailedAt })) });
   }
 
   const kind = input.kind; const attemptId = text(input.attempt_id);
   if (!isKind(kind) || !UUID.test(attemptId)) return reply(400, { error: 'Unknown request.' });
+  const everyone = context.recipients ?? [];
+  if (kind === 'document_request' && input.recipients !== undefined) return sendToEach(input, { attemptId, everyone, context, caller, sender, deps });
+  // A single address can only ever carry one link, so on a joint deal a request must name each applicant.
+  if (kind === 'document_request' && everyone.length > 1) return reply(409, { error: 'This deal has more than one applicant, and each needs their own email and link. Refresh the page and open the request again. Nothing was sent.', sent: false });
   const problems = emailProblems({ to: input.to, subject: input.subject, body: input.body, linkAvailable: !!context.link });
   if (Object.keys(problems).length) return reply(400, { error: Object.values(problems)[0], fields: problems });
   const to = text(input.to).trim(); const subject = cleanSubject(text(input.subject)); const body = text(input.body);
+  // An email typed to a co-applicant's own address carries their link, never the main applicant's.
+  const other = sameEmail(to, context.clientEmail) ? undefined : everyone.find(person => !person.primary && sameAddress(person.email, to));
+  const result = await deliver({ link: other?.link ?? context.link, attemptId, key: `connect-email-${attemptId}`, kind, to, subject, body, offFile: !!context.clientEmail && !other && !sameEmail(to, context.clientEmail), recipientName: other?.name ?? null }, { context, caller, sender, deps });
+  if (result.status === 'sent') return reply(200, { ok: true, sent: true, logged: result.logged, id: result.id, to, link_included: result.linkIncluded });
+  return reply(result.code, { error: result.error, sent: result.status === 'unknown' ? null : false });
+}
 
+type World = { context: EmailContext; caller: Caller; sender: ReturnType<typeof senderFor>; deps: Deps };
+type Delivery = { status: 'sent'; id: string; logged: boolean; linkIncluded: boolean } | { status: 'failed' | 'unknown'; code: number; error: string };
+/** One email to one person: their link, the send, and the record. Each call succeeds or fails on its own. */
+async function deliver(email: { link: PersonalLink | null; attemptId: string; key: string; kind: ConnectEmailKind; to: string; subject: string; body: string; offFile: boolean; recipientName: string | null }, { context, caller, sender, deps }: World): Promise<Delivery> {
+  const { kind, to, subject, body } = email;
   let link: { id: string; url: string; created: boolean } | null = null;
-  if (hasLinkToken(body) && context.link) {
-    try { link = await deps.mintLink(context.link, attemptId); }
-    catch { return reply(500, { error: 'The client’s secure link could not be prepared, so the email was not sent. Please try again.', sent: false }); }
+  if (hasLinkToken(body) && email.link) {
+    try { link = await deps.mintLink(email.link, email.attemptId); }
+    catch { return { status: 'failed', code: 500, error: 'The client’s secure link could not be prepared, so the email was not sent. Please try again.' }; }
   }
   // A document request opens the client's page on their documents, even when their fact find is not finished yet.
   const url = link ? (kind === 'document_request' ? `${link.url}#documents` : link.url) : null;
-  const result = await deps.send({
-    from: sender.from, replyTo: sender.replyTo, to, subject,
-    html: renderEmailHtml(body, kind, url), text: renderEmailText(body, kind, url),
-    idempotencyKey: `connect-email-${attemptId}`,
-  });
+  const result = await deps.send({ from: sender.from, replyTo: sender.replyTo, to, subject, html: renderEmailHtml(body, kind, url), text: renderEmailText(body, kind, url), idempotencyKey: email.key });
   if (result.ok === false) {
     // Another copy of this same attempt is in flight or already went: say so rather than invite a duplicate.
-    if (result.status === 409) return reply(409, { error: 'This email is already being sent, or has just been sent. Check the audit trail before trying again.', sent: false });
+    if (result.status === 409) return { status: 'failed', code: 409, error: 'This email is already being sent, or has just been sent. Check the audit trail before trying again.' };
     // The email service refused the message, so nobody received the link made for it: remove it and leave no orphan.
     // Status 0 means no answer came back (the email may have gone), so that link is kept and the same attempt can safely be confirmed again.
-    if (result.status === 0) return reply(504, { error: 'We could not confirm whether the email was sent. Press Confirm send again — the same email cannot go twice.', sent: null });
+    if (result.status === 0) return { status: 'unknown', code: 504, error: 'We could not confirm whether the email was sent. Press Confirm send again — the same email cannot go twice.' };
     if (link?.created) await deps.dropLink(link.id).catch(() => undefined);
-    return reply(502, { error: `The email was not sent. ${result.detail}`.trim(), sent: false });
+    return { status: 'failed', code: 502, error: `The email was not sent. ${result.detail}`.trim() };
   }
   let logged = false;
   try {
     logged = await deps.record({
-      leadId: context.leadId, factFindId: context.factFindId ?? (link ? context.link!.factFindId : null), actor: caller.id, kind, to, subject,
-      resendId: result.id, linkId: link?.id ?? null, offFile: !!context.clientEmail && !sameEmail(to, context.clientEmail),
+      leadId: context.leadId, factFindId: context.factFindId ?? (link ? email.link!.factFindId : null), actor: caller.id, kind, to, subject,
+      resendId: result.id, linkId: link?.id ?? null, offFile: email.offFile, ...(email.recipientName ? { recipientName: email.recipientName } : {}),
     });
   } catch { logged = false; }
-  return reply(200, { ok: true, sent: true, logged, id: result.id, to, link_included: !!link });
+  return { status: 'sent', id: result.id, logged, linkIncluded: !!link };
+}
+
+/**
+ * A document request on a joint deal: one separate email per applicant. The address and link come from the database; the page
+ * says only which applicant each message is for, and must account for every applicant so nobody is left out unnoticed.
+ */
+async function sendToEach(input: Record<string, unknown>, { attemptId, everyone, ...world }: World & { attemptId: string; everyone: DealApplicant[] }): Promise<Reply> {
+  const refuse = (error: string) => reply(400, { error: `${error} Nothing was sent.`, sent: false });
+  const messages = (Array.isArray(input.recipients) ? input.recipients : []).map(row => (row ?? {}) as Record<string, unknown>);
+  const left = new Set(Array.isArray(input.not_emailing) ? input.not_emailing.map(text) : []);
+  const subject = cleanSubject(text(input.subject));
+  if (!messages.length) return refuse('Choose at least one applicant.');
+  const ids = messages.map(row => text(row.applicant_id));
+  if (new Set(ids).size !== ids.length) return refuse('An applicant is listed twice.');
+  const ready: { person: DealApplicant; body: string }[] = [];
+  for (const row of messages) {
+    const person = everyone.find(one => one.applicantId === row.applicant_id); const body = text(row.body);
+    if (!person) return refuse('One of these people is no longer on this deal’s fact find. Close this window and open it again.');
+    if (!person.email) return refuse(`${person.name} has no valid email address.`);
+    if (!sameEmail(text(row.to), person.email)) return refuse(`The email address saved for ${person.name} has changed. Close this window and open it again to check it.`);
+    const problems = emailProblems({ to: person.email, subject, body, linkAvailable: true });
+    if (Object.keys(problems).length) return reply(400, { error: Object.values(problems)[0], fields: problems, sent: false });
+    if (!hasLinkToken(body)) return refuse(`The message for ${person.name} does not include their own link.`);
+    if (body.includes(DOCUMENTS) || body.includes(FIRST_NAME)) return refuse(`The message for ${person.name} is not filled in.`);
+    ready.push({ person, body });
+  }
+  const forgotten = everyone.filter(person => !ids.includes(person.applicantId) && !left.has(person.applicantId));
+  if (forgotten.length) return refuse(`${forgotten.map(person => person.name).join(' and ')} would be left out. Close this window and open it again.`);
+  const results: RecipientResult[] = [];
+  // One at a time, so a problem with one applicant's email never touches another's, and each is recorded as it goes.
+  for (const { person, body } of ready) {
+    const base = { applicant_id: person.applicantId, name: person.name, to: person.email! };
+    let outcome: Delivery;
+    try { outcome = await deliver({ link: person.link, attemptId, key: `connect-email-${attemptId}-${person.applicantId}`, kind: 'document_request', to: person.email!, subject, body, offFile: false, recipientName: person.name }, world); }
+    catch { outcome = { status: 'unknown', code: 504, error: 'We could not confirm whether the email was sent. Press Retry — the same email cannot go twice.' }; }
+    results.push(outcome.status === 'sent' ? { ...base, status: 'sent', logged: outcome.logged } : { ...base, status: outcome.status, error: outcome.error });
+  }
+  return reply(200, { ok: results.every(row => row.status === 'sent'), results });
 }

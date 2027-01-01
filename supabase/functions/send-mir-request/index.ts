@@ -1,6 +1,7 @@
 import { corsHeaders } from "../_shared/cors.ts";
 import { callerIsStaff, staffOnlyResponse } from "../_shared/staffOnly.ts";
 import { assistantRefusedResponse, isAssistantEmail } from "../_shared/assistantAccount.ts";
+import { applicantPortalUrl, attemptKey, buildMirEmailHtml, mirSubject, requestTarget } from "../_shared/dealDocumentEmail.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
@@ -18,71 +19,17 @@ interface SendMirRequest {
   from_email: string;
   from_name?: string;
   reply_to?: string;
+  /** The applicant this copy is for: their saved name and address are used and the link opens only their documents. */
+  applicant_id?: string;
+  /** Returns this applicant's email exactly as it would go, without sending or creating anything. */
+  preview?: boolean;
+  /** One per confirmed send, kept for retries, so an applicant who already received it is never emailed twice. */
+  attempt_id?: string;
 }
 
 const ALLOWED_FROM_DOMAINS = ["margin.com.au"];
 const isValidEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 255;
 const cleanText = (value: unknown, fallback = "") => String(value || fallback).replace(/[<>]/g, "").trim().slice(0, 200);
-const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
-function buildMirEmailHtml(opts: {
-  clientName: string;
-  portalUrl: string;
-  brokerName: string;
-  fromName: string;
-  lender?: string;
-  message?: string;
-  documents: string[];
-}) {
-  const { clientName, portalUrl, brokerName, fromName, lender, message, documents } = opts;
-  const messageHtml = message
-    ? `<p class="body-text" style="white-space:pre-wrap;">${escapeHtml(message)}</p>`
-    : `<p class="body-text">The bank has come back to us requesting a few extra documents to progress your application. Could you please upload the items listed below as soon as possible so we can keep things moving?</p>`;
-
-  return `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<style>
-  body { margin:0; padding:0; background:#f5f5f5; font-family:'Poppins',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; }
-  .container { max-width:600px; margin:0 auto; background:#fff; }
-  .header { padding:32px 40px 24px; text-align:center; border-bottom:3px solid #e63946; }
-  .header h1 { margin:0; font-size:24px; font-weight:700; color:#1a1a1a; }
-  .mir-badge { display:inline-block; background:#fff3e0; color:#b45309; border:1px solid #fed7aa; padding:4px 10px; border-radius:999px; font-size:11px; font-weight:600; letter-spacing:0.5px; text-transform:uppercase; margin-top:10px; }
-  .body-content { padding:32px 40px; }
-  .greeting { font-size:18px; font-weight:600; color:#1a1a1a; margin:0 0 16px; }
-  .body-text { font-size:15px; line-height:1.6; color:#4a4a4a; margin:0 0 16px; }
-  .doc-section { background:#fafafa; border-radius:8px; padding:20px 24px; margin:24px 0; border:1px solid #eee; }
-  .doc-section h3 { margin:0 0 12px; font-size:15px; font-weight:600; color:#1a1a1a; }
-  .doc-list { margin:0; padding:0 0 0 20px; }
-  .doc-list li { font-size:14px; line-height:1.8; color:#4a4a4a; }
-  .cta-container { text-align:center; margin:32px 0; }
-  .cta-btn { display:inline-block; background:#1a1a1a; color:#fff !important; padding:14px 40px; border-radius:8px; text-decoration:none; font-size:16px; font-weight:600; }
-  .footer { padding:24px 40px; text-align:center; border-top:1px solid #eee; }
-  .footer p { font-size:12px; color:#999; margin:4px 0; }
-</style></head>
-<body><div class="container">
-  <div class="header">
-    <h1>Margin Connect</h1>
-    <div class="mir-badge">Lender Document Request${lender ? ` · ${escapeHtml(lender)}` : ""}</div>
-  </div>
-  <div class="body-content">
-    <p class="greeting">Hi ${escapeHtml(clientName)},</p>
-    ${messageHtml}
-    <div class="doc-section">
-      <h3>Documents requested</h3>
-      <ul class="doc-list">
-        ${documents.map(d => `<li>${escapeHtml(d)}</li>`).join("")}
-      </ul>
-    </div>
-    <div class="cta-container">
-      <a class="cta-btn" href="${portalUrl}">Upload Documents</a>
-    </div>
-    <p class="body-text">If you have any questions, just reply to this email and ${escapeHtml(fromName || brokerName || "your broker")} will get back to you.</p>
-  </div>
-  <div class="footer">
-    <p>Margin Finance — Making every connection count</p>
-  </div>
-</div></body></html>`;
-}
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -108,7 +55,7 @@ Deno.serve(async (req) => {
     if (isAssistantEmail(claimsData.claims.email)) return assistantRefusedResponse(corsHeaders);
 
     const body = (await req.json()) as SendMirRequest;
-    const { lead_id, app_url, document_names, recipient_email, recipient_name, lender, message, from_email, from_name, reply_to } = body;
+    const { lead_id, app_url, document_names, recipient_email, recipient_name, lender, message, from_email, from_name, reply_to, applicant_id, preview, attempt_id } = body;
 
     if (!lead_id || !app_url || !Array.isArray(document_names) || document_names.length === 0 || !recipient_email || !from_email) {
       return new Response(JSON.stringify({ error: "Missing required fields" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -124,18 +71,32 @@ Deno.serve(async (req) => {
 
     const { data: lead } = await supabaseAdmin
       .from("leads")
-      .select("id, first_name, last_name, broker_id")
+      .select("id, first_name, last_name, email, broker_id")
       .eq("id", lead_id)
       .maybeSingle();
     if (!lead) {
       return new Response(JSON.stringify({ error: "Lead not found" }), { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
+    const answer = (status: number, payload: unknown) => new Response(JSON.stringify(payload), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    // Every copy is for one applicant saved on the deal; a page that does not say which one is refused, because its link
+    // would open everybody's documents.
+    if (!applicant_id) return answer(409, { error: "Refresh the page and send the request again, so each applicant gets their own link. Nothing was sent." });
+    if (preview) {
+      const { data: allowed } = await supabaseUser.rpc("can_manage_lead", { _lead_id: lead_id });
+      if (!allowed) return answer(403, { error: "You cannot access this client." });
+    }
+    const { data: deal, error: dealErr } = await supabaseAdmin.from("lead_applicants").select("id, name, email, display_order").eq("lead_id", lead_id);
+    if (dealErr) return answer(500, { error: "The applicants could not be read, so nothing was sent. Please try again." });
+    // Before the main applicant has a saved row, the page knows them by this fixed name.
+    const person = requestTarget(lead, deal || [], applicant_id === "contact-card-primary-applicant" ? null : applicant_id, recipient_email);
+    if (person.ok === false) return answer(400, { error: person.error });
+
     // Reuse / create portal token
     const { data: existingToken } = await supabaseAdmin
       .from("client_portal_tokens").select("token").eq("lead_id", lead_id).eq("is_active", true).maybeSingle();
     let portalToken = existingToken?.token as string | undefined;
-    if (!portalToken) {
+    if (!portalToken && !preview) {
       const { data: newToken, error: tokenErr } = await supabaseAdmin
         .from("client_portal_tokens").insert({ lead_id, created_by: claimsData.claims.sub, is_active: true })
         .select("token").maybeSingle();
@@ -151,8 +112,8 @@ Deno.serve(async (req) => {
       brokerName = (brokerProfile as any)?.full_name || "";
     }
 
-    const portalUrl = `${app_url.replace(/\/$/, "")}/client-portal/${encodeURIComponent(portalToken!)}?view=documents`;
-    const clientName = cleanText(recipient_name, `${lead.first_name} ${lead.last_name || ""}`.trim());
+    const portalUrl = preview ? "#" : applicantPortalUrl(app_url, portalToken!, person.applicantId);
+    const clientName = cleanText(person.name || recipient_name, `${lead.first_name} ${lead.last_name || ""}`.trim());
     const cleanedDocs = document_names.map(d => cleanText(d, "Requested document"));
     const cleanLender = lender ? cleanText(lender) : undefined;
     const cleanMessage = message ? String(message).slice(0, 4000) : undefined;
@@ -162,7 +123,9 @@ Deno.serve(async (req) => {
       clientName, portalUrl, brokerName, fromName: cleanFromName,
       lender: cleanLender, message: cleanMessage, documents: cleanedDocs,
     });
-    const subject = `${clientName} — Additional documents requested${cleanLender ? ` (${cleanLender})` : ""}`;
+    const subject = mirSubject(clientName, cleanLender);
+    if (preview) return answer(200, { to: person.email, name: clientName, subject, html });
+    const sendKey = attemptKey("mir", attempt_id, person.applicantId);
 
     // Always send through verified margin.com.au domain. Use the chosen address only if it's allowed; otherwise put it in reply-to.
     const senderAddress = fromAllowed ? from_email : "notifications@margin.com.au";
@@ -171,10 +134,10 @@ Deno.serve(async (req) => {
 
     const emailRes = await fetch("https://api.resend.com/emails", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${RESEND_API_KEY}` },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${RESEND_API_KEY}`, ...(sendKey ? { "Idempotency-Key": sendKey } : {}) },
       body: JSON.stringify({
         from: senderDisplay,
-        to: [recipient_email],
+        to: [person.email],
         reply_to: replyToFinal,
         subject,
         html,

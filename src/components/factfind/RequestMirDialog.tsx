@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -6,10 +6,14 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Plus, Trash2, Send, AlertTriangle } from 'lucide-react';
+import { Plus, Trash2, Send } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { toast } from 'sonner';
+import { isValidEmail } from '@/lib/email';
+import { RecipientWarnings } from '@/components/RecipientNotices';
+import { DocumentSendDialog, type DocumentSend } from './DocumentSendDialog';
+import { outcomeLines, type DocumentCopy } from '@/lib/dealDocumentSend';
 
 interface Applicant { id: string; name: string; email?: string | null; }
 
@@ -25,19 +29,23 @@ interface Props {
 
 const FALLBACK_FROM = { email: 'apply@margin.com.au', name: 'Margin Finance' };
 
+/** Everyone who can be emailed is included to start with, so a co-applicant is never left out by accident. */
+const emailable = (applicants: Applicant[]) => applicants.filter(a => isValidEmail(a.email)).map(a => a.id);
+
 export function RequestMirDialog({ open, onOpenChange, leadId, applicants, defaultLender, isPreviewMode, onSent }: Props) {
   const { user } = useAuth();
-  const [applicantIds, setApplicantIds] = useState<string[]>(applicants[0]?.id ? [applicants[0].id] : []);
+  const [applicantIds, setApplicantIds] = useState<string[]>(emailable(applicants));
   const [lender, setLender] = useState(defaultLender || '');
   const [message, setMessage] = useState('');
   const [docs, setDocs] = useState<{ name: string; section: string }[]>([{ name: '', section: 'Bank MIR' }]);
   const [fromOption, setFromOption] = useState<'me' | 'broker'>('me');
   const [myProfile, setMyProfile] = useState<{ email: string | null; name: string | null }>({ email: null, name: null });
-  const [sending, setSending] = useState(false);
+  const [review, setReview] = useState<DocumentSend | null>(null);
+  const batchId = useRef(''); const saved = useRef(false);
 
   useEffect(() => {
     if (!open) return;
-    setApplicantIds(applicants[0]?.id ? [applicants[0].id] : []);
+    setApplicantIds(emailable(applicants));
     setLender(defaultLender || '');
     setMessage('');
     setDocs([{ name: '', section: 'Bank MIR' }]);
@@ -60,7 +68,7 @@ export function RequestMirDialog({ open, onOpenChange, leadId, applicants, defau
   }, [myProfile, user]);
 
   const selectedApplicants = applicants.filter(a => applicantIds.includes(a.id));
-  const missingEmailApplicants = selectedApplicants.filter(a => !a.email);
+  const warnings = applicants.filter(a => !applicantIds.includes(a.id)).map(a => isValidEmail(a.email) ? `You unticked ${a.name}, so they will not receive this request.` : `${a.name} has ${a.email?.trim() ? `an email address that is not valid (${a.email})` : 'no email address saved'}, so they will not receive this request.`);
   const selectedFrom = fromOptions.find(f => f.value === fromOption) || fromOptions[1];
 
   const updateDoc = (i: number, key: 'name' | 'section', v: string) => setDocs(prev => prev.map((d, idx) => idx === i ? { ...d, [key]: v } : d));
@@ -68,115 +76,51 @@ export function RequestMirDialog({ open, onOpenChange, leadId, applicants, defau
   const removeDoc = (i: number) => setDocs(prev => prev.filter((_, idx) => idx !== i));
 
   const cleanedDocs = docs.map(d => ({ ...d, name: d.name.trim() })).filter(d => d.name.length > 0);
-  const canSend = selectedApplicants.length > 0 && missingEmailApplicants.length === 0 && cleanedDocs.length > 0 && !!selectedFrom?.email;
+  const canSend = selectedApplicants.length > 0 && cleanedDocs.length > 0 && !!selectedFrom?.email;
 
   const toggleApplicant = (id: string) => {
     setApplicantIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
   };
 
-  const handleSend = async () => {
-    if (!canSend || selectedApplicants.length === 0) return;
-    setSending(true);
-    try {
-      const batchId = crypto.randomUUID();
-      const requestedAt = new Date().toISOString();
-
-      // Resolve each selected applicant to a real DB UUID, creating the
-      // primary applicant row if it's still the contact-card fallback.
-      const resolved: { dbId: string; name: string; email: string }[] = [];
-      for (const app of selectedApplicants) {
-        let dbId = app.id;
-        if (!isPreviewMode && dbId === 'contact-card-primary-applicant') {
-          const { data: created, error: createErr } = await (supabase as any)
-            .from('lead_applicants')
-            .insert({
-              lead_id: leadId,
-              name: app.name,
-              email: app.email ?? null,
-              employment_type: 'PAYG',
-              display_order: 0,
-            })
-            .select('id')
-            .single();
-          if (createErr || !created?.id) {
-            toast.error('Could not create applicant record: ' + (createErr?.message || 'unknown error'));
-            return;
-          }
-          dbId = created.id;
-        }
-        resolved.push({ dbId, name: app.name, email: app.email! });
-      }
-
-      if (!isPreviewMode) {
-        // 1. Insert one document_requests row per applicant per document
-        const rows = resolved.flatMap(r => cleanedDocs.map(d => ({
-          lead_id: leadId,
-          name: d.name,
-          section: d.section || 'Bank MIR',
-          applicant_id: r.dbId,
-          is_mir: true,
-          mir_batch_id: batchId,
-          mir_requested_at: requestedAt,
-          requested_at: requestedAt,
-          status: 'pending',
-        })));
-        const { error: insErr } = await (supabase as any).from('document_requests').insert(rows);
-        if (insErr) { toast.error('Could not create MIR docs: ' + insErr.message); return; }
-
-        // 2. Log batch (single record covering all recipients)
-        await (supabase as any).from('mir_requests').insert({
-          id: batchId,
-          lead_id: leadId,
-          requested_by: user?.id ?? null,
-          requested_at: requestedAt,
-          lender: lender.trim() || null,
-          message: message.trim() || null,
-          from_email: selectedFrom.email!,
-          from_name: selectedFrom.name || null,
-          recipient_emails: resolved.map(r => r.email),
-          document_count: cleanedDocs.length * resolved.length,
-        });
-
-        // 3. Send one email per applicant
-        const { data: sessionData } = await supabase.auth.getSession();
-        const accessToken = sessionData?.session?.access_token;
-        if (accessToken) {
-          await Promise.all(resolved.map(r => fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-mir-request`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-            body: JSON.stringify({
-              lead_id: leadId,
-              app_url: 'https://connect.margin.com.au',
-              document_names: cleanedDocs.map(d => d.name),
-              recipient_email: r.email,
-              recipient_name: r.name,
-              lender: lender.trim() || undefined,
-              message: message.trim() || undefined,
-              from_email: selectedFrom.email!,
-              from_name: selectedFrom.name || undefined,
-              reply_to: selectedFrom.email!,
-            }),
-          })));
-        }
-
-        // 4. Timeline note
-        try {
-          const recipientList = resolved.map(r => r.name).join(' & ');
-          const summary = `📨 MIR sent${lender.trim() ? ` (${lender.trim()})` : ''} to ${recipientList}\n${cleanedDocs.map(d => `• ${d.name}`).join('\n')}`;
-          await supabase.from('notes').insert({ lead_id: leadId, content: summary, author_id: user?.id ?? null } as any);
-        } catch {}
-      }
-
-      toast.success(`MIR sent to ${resolved.map(r => r.name).join(' & ')}`);
-      onSent();
-      onOpenChange(false);
-    } finally {
-      setSending(false);
-    }
+  const openReview = () => {
+    if (!canSend) return;
+    batchId.current = crypto.randomUUID();
+    setReview({ title: 'Send the lender document request?', sender: 'send-mir-request', warnings, copies: selectedApplicants.map(a => ({
+      id: a.id, name: a.name, email: a.email!.trim(), count: cleanedDocs.length, docIds: [],
+      payload: { lead_id: leadId, app_url: 'https://connect.margin.com.au', applicant_id: a.id, document_names: cleanedDocs.map(d => d.name), lender: lender.trim() || undefined, message: message.trim() || undefined, from_email: selectedFrom.email!, from_name: selectedFrom.name || undefined, reply_to: selectedFrom.email! },
+    })) });
   };
+  /** Saves the request once, before the first email: a row per applicant per document, and one record of the batch. */
+  const save = async (copies: DocumentCopy[]): Promise<DocumentCopy[] | null> => {
+    const requestedAt = new Date().toISOString(); const ready: DocumentCopy[] = [];
+    for (const copy of copies) {
+      let applicantId = copy.id;
+      // The main applicant has no saved row yet when only the contact card is known.
+      if (applicantId === 'contact-card-primary-applicant') {
+        const { data, error } = await (supabase as any).from('lead_applicants').insert({ lead_id: leadId, name: copy.name, email: copy.email, employment_type: 'PAYG', display_order: 0 }).select('id').single();
+        if (error || !data?.id) { toast.error('Could not create applicant record: ' + (error?.message || 'unknown error')); return null; }
+        applicantId = data.id;
+      }
+      ready.push({ ...copy, payload: { ...copy.payload, applicant_id: applicantId } });
+    }
+    const { error } = await (supabase as any).from('document_requests').insert(ready.flatMap(copy => cleanedDocs.map(d => ({
+      lead_id: leadId, name: d.name, section: d.section || 'Bank MIR', applicant_id: copy.payload.applicant_id, is_mir: true, mir_batch_id: batchId.current, mir_requested_at: requestedAt, requested_at: requestedAt, status: 'pending',
+    }))));
+    if (error) { toast.error('Could not create MIR docs: ' + error.message); return null; }
+    await (supabase as any).from('mir_requests').insert({
+      id: batchId.current, lead_id: leadId, requested_by: user?.id ?? null, requested_at: requestedAt, lender: lender.trim() || null, message: message.trim() || null,
+      from_email: selectedFrom.email!, from_name: selectedFrom.name || null, recipient_emails: ready.map(copy => copy.email), document_count: cleanedDocs.length * ready.length,
+    });
+    saved.current = true;
+    return ready;
+  };
+  const record = async (copies: DocumentCopy[], results: Record<string, { status: string; error?: string }>) => {
+    await supabase.from('notes').insert({ lead_id: leadId, author_id: user?.id ?? null, content: `📨 MIR${lender.trim() ? ` (${lender.trim()})` : ''}\n${outcomeLines(copies, results).join('\n')}\n${cleanedDocs.map(d => `• ${d.name}`).join('\n')}` } as any);
+  };
+  const closeReview = () => { setReview(null); if (saved.current || isPreviewMode) { saved.current = false; onSent(); onOpenChange(false); } };
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+  return (<>
+    <Dialog open={open && !review} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -195,7 +139,7 @@ export function RequestMirDialog({ open, onOpenChange, leadId, applicants, defau
             <div className="space-y-1.5 border rounded-md p-2">
               {applicants.map(a => {
                 const checked = applicantIds.includes(a.id);
-                const disabled = !a.email;
+                const disabled = !isValidEmail(a.email);
                 return (
                   <div
                     key={a.id}
@@ -211,15 +155,13 @@ export function RequestMirDialog({ open, onOpenChange, leadId, applicants, defau
                     />
                     <span className="flex-1">
                       <span className="font-medium">{a.name}</span>
-                      {a.email ? <span className="text-muted-foreground"> — {a.email}</span> : <span className="text-muted-foreground"> (no email on file)</span>}
+                      {isValidEmail(a.email) ? <span className="text-muted-foreground"> — {a.email}</span> : <span className="text-muted-foreground"> (no valid email on file)</span>}
                     </span>
                   </div>
                 );
               })}
             </div>
-            {missingEmailApplicants.length > 0 && (
-              <p className="text-xs text-destructive flex items-center gap-1"><AlertTriangle className="w-3 h-3" /> Add an email to the selected applicant before sending.</p>
-            )}
+            <RecipientWarnings warnings={warnings} />
           </div>
 
           {/* Lender */}
@@ -268,12 +210,13 @@ export function RequestMirDialog({ open, onOpenChange, leadId, applicants, defau
         </div>
 
         <div className="flex justify-end gap-2 pt-2">
-          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={sending}>Cancel</Button>
-          <Button onClick={handleSend} disabled={!canSend || sending} className="gap-1.5 bg-foreground text-background hover:bg-foreground/90">
-            <Send className="w-3.5 h-3.5" /> {sending ? 'Sending…' : `Send MIR (${cleanedDocs.length}${selectedApplicants.length > 1 ? ` × ${selectedApplicants.length}` : ''})`}
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button onClick={openReview} disabled={!canSend} className="gap-1.5 bg-foreground text-background hover:bg-foreground/90">
+            <Send className="w-3.5 h-3.5" /> {`Review and send (${cleanedDocs.length}${selectedApplicants.length > 1 ? ` × ${selectedApplicants.length}` : ''})`}
           </Button>
         </div>
       </DialogContent>
     </Dialog>
-  );
+    <DocumentSendDialog send={review} sample={isPreviewMode} onClose={closeReview} prepare={save} onResult={record} />
+  </>);
 }

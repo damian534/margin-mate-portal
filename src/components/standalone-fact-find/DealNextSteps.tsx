@@ -4,10 +4,10 @@ import type { DealFactFindFile } from '@/hooks/useDealFactFind';
 import { ConnectEmailComposer } from '@/components/ConnectEmailComposer';
 import type { ConnectEmailKind } from '../../../supabase/functions/_shared/connectEmail';
 import { factFindCall } from '@/lib/factFindApi';
-import { findName, linkState } from '@/lib/factFindBroker';
+import { findName } from '@/lib/factFindBroker';
 import { withTicks, type ProposedDocuments } from '@/lib/factFindAssistant';
 import { ONBOARDING_WAITING, onboardingStatusLine, type NextStepTool } from '@/lib/factFindNextSteps';
-import { requestEmail } from '@/lib/factFindRequest';
+import { requestEmail, sampleComposer } from '@/lib/factFindRequest';
 import { factFindOverview } from './FactFindApplicantPanel';
 import { StepAssistant } from './FactFindAssistant';
 import { NextStepsPanel } from './FactFindNextSteps';
@@ -32,7 +32,7 @@ export function DealNextSteps({ file, sample, board, onOpenAnswers, onOpenDocume
   if (!file.loaded) return <p role="status" className="text-sm text-muted-foreground">Loading fact find…</p>;
   if (file.error) return <p role="alert" className="text-sm text-destructive">{file.error}</p>;
   if (!find || factFindOverview(find).status !== 'signed') return <section className="ff-card p-5" data-testid="onboarding-waiting"><p className="text-sm text-muted-foreground">{ONBOARDING_WAITING}</p></section>;
-  const people = [...find.fact_find_applicants].sort((a, b) => a.display_order - b.display_order); const primary = people[0];
+  const people = [...find.fact_find_applicants].sort((a, b) => a.display_order - b.display_order);
   // The same list and explanation as the Request documents window, every applicant included.
   const request = requestEmail(find);
   const open = (tool: NextStepTool) => {
@@ -49,9 +49,9 @@ export function DealNextSteps({ file, sample, board, onOpenAnswers, onOpenDocume
     <NextStepsPanel find={find} sample={sample} onOpen={open} onChanged={changed} onSampleChange={ticks => change(item => withTicks(item, ticks))}
       assistant={step => <StepAssistant find={find} step={step} email={user?.email} closed={board === 'lost' || board === 'settled'} sample={sample} onChanged={changed} onSample={change} onUseList={proposal => onOpenDocuments(true, proposal)} onOpenDocuments={() => onOpenDocuments()} />} />
     <ConnectEmailComposer open={!!emailing} onOpenChange={next => { if (!next) setEmailing(null); }} kind={emailing ?? 'general'} clientName={findName(find)} target={{ factFindId: find.id }}
-      items={request.items}
+      items={request.items} documents={request.documents}
       note={emailing === 'document_request' ? request.note : undefined}
-      sample={sample ? { clientEmail: primary?.email || 'sample.client@example.com', firstName: (primary?.name ?? '').split(' ')[0], brokerName: 'Sample Broker', linkAvailable: linkState(primary?.fact_find_links).state === 'active' } : null}
+      sample={sample ? sampleComposer(find) : null}
       onSent={() => void changed()} />
   </div>;
 }

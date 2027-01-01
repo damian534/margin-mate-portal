@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { CUSTOM_NAME_MAX, CUSTOM_NOTE_MAX, YEAR_MAX } from '../../../supabase/functions/_shared/factFindDocuments';
 import { derivedStage, documentsRequested, findName, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
-import { addExtraDocument, applyRequest, basicPreset, fullPreset, factFindComplete, normalise, requestEmail, requestEmailed, requestMessage, requestOptions, requestStatus, requestable, startingSelection, type Selection, type Selections } from '@/lib/factFindRequest';
+import { addExtraDocument, applyRequest, basicPreset, fullPreset, factFindComplete, normalise, requestEmail, requestEmailed, requestMessage, requestOptions, requestReach, requestStatus, requestable, startingSelection, type Selection, type Selections } from '@/lib/factFindRequest';
 import { selectionFrom, type ProposedDocuments } from '@/lib/factFindAssistant';
 import { BankStatementsChip } from './FactFindWaitingOn';
 import { toast } from 'sonner';
@@ -115,7 +115,8 @@ export function RequestPanel({ find, onConfirm, onEmail, composer, disabled, ope
   };
   return <section className="ff-card p-4 space-y-3" aria-label="Document request" data-testid="request-panel" data-requested={requested}>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><h2 className="ff-eyebrow">Document request</h2><span className="text-xs text-muted-foreground">{requested ? 'Requested — the client sees exactly these items' : !people.length ? 'Add an applicant to the fact find first — there is nobody to ask yet' : complete ? 'Review the answers, then choose what to ask for' : 'The fact find is not completed yet — you can still choose and request documents now'}</span></div>
-    {requested && <p className="text-sm" data-testid="request-sent-state" data-emailed={!!emailed}>{emailed ? `Request emailed to ${emailed.to ?? 'the client'} on ${new Date(emailed.at).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })}${emailed.by_name ? ` by ${emailed.by_name}` : ''}.` : 'Saved, but not emailed to the client yet — nothing has been sent.'}</p>}
+    {requested && !(all.length > 1 && emailed) && <p className="text-sm" data-testid="request-sent-state" data-emailed={!!emailed}>{emailed ? `Request emailed to ${emailed.to ?? 'the client'} on ${new Date(emailed.at).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })}${emailed.by_name ? ` by ${emailed.by_name}` : ''}.` : 'Saved, but not emailed to the client yet — nothing has been sent.'}</p>}
+    {requested && all.length > 1 && emailed && <ul className="space-y-1 text-sm" data-testid="request-reach">{requestReach(find).map(person => <li key={person.name} data-emailed={!!person.last} className={person.last ? '' : 'font-medium text-destructive'}>{person.last ? `${person.name}: request emailed to ${person.last.to ?? 'them'} on ${new Date(person.last.at).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })}${person.last.by_name ? ` by ${person.last.by_name}` : ''}.` : `${person.name} has not been emailed this request.`}</li>)}</ul>}
     {!complete && people.length > 0 && <p className="text-xs text-muted-foreground" data-testid="request-before-completion">Requesting documents now does not complete the fact find or move the deal: the deal stays in its current stage and the fact find reminders carry on.</p>}
     <ul className="space-y-1 text-sm">{all.map(applicant => <li key={applicant.id} data-testid="request-status" className="flex flex-wrap gap-x-2"><span className="font-medium break-words min-w-0">{applicant.name}</span><span className="text-muted-foreground">{requestStatus(applicant).label}</span></li>)}</ul>
     <div className="flex flex-wrap gap-2">
@@ -145,7 +146,7 @@ export function RequestPanel({ find, onConfirm, onEmail, composer, disabled, ope
       </DialogContent>
     </Dialog>
     {/* The same preview and Confirm send as every client email. Closing it without sending returns to the selection, unchanged and unsaved. */}
-    {composer && <ConnectEmailComposer open={!!emailing} kind="document_request" clientName={findName(find)} target={composer.target} sample={composer.sample} items={mail.items}
+    {composer && <ConnectEmailComposer open={!!emailing} kind="document_request" clientName={findName(find)} target={composer.target} sample={composer.sample} items={mail.items} documents={mail.documents}
       note={[mail.note, emailing === 'pending' ? 'Nothing is saved or sent until you press Confirm send. Close this window to go back to the selection.' : ''].filter(Boolean).join(' ')}
       onOpenChange={(next, sent) => { if (next) return; const back = emailing === 'pending' && !sent; setEmailing(null); if (back) setOpen(true); }}
       beforeSend={emailing === 'pending' ? async () => !!(await onConfirm(find, selections)) : undefined} onSent={composer.onSent} />}

@@ -6,7 +6,7 @@ import { dealDocuments, documentsLabel } from './dealProgress';
 import { sampleFactFinds } from './factFindSamples';
 import { applicantDocuments, auditTrail, dealFactFindState, derivedStage, journeyStage, type FactFindRow } from './factFindBroker';
 import { applyRequest, factFindComplete, requestEmail, requestEmailed, requestStatus, requestable, startingSelection, type Selections } from './factFindRequest';
-import { CHASE_DAYS, CHASE_FROM, chaseDue, chasePlan, chaseStart, outstandingDocuments } from '../../supabase/functions/_shared/factFindChase';
+import { CHASE_DAYS, CHASE_FROM, chaseDue, chasePlan, chaseRecipients, chaseStart, outstandingDocuments } from '../../supabase/functions/_shared/factFindChase';
 import { dealChecklistKeys } from '../../supabase/functions/_shared/factFindDocuments';
 
 const read = (path: string) => readFileSync(path, 'utf8');
@@ -75,7 +75,7 @@ describe('document chase', () => {
     const find = emailed(requested().find);
     expect(chasePlan(find, day(1))?.dayOffset).toBe(1); expect(chaseDue(chasePlan(find, day(1)))).toBe(false);
     const plan = chasePlan(find, day(CHASE_DAYS[0]))!;
-    expect(chaseDue(plan)).toBe(true); expect(plan.to).toBe('test-dummy@example.com');
+    expect(chaseDue(plan)).toBe(true); expect(chaseRecipients(find, plan, { first_name: 'Test', email: 'old@example.com' })[0].to).toBe('test-dummy@example.com');
     expect(plan.people).toEqual([{ applicantId: find.fact_find_applicants[0].id, name: find.fact_find_applicants[0].name, primary: true, names: ['Medicare card', expect.stringContaining('statements')] }]);
     expect(chasePlan(received(find, 'medicare'), day(2))!.people[0].names).toHaveLength(1);
   });
@@ -96,7 +96,7 @@ describe('document chase', () => {
     expect(chaseStart(again)?.at).toBe('2026-12-22T01:05:00.000Z'); // the second email does not start a second sequence
     const names = outstandingDocuments(again)[0].names; expect(new Set(names).size).toBe(names.length); expect(names).toHaveLength(3);
     const job = read('supabase/functions/send-document-reminders/index.ts');
-    expect(job).toContain('sent.has(`${lead.id}::${to}::${plan.dayOffset}`)'); expect(job).toContain('reminderStopped(lead)');
+    expect(job).toContain('reminderStopped(lead)');
   });
   it('does not touch the fact find chase, which reads nothing about documents', () => {
     for (const path of ['supabase/functions/fact-find-reminders-run/index.ts', 'supabase/functions/_shared/reminderSchedule.ts']) expect(read(path)).not.toMatch(/doc_request|document_requests|email_history/);

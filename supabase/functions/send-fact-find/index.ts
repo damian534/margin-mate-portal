@@ -1,6 +1,7 @@
 import { corsHeaders } from "../_shared/cors.ts";
 import { callerIsStaff, staffOnlyResponse } from "../_shared/staffOnly.ts";
 import { assistantRefusedResponse, isAssistantEmail } from "../_shared/assistantAccount.ts";
+import { applicantPortalUrl, attemptKey, buildDocumentsEmailHtml, documentsSubject, requestTarget } from "../_shared/dealDocumentEmail.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
@@ -26,6 +27,10 @@ interface SendFactFindRequest {
   recipient_name?: string;
   /** Optional: when sending docs to a specific applicant, scope the portal link to their docs only. */
   applicant_id?: string | null;
+  /** Documents mode: returns this applicant's email exactly as it would go, without sending or creating anything. */
+  preview?: boolean;
+  /** One per confirmed send, kept for retries, so an applicant who already received it is never emailed twice. */
+  attempt_id?: string;
 }
 
 const isValidEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 255;
@@ -129,100 +134,6 @@ function buildEmailHtml(clientName: string, portalUrl: string, brokerName: strin
 </html>`;
 }
 
-const SECTION_ORDER = ['Identity', 'Income', 'Bank Statements', 'Tax Returns', 'Additional', 'Other'];
-
-function buildDocumentsEmailHtml(
-  clientName: string,
-  portalUrl: string,
-  brokerName: string,
-  groups: { section: string; names: string[] }[],
-  rejected: { name: string; reason: string }[] = [],
-): string {
-  const orderedGroups = [...groups]
-    .filter(g => g.names.length > 0)
-    .sort((a, b) => {
-      const ai = SECTION_ORDER.indexOf(a.section);
-      const bi = SECTION_ORDER.indexOf(b.section);
-      return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
-    });
-  const groupedHtml = orderedGroups.length
-    ? orderedGroups.map(g => `
-        <div class="doc-group">
-          <h4 class="doc-group-title">${g.section.replace(/</g, '&lt;')}</h4>
-          <ul class="doc-list">${g.names.map(n => `<li>${n.replace(/</g, '&lt;')}</li>`).join('')}</ul>
-        </div>`).join('')
-    : '<p class="body-text">Your broker will list the required documents inside the portal.</p>';
-  const rejectedHtml = rejected.length
-    ? `
-      <div class="doc-section" style="background:#fef2f2; border-color:#fecaca;">
-        <h3 style="color:#b91c1c;">⚠️ Action required — please re-upload</h3>
-        <p class="body-text" style="margin:0 0 12px;">The following document${rejected.length === 1 ? '' : 's'} could not be accepted. Please review the reason and upload a replacement via the portal.</p>
-        <ul class="doc-list" style="list-style:none; padding:0;">
-          ${rejected.map(r => `
-            <li style="margin:0 0 12px; padding:12px 14px; background:#fff; border:1px solid #fecaca; border-radius:6px;">
-              <div style="font-weight:600; color:#1a1a1a; font-size:14px;">${r.name.replace(/</g, '&lt;')}</div>
-              ${r.reason ? `<div style="font-size:13px; color:#b91c1c; margin-top:4px;"><strong>Reason:</strong> ${r.reason.replace(/</g, '&lt;')}</div>` : ''}
-            </li>`).join('')}
-        </ul>
-      </div>`
-    : '';
-  return `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <style>
-    body { margin:0; padding:0; background:#f5f5f5; font-family:'Poppins',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; }
-    .container { max-width:600px; margin:0 auto; background:#ffffff; }
-    .header { padding:32px 40px 24px; text-align:center; border-bottom:3px solid #e63946; }
-    .header h1 { margin:0; font-size:24px; font-weight:700; color:#1a1a1a; }
-    .body-content { padding:32px 40px; }
-    .greeting { font-size:18px; font-weight:600; color:#1a1a1a; margin:0 0 16px; }
-    .body-text { font-size:15px; line-height:1.6; color:#4a4a4a; margin:0 0 16px; }
-    .cta-container { text-align:center; margin:32px 0; }
-    .cta-btn { display:inline-block; background:#e63946; color:#fff !important; padding:14px 40px; border-radius:8px; text-decoration:none; font-size:16px; font-weight:600; }
-    .doc-section { background:#fafafa; border-radius:8px; padding:20px 24px; margin:24px 0; border:1px solid #eee; }
-    .doc-section h3 { margin:0 0 12px; font-size:15px; font-weight:600; color:#1a1a1a; }
-    .doc-group { margin:0 0 16px; }
-    .doc-group:last-child { margin-bottom:0; }
-    .doc-group-title { margin:0 0 6px; font-size:13px; font-weight:600; color:#e63946; text-transform:uppercase; letter-spacing:0.4px; }
-    .doc-list { margin:0; padding:0 0 0 20px; }
-    .doc-list li { font-size:14px; line-height:1.8; color:#4a4a4a; }
-    .footer { padding:24px 40px; text-align:center; border-top:1px solid #eee; }
-    .footer p { font-size:12px; color:#999; margin:4px 0; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <h1><span style="color:#1a1a1a;">Margin Connect</span></h1>
-    </div>
-    <div class="body-content">
-      <p class="greeting">Hi ${clientName},</p>
-      <p class="body-text">
-        ${brokerName ? `${brokerName} has requested some documents from you to progress your application.` : 'Your broker has requested some documents from you to progress your application.'}
-      </p>
-      <p class="body-text">Please use the secure link below to upload the requested documents.</p>
-      <div class="cta-container">
-        <a href="${portalUrl}" class="cta-btn">Upload My Documents</a>
-      </div>
-      ${rejectedHtml}
-      <div class="doc-section">
-        <h3>📄 Documents requested:</h3>
-        ${groupedHtml}
-      </div>
-      <p class="body-text">If you have any questions, please reply to this email or contact your broker${brokerName ? `, ${brokerName}` : ''} directly.</p>
-      <p class="body-text">This link is unique to you — please do not share it.</p>
-    </div>
-    <div class="footer">
-      <p>Margin Finance — Making every connection count</p>
-      <p>This is an automated message. Please contact your broker directly for assistance.</p>
-    </div>
-  </div>
-</body>
-</html>`;
-}
-
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -257,7 +168,7 @@ Deno.serve(async (req) => {
     // The assistant's account never emails a client.
     if (isAssistantEmail(claimsData.claims.email)) return assistantRefusedResponse(corsHeaders);
 
-    const { lead_id, app_url, mode = 'factfind', document_names = [], document_groups, rejected_documents = [], recipient_email, recipient_name, applicant_id } = (await req.json()) as SendFactFindRequest;
+    const { lead_id, app_url, mode = 'factfind', document_names = [], document_groups, rejected_documents = [], recipient_email, recipient_name, applicant_id, preview, attempt_id } = (await req.json()) as SendFactFindRequest;
 
     if (!lead_id || !app_url) {
       return new Response(
@@ -280,7 +191,22 @@ Deno.serve(async (req) => {
       );
     }
 
-    const recipientEmail = recipient_email?.trim() || lead.email;
+    const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    // A document request goes to the applicant saved on the deal: their name, address and link are all looked up here.
+    let person: { email: string; name: string; applicantId: string | null } | null = null;
+    if (mode === 'documents') {
+      if (preview) {
+        const { data: allowed } = await supabaseUser.rpc('can_manage_lead', { _lead_id: lead_id });
+        if (!allowed) return answer(403, { error: 'You cannot access this client.' });
+      }
+      const { data: deal, error: dealErr } = await supabaseAdmin.from('lead_applicants').select('id, name, email, display_order').eq('lead_id', lead_id);
+      if (dealErr) return answer(500, { error: 'The applicants could not be read, so nothing was sent. Please try again.' });
+      const target = requestTarget(lead, deal || [], applicant_id || null, recipient_email);
+      if (target.ok === false) return answer(400, { error: target.error });
+      person = target;
+    }
+
+    const recipientEmail = person?.email ?? (recipient_email?.trim() || lead.email);
     if (!recipientEmail || !isValidEmail(recipientEmail)) {
       return new Response(
         JSON.stringify({ error: "Recipient does not have a valid email address" }),
@@ -299,7 +225,9 @@ Deno.serve(async (req) => {
       .eq("is_active", true)
       .maybeSingle();
 
-    if (existingToken?.token) {
+    if (preview && person) {
+      portalToken = ''; // a preview never creates or shows a link
+    } else if (existingToken?.token) {
       portalToken = existingToken.token;
     } else {
       // Create new token
@@ -335,13 +263,12 @@ Deno.serve(async (req) => {
     }
 
     // Build portal URL (append ?view=documents for documents-only mode, scope by applicant if provided)
-    const qs: string[] = [];
-    if (mode === 'documents') qs.push('view=documents');
-    if (applicant_id) qs.push(`applicant=${encodeURIComponent(applicant_id)}`);
-    const portalUrl = `${app_url.replace(/\/$/, "")}/client-portal/${encodeURIComponent(portalToken)}${qs.length ? `?${qs.join('&')}` : ''}`;
+    const portalUrl = person
+      ? (preview ? '#' : applicantPortalUrl(app_url, portalToken, person.applicantId))
+      : `${app_url.replace(/\/$/, "")}/client-portal/${encodeURIComponent(portalToken)}${applicant_id ? `?applicant=${encodeURIComponent(applicant_id)}` : ''}`;
 
     // Build and send email
-    const clientName = cleanText(recipient_name, `${lead.first_name} ${lead.last_name || ""}`.trim());
+    const clientName = cleanText(person?.name || recipient_name, `${lead.first_name} ${lead.last_name || ""}`.trim());
     const groups: { section: string; names: string[] }[] = document_groups && document_groups.length
       ? document_groups.map(g => ({
           section: cleanText(g.section, 'Other') || 'Other',
@@ -357,16 +284,18 @@ Deno.serve(async (req) => {
       ? buildDocumentsEmailHtml(clientName, portalUrl, brokerName, groups, rejected)
       : buildEmailHtml(clientName, portalUrl, brokerName);
     const subject = mode === 'documents'
-      ? (rejected.length
-          ? `${clientName} — Action required: ${rejected.length} document${rejected.length === 1 ? '' : 's'} need re-uploading`
-          : `${clientName} — Documents requested by Margin Finance`)
+      ? documentsSubject(clientName, rejected.length)
       : `${clientName} — Your Margin Finance Fact Find is ready`;
+
+    if (preview && person) return answer(200, { to: recipientEmail, name: clientName, subject, html });
+    const sendKey = person ? attemptKey('deal', attempt_id, person.applicantId) : null;
 
     const emailRes = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${RESEND_API_KEY}`,
+        ...(sendKey ? { "Idempotency-Key": sendKey } : {}),
       },
       body: JSON.stringify({
         from: "Margin Finance <notifications@margin.com.au>",

@@ -4,6 +4,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { sendWorkflowEmail } from '../_shared/workflowEmail.ts';
+import { factFindRecipients, notOnFactFind, sameAddress } from '../_shared/documentRecipients.ts';
 import { auditFactFind, handleConnectEmail, type Deps } from './handler.ts';
 
 const PUBLIC_URL = 'https://connect.margin.com.au';
@@ -19,6 +20,9 @@ const Body = z.object({
   action: z.enum(['prepare', 'send']), lead_id: z.string().uuid().optional(), fact_find_id: z.string().uuid().optional(),
   kind: z.enum(['document_request', 'general']).optional(), to: z.string().max(254).optional(), subject: z.string().max(400).optional(),
   body: z.string().max(10_000).optional(), attempt_id: z.string().uuid().optional(),
+  // Joint deals: one message per applicant. `to` is what the broker saw, and is refused if the saved address is different.
+  recipients: z.array(z.object({ applicant_id: z.string().uuid(), to: z.string().max(254), body: z.string().max(10_000) }).strict()).max(12).optional(),
+  not_emailing: z.array(z.string().uuid()).max(12).optional(),
 }).strict();
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 // deno-lint-ignore no-explicit-any
@@ -51,23 +55,42 @@ Deno.serve(async req => {
         }
         const { data: allowed } = await caller.rpc('can_manage_lead', { _lead_id: leadId });
         if (!allowed) return null;
-        const { data: lead } = await caller.from('leads').select('id,first_name,email').eq('id', leadId).maybeSingle();
+        const { data: lead } = await caller.from('leads').select('id,first_name,last_name,email,co_applicant_contact_id').eq('id', leadId).maybeSingle();
         if (!lead) return null;
-        const { data: find } = await db.from('fact_finds').select('id,fact_find_applicants(id,display_order,fact_find_links(expires_at,revoked_at))').eq('deal_id', lead.id).maybeSingle();
+        const [findRead, dealRead, contactRead] = await Promise.all([
+          db.from('fact_finds').select('id,email_history,fact_find_applicants(id,name,email,display_order,source_applicant_id,fact_find_links(id,expires_at,revoked_at))').eq('deal_id', lead.id).maybeSingle(),
+          db.from('lead_applicants').select('id,name,email,display_order').eq('lead_id', lead.id),
+          lead.co_applicant_contact_id ? db.from('contacts').select('first_name,last_name,email').eq('id', lead.co_applicant_contact_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+        ]);
+        // A failed read must stop the send, or an applicant could be left out without anyone knowing.
+        if (findRead.error || dealRead.error || contactRead.error) throw new Error('recipients');
+        const find = findRead.data;
         // deno-lint-ignore no-explicit-any
-        const primary = (find?.fact_find_applicants ?? []).find((applicant: any) => applicant.display_order === 0) as any;
+        const people = (find?.fact_find_applicants ?? []) as any[];
         // deno-lint-ignore no-explicit-any
-        const live = (primary?.fact_find_links ?? []).filter((row: any) => !row.revoked_at && new Date(row.expires_at).getTime() > Date.now()).map((row: any) => String(row.expires_at)).sort();
+        const expiry = (person: any): string | null => (person?.fact_find_links ?? []).filter((row: any) => !row.revoked_at && new Date(row.expires_at).getTime() > Date.now()).map((row: any) => String(row.expires_at)).sort().at(-1) ?? null;
+        const primary = people.find(person => person.display_order === 0);
+        // deno-lint-ignore no-explicit-any
+        const sentLog = (Array.isArray(find?.email_history) ? find.email_history : []).filter((entry: any) => entry?.kind === 'document_request' && entry.at) as any[];
+        const contact = contactRead.data;
         return {
           leadId: lead.id, factFindId: auditFactFind(factFindId, find?.id), clientEmail: (lead.email ?? '').trim() || null, clientFirstName: (lead.first_name ?? '').trim() || null,
-          link: find && primary && live.length ? { factFindId: find.id, applicantId: primary.id, expiresAt: live.at(-1)! } : null,
+          link: find && expiry(primary) ? { factFindId: find.id, applicantId: primary.id, expiresAt: expiry(primary) } : null,
+          recipients: find ? factFindRecipients(lead, people, dealRead.data ?? []).map(person => {
+            const row = people.find(one => one.id === person.applicantId);
+            // deno-lint-ignore no-explicit-any
+            const links = new Set((row.fact_find_links ?? []).map((link: any) => link.id));
+            const last = sentLog.filter(entry => entry.link_id ? links.has(entry.link_id) : sameAddress(entry.to, person.email)).map(entry => String(entry.at)).sort().at(-1) ?? null;
+            return { ...person, link: { factFindId: find.id, applicantId: person.applicantId, expiresAt: expiry(row) }, lastEmailedAt: last };
+          }) : [],
+          notOnFactFind: find ? notOnFactFind(lead, people, dealRead.data ?? [], contact ? { name: `${contact.first_name ?? ''} ${contact.last_name ?? ''}`.trim(), email: contact.email } : null) : [],
         };
       },
       async mintLink(link, attemptId) {
         // Raw links are never stored, so the client's existing link cannot be read back. This adds one more working
-        // link with the same expiry; nothing is cancelled or extended, and it happens only on Confirm send.
+        // link with the same expiry (or the usual one when they hold none); nothing is cancelled or extended, and it happens only on Confirm send.
         const token = await attemptToken(link.applicantId, attemptId); const tokenHash = await sha256(token);
-        const made = await db.from('fact_find_links').insert({ applicant_id: link.applicantId, token_hash: tokenHash, expires_at: link.expiresAt }).select('id').single();
+        const made = await db.from('fact_find_links').insert({ applicant_id: link.applicantId, token_hash: tokenHash, ...(link.expiresAt ? { expires_at: link.expiresAt } : {}) }).select('id').single();
         if (made.data) return { id: made.data.id, url: `${PUBLIC_URL}/fact-find/${token}`, created: true };
         if (made.error?.code !== '23505') throw new Error('link');
         const existing = one((await db.from('fact_find_links').select('id,revoked_at').eq('token_hash', tokenHash).eq('applicant_id', link.applicantId).maybeSingle()).data);
@@ -82,6 +105,8 @@ Deno.serve(async req => {
       async record(entry) {
         const { data, error } = await db.rpc('connect_email_record', { _lead_id: entry.leadId, _fact_find_id: entry.factFindId, _actor: entry.actor, _kind: entry.kind, _to: entry.to, _subject: entry.subject, _resend_id: entry.resendId, _link_id: entry.linkId, _off_file: entry.offFile });
         if (error) { console.error('Connect email record failed', error.code); return false; }
+        // The Communications row is filed under the deal's client; on a joint deal say which applicant it actually went to.
+        if (entry.recipientName && data?.recorded) await db.from('lead_communications').update({ participant_name: entry.recipientName }).eq('lead_id', entry.leadId).eq('resend_id', entry.resendId);
         return !!data?.recorded || !!data?.duplicate;
       },
     };
