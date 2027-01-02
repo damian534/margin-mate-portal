@@ -68,9 +68,9 @@ export function DocumentCard(p: DocumentCardProps) {
   </li>;
 }
 
-/** One of a person's sections: Rejected, Outstanding, Approved or Not needed. */
+/** One of a person's sections: Approved, Rejected, Still to upload, Awaiting check or Not needed. */
 export function DocumentSection({ section, count, children }: { section: DocumentSectionKey; count: number; children: ReactNode }) {
-  const label = DOCUMENT_SECTIONS.find(([key]) => key === section)![1]; const dot = { rejected: 'bg-destructive', outstanding: 'bg-warning', approved: 'bg-success', not_needed: 'bg-muted-foreground' }[section];
+  const label = DOCUMENT_SECTIONS.find(([key]) => key === section)![1]; const dot = { rejected: 'bg-destructive', still_to_upload: 'bg-muted-foreground', awaiting_check: 'bg-warning', approved: 'bg-success', not_needed: 'bg-muted-foreground' }[section];
   return <section aria-label={label} className="space-y-1.5" data-testid="person-section" data-section={section} data-count={count}>
     <h4 className="flex items-center gap-2 text-[13px] font-semibold leading-5"><span className={`h-2 w-2 rounded-full ${count ? dot : 'bg-border'}`} aria-hidden />{label}<span className="font-normal text-muted-foreground tabular-nums">{count || 'None'}</span></h4>
     {count > 0 && <div className="docs-card divide-y divide-border rounded-xl border border-border bg-card">{children}</div>}

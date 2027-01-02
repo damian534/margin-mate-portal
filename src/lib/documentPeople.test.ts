@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { sampleDealDocuments, sampleFactFinds } from './factFindSamples';
-import { SHARED, checkedProgress, documentOwner, documentPeople, neededDocuments, requestGroups, startsTicked, type NeededDocument } from './documentPeople';
+import { SHARED, checkedProgress, documentOwner, documentPeople, neededDocuments, neededGroups, requestGroups, startsTicked, type NeededDocument } from './documentPeople';
 import { sectionOf } from './brokerDocuments';
 
 const find = () => sampleFactFinds().find(row => row.id === 'sample-11')!;
@@ -28,8 +28,16 @@ describe('what is still needed, and who it is asked of', () => {
     expect(needed().filter(startsTicked).map(doc => doc.name)).toEqual(['Most recent payslip', 'Car loan statement', 'Passport photo page']);
     const asked = find(); asked.fact_find_applicants[1].doc_updates = { passport: { at: '2027-01-02T00:00:00Z', sent_at: '2027-01-02T00:00:00Z', reupload: true } }; expect(needed(undefined, asked).filter(startsTicked).map(doc => doc.name)).toEqual(['Most recent payslip', 'Car loan statement']);
   });
+  it('splits a person’s needed documents into rejected and still to upload, with both groups requestable together', () => {
+    const rows = needed().filter(doc => doc.owner === 'sample-a11');
+    expect(neededGroups(rows).map(group => [group.key, group.documents.map(doc => doc.name)])).toEqual([
+      ['rejected', ['Most recent payslip', 'Car loan statement']],
+      ['still_to_upload', ['Everyday account statements — last 3 months']],
+    ]);
+    expect(neededGroups(rows).flatMap(group => group.documents).filter(doc => doc.requestable)).toHaveLength(3);
+  });
   it('a rejected document that is sent again and approved leaves the list', () => {
-    const jordan = find(); jordan.fact_find_applicants[0].document_requests!.find(row => row.fact_find_item === 'payslip_recent')!.status = 'uploaded'; expect(needed(undefined, jordan).some(doc => doc.name === 'Most recent payslip' && doc.owner === 'sample-a11')).toBe(false); expect(sectionOf('awaiting_check')).toBe('outstanding'); expect(sectionOf('checked')).toBe('approved'); expect(sectionOf('reupload')).toBe('rejected');
+    const jordan = find(); jordan.fact_find_applicants[0].document_requests!.find(row => row.fact_find_item === 'payslip_recent')!.status = 'uploaded'; expect(needed(undefined, jordan).some(doc => doc.name === 'Most recent payslip' && doc.owner === 'sample-a11')).toBe(false); expect(sectionOf('awaiting_check')).toBe('awaiting_check'); expect(sectionOf('not_uploaded')).toBe('still_to_upload'); expect(sectionOf('checked')).toBe('approved'); expect(sectionOf('reupload')).toBe('rejected');
   });
   it('makes one group, and so one email, per person; a shared document goes to the main applicant', () => {
     const shared = needed([{ ...deal.documents[2], status: 'rejected' }]); const groups = requestGroups(people(), shared.filter(startsTicked)); expect(groups.map(group => [group.person.key, group.documents.map(doc => doc.name)])).toEqual([['sample-a11', ['Most recent payslip', 'Council rates notice']], ['sample-a12', ['Passport photo page']]]);

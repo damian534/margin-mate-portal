@@ -7,7 +7,7 @@ import { BrokerDocuments, type DealSections } from '@/components/standalone-fact
 import type { Sample } from '@/components/standalone-fact-find/ApplicantUpdates';
 import { applicantStatuses, type DocumentsMeasure } from '@/lib/dealProgress';
 import { DOCUMENT_SECTIONS, portalGroups, sectionOf, statusFromRequest, type BrokerStatus } from '@/lib/brokerDocuments';
-import { NEEDED_LABEL, SHARED, checkedProgress, documentOwner, documentPeople, neededDocuments, requestGroups, startsTicked, type DealPersonRow, type DocumentPerson, type NeededDealDocument, type NeededDocument } from '@/lib/documentPeople';
+import { NEEDED_LABEL, SHARED, checkedProgress, documentOwner, documentPeople, neededDocuments, neededGroups, requestGroups, startsTicked, type DealPersonRow, type DocumentPerson, type NeededDealDocument, type NeededDocument } from '@/lib/documentPeople';
 import type { DocumentCopy } from '@/lib/dealDocumentSend';
 import type { SendState } from '@/components/RecipientNotices';
 import type { FactFindRow } from '@/lib/factFindBroker';
@@ -32,8 +32,8 @@ function Ring({ checked, total, done }: { checked: number; total: number; done: 
 }
 
 /**
- * The broker's Documents tab: names at the top, everything still needed in one glance, then each person's documents as Rejected,
- * Outstanding and Approved. Both lists (fact find and deal) are shown together under the person they belong to. Ticking documents
+ * The broker's Documents tab: names at the top, one Outstanding list split by person into Rejected and Still to upload, then each
+ * person's Approved, Rejected, Still to upload and Awaiting check sections. Both lists (fact find and deal) sit under their person. Ticking documents
  * and “Request selected” is the one way to ask again: one review, one confirm, one email per person.
  */
 export function DocumentsView({ find, sample, overall, deal, onRequest, request, notice, history, extra, onChanged, onSample }: {
@@ -85,12 +85,15 @@ export function DocumentsView({ find, sample, overall, deal, onRequest, request,
       {view === 'all' && everything.length > 0 && <section aria-label="Outstanding for everyone" data-testid="outstanding-overview" data-count={needed.length} className="docs-card rounded-xl border border-border bg-card">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-2.5"><h3 className="text-base font-semibold">Outstanding <span className="font-sans text-[13px] font-normal tracking-normal text-muted-foreground">{needed.length ? `${needed.length} document${needed.length === 1 ? '' : 's'} needed from clients` : 'Nothing needed from clients'}</span></h3>
           {open.length > 0 && <button type="button" className="min-h-8 text-[13px] font-medium text-primary underline-offset-4 hover:underline" onClick={() => tick(open, selected.length < open.length)}>{selected.length < open.length ? `Select all ${open.length}` : 'Clear all'}</button>}</div>
-        <ul className="grid md:grid-cols-2">{owners.map(owner => { const list = needed.filter(doc => doc.owner === owner.key); const check = checkedProgress(owner.statuses).toCheck;
+        <ul className="grid md:grid-cols-2">{owners.map(owner => { const list = needed.filter(doc => doc.owner === owner.key); const check = checkedProgress(owner.statuses).toCheck; const groups = neededGroups(list);
           return <li key={owner.key} className="min-w-0 border-b border-border px-4 py-2.5 last:border-b-0 md:odd:border-r md:last:odd:col-span-2 md:last:odd:border-r-0" data-testid="outstanding-person" data-person={owner.name} data-count={list.length}>
             <h4 className="text-[13px] font-semibold leading-5">{owner.name}<span className="font-normal text-muted-foreground"> {list.length ? `needs ${list.length}` : 'needs nothing'}{owner.note && list.length > 0 && ` · ${owner.note}`}{check > 0 && ` · ${check} for us to check`}</span></h4>
-            {list.length > 0 && <ul className="pt-1">{list.map(doc => <li key={doc.key} data-testid="outstanding-document" data-document={doc.name} data-status={doc.status} data-person={owner.name}><label className={`flex items-start gap-2.5 rounded-md py-1 ${doc.requestable ? 'cursor-pointer' : ''}`}>
-              <Checkbox className="mt-px h-[18px] w-[18px] shrink-0" disabled={!doc.requestable} checked={ticked(doc)} onCheckedChange={value => tick([doc], value === true)} aria-label={`Request ${doc.name} from ${owner.name}`} />
-              <span className="min-w-0 flex-1 text-[13px] leading-5"><span className="flex flex-wrap items-baseline justify-between gap-x-3"><span className="font-medium break-words">{doc.name}</span><span className={`text-[11px] font-semibold ${doc.status === 'rejected' ? 'text-destructive' : 'text-muted-foreground'}`}>{NEEDED_LABEL[doc.status]}{doc.asked && ' · asked again'}</span></span>{doc.reason && <span className="block text-xs leading-4 text-muted-foreground">{doc.reason}</span>}</span></label></li>)}</ul>}</li>; })}</ul>
+            {list.length > 0 && <div className="grid gap-2.5 pt-2">{groups.map(group => <section key={group.key} aria-label={`${group.label} for ${owner.name}`} data-testid="outstanding-group" data-group={group.key} data-person={owner.name} data-count={group.documents.length} className="min-w-0 rounded-lg border border-border/70 bg-muted/20 px-2.5 py-2">
+              <h5 className="flex items-baseline justify-between gap-2 text-xs font-semibold leading-5"><span>{group.label}</span><span className="font-normal text-muted-foreground tabular-nums">{group.documents.length || 'None'}</span></h5>
+              {group.documents.length > 0 ? <ul className="pt-1">{group.documents.map(doc => <li key={doc.key} data-testid="outstanding-document" data-document={doc.name} data-status={doc.status} data-person={owner.name} data-group={group.key}><label className={`flex items-start gap-2.5 rounded-md py-1 ${doc.requestable ? 'cursor-pointer' : ''}`}>
+                <Checkbox className="mt-px h-[18px] w-[18px] shrink-0" disabled={!doc.requestable} checked={ticked(doc)} onCheckedChange={value => tick([doc], value === true)} aria-label={`Request ${doc.name} from ${owner.name}`} />
+                <span className="min-w-0 flex-1 text-[13px] leading-5"><span className="flex flex-wrap items-baseline justify-between gap-x-3"><span className="font-medium break-words">{doc.name}</span><span className={`text-[11px] font-semibold ${doc.status === 'rejected' ? 'text-destructive' : 'text-muted-foreground'}`}>{NEEDED_LABEL[doc.status]}{doc.asked && ' · asked again'}</span></span>{doc.reason && <span className="block text-xs leading-4 text-muted-foreground">{doc.reason}</span>}</span></label></li>)}</ul> : <p className="text-xs leading-5 text-muted-foreground">None</p>}
+            </section>)}</div>}</li>; })}</ul>
       </section>}
 
       {showing.map(person => { const old = person.applicant && supersededId(person.applicant.doc_id_type, applicantUploads(person.applicant));

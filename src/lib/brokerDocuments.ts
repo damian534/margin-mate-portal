@@ -8,10 +8,10 @@ export type BrokerStatus = 'not_sent' | 'not_uploaded' | 'awaiting_check' | 'che
 export const BROKER_STATUS_LABEL: Record<BrokerStatus, string> = { not_sent: 'Not sent to client yet', not_uploaded: 'Not uploaded', awaiting_check: 'Uploaded — awaiting check', checked: 'Approved', reupload: 'Rejected', waived: 'Waived' };
 const FROM_STATE: Record<DocStateKey, BrokerStatus> = { needed: 'not_uploaded', requested: 'not_uploaded', received: 'awaiting_check', checked: 'checked', flagged: 'reupload', waived: 'waived' };
 export const statusFromState = (state: DocStateKey) => FROM_STATE[state];
-/** Where a document sits under its person. Outstanding is not uploaded yet, or uploaded and waiting for a check. */
-export type DocumentSectionKey = 'rejected' | 'outstanding' | 'approved' | 'not_needed';
-export const DOCUMENT_SECTIONS: [DocumentSectionKey, string][] = [['rejected', 'Rejected'], ['outstanding', 'Outstanding'], ['approved', 'Approved'], ['not_needed', 'Not needed']];
-export const sectionOf = (status: BrokerStatus): DocumentSectionKey => status === 'reupload' ? 'rejected' : status === 'checked' ? 'approved' : status === 'waived' ? 'not_needed' : 'outstanding';
+/** Where a document sits under its person: approved, rejected, still to upload, awaiting our check, or not needed. */
+export type DocumentSectionKey = 'approved' | 'rejected' | 'still_to_upload' | 'awaiting_check' | 'not_needed';
+export const DOCUMENT_SECTIONS: [DocumentSectionKey, string][] = [['approved', 'Approved'], ['rejected', 'Rejected'], ['still_to_upload', 'Still to upload'], ['awaiting_check', 'Awaiting check'], ['not_needed', 'Not needed']];
+export const sectionOf = (status: BrokerStatus): DocumentSectionKey => status === 'reupload' ? 'rejected' : status === 'checked' ? 'approved' : status === 'waived' ? 'not_needed' : status === 'awaiting_check' ? 'awaiting_check' : 'still_to_upload';
 /** The same words for a deal document request, from its saved status. */
 export function statusFromRequest(doc: { status: string; requested_at?: string | null }): BrokerStatus {
   if (doc.status === 'approved') return 'checked';

@@ -37,6 +37,12 @@ export type NeededDocument = {
 };
 export type NeededDealDocument = { id: string; name: string; status: string; rejection_reason?: string | null; applicant_id: string | null; requested_at?: string | null; reviewed_at?: string | null };
 export const NEEDED_LABEL: Record<NeededDocument['status'], string> = { rejected: 'Rejected', not_uploaded: 'Not uploaded', not_sent: 'Not sent to client yet' };
+export type NeededGroupKey = 'rejected' | 'still_to_upload';
+export const NEEDED_GROUPS: [NeededGroupKey, string][] = [['rejected', 'Rejected — needs a better copy'], ['still_to_upload', 'Still to upload']];
+/** The two groups inside one person's Outstanding list. Both feed the same selection and one-email-per-person request. */
+export function neededGroups(docs: NeededDocument[]) {
+  return NEEDED_GROUPS.map(([key, label]) => ({ key, label, documents: docs.filter(doc => (doc.status === 'rejected' ? 'rejected' : 'still_to_upload') === key) }));
+}
 /** Everything still needed from the clients, in the order the page lists people: rejected first, then not uploaded. Never anything waiting for our own check. */
 export function neededDocuments(people: DocumentPerson[], purpose: string | null | undefined, deal: NeededDealDocument[]): NeededDocument[] {
   const make = (row: Omit<NeededDocument, 'key'>): NeededDocument => ({ ...row, key: [row.owner, row.source, row.id, row.status, row.asked ? 'asked' : ''].join(':') });
