@@ -1,6 +1,7 @@
 // Today's fact-find document reminders for one file: a separate email to each applicant who still owes something. The
 // database and the email service are passed in, so the whole path is tested without sending anything.
-import { chaseAuditEntry, type ChaseRecipient } from '../_shared/factFindChase.ts';
+import { chaseAuditEntry, type ChaseFind, type ChaseRecipient } from '../_shared/factFindChase.ts';
+import { emailedToday } from '../_shared/documentUpdates.ts';
 import { alreadyReminded, type PastSend } from '../_shared/documentRecipients.ts';
 
 export const REMINDER_SUBJECT = 'Reminder: documents still outstanding for your Margin Finance application';
@@ -16,6 +17,8 @@ export interface ChaseDeps {
   /** Adds to the fact find's history and the deal timeline; never replaces what is there. */
   record(entry: ReturnType<typeof chaseAuditEntry>, person: ChaseRecipient): Promise<void>;
 }
+/** Anyone staff emailed about their documents today is left out of today's reminder, so nobody gets two emails in a day. */
+export const notEmailedToday = (find: ChaseFind, people: ChaseRecipient[], now: Date) => people.filter(person => !emailedToday(find, person, now));
 export type ChaseTally = { sent: number; skipped: number; errors: number };
 /** One applicant's problem never stops, repeats or overwrites another's reminder. */
 export async function chaseFile(input: { leadId: string; day: number; people: ChaseRecipient[]; past: PastSend[] }, deps: ChaseDeps, tally: ChaseTally, onSent: (person: ChaseRecipient) => void = () => undefined) {

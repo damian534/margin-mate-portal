@@ -2,6 +2,7 @@
 // changes, and the copy-ready client message. The database function fact_find_request_documents applies the same rules.
 import { earnsWage, runsBusiness } from '../../supabase/functions/_shared/factFindAnswers';
 import { CUSTOM_NAME_MAX, CUSTOM_NOTE_MAX, MAX_CUSTOM_ITEMS, PHOTO_ID, PURPOSES, YEAR_DEFAULTS, YEAR_KEYS, cleanYear, customSection, documentCatalogue, documentChecklist, hasRequest, isBankStatementItem, isCustomKey, isYearKey, requestKey, yearFor, type CustomDoc, type DocRequest } from '../../supabase/functions/_shared/factFindDocuments';
+import { PHOTO_ID_LABEL, documentUpdates, extraLabel } from '../../supabase/functions/_shared/documentUpdates';
 import { factFindRecipients, sameAddress } from '../../supabase/functions/_shared/documentRecipients';
 import { JOURNEY_LABEL, derivedStage, findName, journeyStage, linkState, type FactFindApplicantRow, type FactFindRow, type JourneyStage, type RequestEntry } from './factFindBroker';
 
@@ -12,7 +13,7 @@ export const YEAR_ITEM_NAME: Record<string, string> = { income_statement: 'Incom
 /** The year of every year-bearing item as it would be saved: what was typed, or the item's starting year. */
 export const yearsOf = (years?: Record<string, string> | null): Record<string, string> => Object.fromEntries(YEAR_KEYS.map(key => [key, yearFor(key, years)]));
 export type Selections = Record<string, Selection>;
-export const PHOTO_ID_LABEL = 'Photo ID — driver licence (front and back) or passport';
+export { PHOTO_ID_LABEL };
 const unique = <T,>(values: T[]) => [...new Set(values)];
 const validPurpose = (purpose?: string | null) => PURPOSES.some(entry => entry[0] === purpose) ? purpose! : 'other';
 
@@ -81,7 +82,7 @@ export function addExtraDocument(people: FactFindApplicantRow[], selections: Sel
   return { selections: next, added: need.map(person => person.name) };
 }
 /** How an item reads in an email or copied message. An extra document added under a section carries that section and its note. */
-export const messageLabel = (option: Pick<RequestOption, 'name' | 'section' | 'custom' | 'note'>) => option.custom ? `${option.name}${option.section === 'Additional' ? '' : ` (${option.section})`}${option.note ? ` — ${option.note}` : ''}` : option.name;
+export const messageLabel = (option: Pick<RequestOption, 'name' | 'section' | 'custom' | 'note'>) => option.custom ? extraLabel(option) : option.name;
 export function requestDiff(before: string[], after: string[]) {
   return { added: after.filter(key => !before.includes(key)), removed: before.filter(key => !after.includes(key)) };
 }
@@ -111,7 +112,9 @@ export function applyRequest(find: FactFindRow, selections: Selections, byName: 
     summary.push({ applicant: applicant.name, added: diff.added.map(key => names.get(key) ?? key), removed: diff.removed.map(key => names.get(key) ?? key), ...(years.length ? { years } : {}) });
     if (diff.added.length) anyAdded = true;
     const request: DocRequest = { items: next.items, custom: next.custom, years: Object.fromEntries(Object.entries(next.years ?? {}).filter(([key]) => next.items.includes(key))), removed: (applicant.doc_request?.removed ?? []).filter(key => !next.items.includes(key)), requested_at: applicant.doc_request?.requested_at ?? at, updated_at: at };
-    return { ...applicant, doc_mode: 'manual', doc_request: request };
+    // New items wait to be emailed, and removed ones stop waiting, as the database does on every save.
+    const waiting = { ...(applicant.doc_updates ?? {}) }; for (const key of diff.added) waiting[key] = { at }; for (const key of diff.removed) delete waiting[key];
+    return { ...applicant, doc_mode: 'manual', doc_request: request, doc_updates: waiting };
   });
   if (!summary.length) return { find, changed: false, first, stageMoved: false, from };
   const saved: FactFindRow = { ...find, fact_find_applicants: people };
@@ -152,7 +155,8 @@ export const sampleDemoRequest = (answers: { jobs?: unknown[] } | null | undefin
 export function requestEmail(find: FactFindRow, selections?: Selections) {
   const people = requestable(find).map(applicant => {
     const chosen = normalise(applicant, selections?.[applicant.id] ?? { items: savedItems(applicant), custom: applicant.doc_request?.custom ?? [], years: applicant.doc_request?.years ?? undefined }, find.doc_purpose);
-    return { applicant, labels: requestOptions(applicant, find.doc_purpose, chosen.custom, chosen.years).filter(option => chosen.items.includes(option.key)).map(messageLabel) };
+    // Only what they still have to do: anything received, checked or waived is left out, and a declined item says why.
+    return { applicant, labels: documentUpdates({ ...applicant, doc_mode: 'manual', doc_request: { ...applicant.doc_request, ...chosen } }, find.doc_purpose).lines.map(line => line.label) };
   }).filter(person => person.labels.length);
   const first = (name: string) => name.trim().split(' ')[0] || name;
   const items = people.length > 1 ? people.flatMap(person => person.labels.map(label => `${first(person.applicant.name)}: ${label}`)) : people[0]?.labels ?? [];

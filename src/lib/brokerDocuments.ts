@@ -74,7 +74,8 @@ export function applyDocReview(find: FactFindRow, applicantId: string, item: Doc
       const next: FactFindRequestRow = { ...row, status: state === 'checked' ? 'approved' : state === 'flagged' ? 'rejected' : 'uploaded', reviewed_at: state === 'clear' ? null : at, rejection_reason: state === 'flagged' ? reason ?? null : null };
       rows = rows.map(entry => entry === row ? next : entry);
     }
-    return { ...applicant, doc_waived: waived, document_requests: rows };
+    const waiting = { ...(applicant.doc_updates ?? {}) }; if (row) delete waiting[item.key];
+    return { ...applicant, doc_waived: waived, doc_updates: waiting, document_requests: rows };
   });
 }
 /** Sample mode only: mirrors fact_find_remove_document. The item leaves the list; its row and files stay on record. */

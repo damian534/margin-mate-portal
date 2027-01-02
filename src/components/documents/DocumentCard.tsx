@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BadgeCheck, Check, CircleAlert, CircleDashed, Clock, Download, ExternalLink, FileText, Loader2, RotateCcw, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -53,7 +54,7 @@ export function DocumentCard(p: DocumentCardProps) {
       </div>
     </div>
     <div className="space-y-3 sm:pl-8">
-      {p.status === 'reupload' && <p className="rounded-lg bg-destructive/10 p-3 text-sm font-medium text-destructive" data-testid="decline-reason">{p.unsent ? 'Declined' : 'Sent back to the client'}{p.reason ? `: ${p.reason}` : '.'}{p.unsent && <span className="block font-normal">The client can’t see this yet — it goes on their list when you press Request Documents.</span>}</p>}
+      {p.status === 'reupload' && <p className="rounded-lg bg-destructive/10 p-3 text-sm font-medium text-destructive" data-testid="decline-reason">Declined{p.reason ? `: ${p.reason}` : '.'}{p.unsent && <span className="block font-normal">The client can’t see this yet — it goes on their list when you press Request Documents.</span>}</p>}
       {p.note}
       {p.files.length > 0 && <DocumentFiles files={p.files} sample={p.sample} onDelete={p.onDeleteFile} />}
       {p.children}
@@ -89,13 +90,14 @@ export function DocumentGroup({ title, statuses, children }: { title: string; st
 function useLast<T>(value: T | null) { const last = useRef(value); if (value) last.current = value; return last.current; }
 export const REASON_MAX = 500;
 /** Asks why, in the app's own dialog: a browser pop-up can be suppressed, which would silently cancel the decline. */
-export function DeclineDialog({ name, onCancel, onConfirm }: { name: string | null; onCancel: () => void; onConfirm: (reason: string) => void }) {
-  const shown = useLast(name); const [reason, setReason] = useState(''); const [missing, setMissing] = useState(false);
-  useEffect(() => { setReason(''); setMissing(false); }, [name]);
+export function DeclineDialog({ name, askName, onCancel, onConfirm }: { name: string | null; /** Offers “Ask [Name] to re-upload”, which adds it to that applicant's pending updates. */ askName?: string; onCancel: () => void; onConfirm: (reason: string, ask: boolean) => void }) {
+  const shown = useLast(name); const [reason, setReason] = useState(''); const [missing, setMissing] = useState(false); const [ask, setAsk] = useState(true);
+  useEffect(() => { setReason(''); setMissing(false); setAsk(true); }, [name]);
   return <Dialog open={!!name} onOpenChange={next => { if (!next) onCancel(); }}><DialogContent className="ff-paper sm:max-w-md" data-testid="decline-dialog">
     <DialogHeader><DialogTitle>Decline “{shown}”</DialogTitle><DialogDescription>It is marked Needs re-upload and the client sees your reason on their page. The file they sent is kept. No email or message is sent by this.</DialogDescription></DialogHeader>
     <div className="space-y-1.5"><label htmlFor="decline-reason" className="text-sm font-medium">Reason the client will see</label><Textarea id="decline-reason" rows={3} maxLength={REASON_MAX} placeholder="e.g. Page 2 is missing — please send all pages" aria-invalid={missing} value={reason} onChange={e => { setReason(e.target.value); setMissing(false); }} />{missing && <p role="alert" className="text-sm font-medium text-destructive">Enter a short reason so the client knows what to send again.</p>}</div>
-    <DialogFooter className="gap-2"><Button variant="ghost" onClick={onCancel}>Cancel</Button><Button variant="destructive" onClick={() => { const text = reason.trim(); if (!text) { setMissing(true); return; } onConfirm(text); }}>Decline document</Button></DialogFooter>
+    {askName && <div className="flex items-start gap-3 rounded-lg border border-border p-3"><Checkbox id="decline-ask" className="mt-0.5 h-5 w-5" checked={ask} onCheckedChange={value => setAsk(value === true)} /><label htmlFor="decline-ask" className="cursor-pointer text-sm font-medium">Ask {askName} to re-upload<span className="block font-normal text-muted-foreground">Adds it to {askName}’s pending updates. You send them all in one email when you’re ready.</span></label></div>}
+    <DialogFooter className="gap-2"><Button variant="ghost" onClick={onCancel}>Cancel</Button><Button variant="destructive" onClick={() => { const text = reason.trim(); if (!text) { setMissing(true); return; } onConfirm(text, !!askName && ask); }}>Decline document</Button></DialogFooter>
   </DialogContent></Dialog>;
 }
 export function RemoveDialog({ target: current, busy, onCancel, onConfirm }: { target: { name: string; who?: string | null; files: number } | null; busy?: boolean; onCancel: () => void; onConfirm: () => void }) {

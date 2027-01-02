@@ -2,6 +2,7 @@
 // overall progress and the audit trail are all derived from saved records, never stored separately.
 import { dealProgress, type FactFindAnswers } from '../../supabase/functions/_shared/factFindAnswers';
 import { checklistDuplicates, type DealDocument } from '../../supabase/functions/_shared/dealChecklist';
+import type { UpdateEntries } from '../../supabase/functions/_shared/documentUpdates';
 import type { AssistantRequest } from './factFindAssistant';
 import { entryText, type CloseEntry } from './closeFile';
 import { formatDeadline, formatWhen } from '../../supabase/functions/_shared/melbourneTime';
@@ -15,7 +16,7 @@ export type FactFindApplicantRow = {
   signed_at: string | null; signature_name: string | null; declaration_text: string | null; signature_ip: string | null;
   added_by_applicant_id?: string | null; entered_by_applicant_id?: string | null; partner_entered_at?: string | null;
   email?: string | null; invited_at?: string | null; invited_to?: string | null; pack_path?: string | null; pack_generated_at?: string | null;
-  doc_id_type?: string | null; /** 'manual' once signed under the broker-request flow; empty keeps the automatic checklist. */ doc_mode?: string | null; /** What the broker has requested from this applicant. */ doc_request?: DocRequest | null; doc_waived?: Record<string, { at?: string } | unknown> | null;
+  doc_id_type?: string | null; /** 'manual' once signed under the broker-request flow; empty keeps the automatic checklist. */ doc_mode?: string | null; /** What the broker has requested from this applicant. */ doc_request?: DocRequest | null; doc_waived?: Record<string, { at?: string } | unknown> | null; /** Asked of them by item key; without `sent_at` it has not been emailed yet. */ doc_updates?: UpdateEntries | null;
   document_requests?: FactFindRequestRow[]; fact_find_links?: FactFindLinkRow[];
   fact_find_consents: { typed_name: string; accepted_at: string; ip: string | null; privacy_version: string; privacy_text: string; user_agent: string }[];
 };

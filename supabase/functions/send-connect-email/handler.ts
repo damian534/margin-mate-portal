@@ -3,7 +3,8 @@
 // and only after Resend accepts the message record it.
 import { ASSISTANT_REFUSED, isAssistantEmail } from '../_shared/assistantAccount.ts';
 import { type Recipient, sameAddress } from '../_shared/documentRecipients.ts';
-import { DOCUMENTS, FIRST_NAME, cleanSubject, emailProblems, hasLinkToken, isKind, renderEmailHtml, renderEmailText, sameEmail, senderFor, type ConnectEmailKind } from '../_shared/connectEmail.ts';
+import { carriedEntries, hasUpdates, updatesSummary, type DocumentUpdates } from '../_shared/documentUpdates.ts';
+import { DOCUMENTS, DOCUMENT_REQUEST_SUBJECT, FIRST_NAME, cleanSubject, documentRequestBody, emailProblems, hasLinkToken, isKind, renderEmailHtml, renderEmailText, sameEmail, senderFor, type ConnectEmailKind } from '../_shared/connectEmail.ts';
 
 export const ALLOWED_ROLES = ['broker', 'broker_staff', 'super_admin'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -24,7 +25,7 @@ export type EmailContext = {
 };
 /** `expiresAt` is null when the applicant holds no active link: one is then created with the usual expiry. */
 export type PersonalLink = { factFindId: string; applicantId: string; expiresAt: string | null };
-export type DealApplicant = Recipient & { link: PersonalLink; /** When a document request last went to them. */ lastEmailedAt: string | null };
+export type DealApplicant = Recipient & { link: PersonalLink; /** When a document request last went to them. */ lastEmailedAt: string | null; /** What they still owe, and what they have not been told yet. */ updates?: DocumentUpdates };
 /** What happened to one applicant's email. `unknown` means no answer came back: confirming the same attempt again is safe. */
 export type RecipientResult = { applicant_id: string; name: string; to: string; status: 'sent' | 'failed' | 'unknown'; logged?: boolean; error?: string };
 export type Outgoing = { from: string; replyTo: string | null; to: string; subject: string; html: string; text: string; idempotencyKey: string };
@@ -38,6 +39,8 @@ export interface Deps {
   mintLink(link: PersonalLink, attemptId: string): Promise<{ id: string; url: string; created: boolean }>;
   dropLink(id: string): Promise<void>;
   send(email: Outgoing): Promise<SendOutcome>;
+  /** Marks the updates an email carried as sent, by item and the time each was added. */
+  markSent?(applicantId: string, entries: Record<string, string>): Promise<void>;
   /** True when the audit trail and timeline entries were written. */
   record(entry: EmailRecord): Promise<boolean>;
 }
@@ -54,11 +57,13 @@ export async function handleConnectEmail(raw: unknown, deps: Deps): Promise<Repl
   if (isAssistantEmail(caller.signInEmail)) return reply(403, { error: ASSISTANT_REFUSED });
   const input = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const leadId = text(input.lead_id); const factFindId = text(input.fact_find_id);
-  if (input.action !== 'prepare' && input.action !== 'send') return reply(400, { error: 'Unknown request.' });
+  const update = input.action === 'update_preview' || input.action === 'update_send';
+  if (input.action !== 'prepare' && input.action !== 'send' && !update) return reply(400, { error: 'Unknown request.' });
   if (factFindId ? !UUID.test(factFindId) : !UUID.test(leadId)) return reply(400, { error: 'Choose a client first.' });
   const context = await deps.context(factFindId ? { factFindId } : { leadId });
   if (!context) return reply(403, { error: 'You cannot access this client.' });
   const sender = senderFor(caller.name, caller.email);
+  if (update) return updateOne(input, { context, caller, sender, deps });
   if (input.action === 'prepare') {
     return reply(200, { ok: true, from: sender.from, reply_to: sender.replyTo, client_email: context.clientEmail, client_first_name: context.clientFirstName, broker_name: caller.name, link_available: !!context.link, not_on_fact_find: context.notOnFactFind ?? [],
       recipients: (context.recipients ?? []).map(person => ({ applicant_id: person.applicantId, name: person.name, first_name: person.firstName, primary: person.primary, email: person.email, bad_email: person.badEmail, link_active: !!person.link.expiresAt, last_emailed_at: person.lastEmailedAt })) });
@@ -102,6 +107,10 @@ async function deliver(email: { link: PersonalLink | null; attemptId: string; ke
     if (link?.created) await deps.dropLink(link.id).catch(() => undefined);
     return { status: 'failed', code: 502, error: `The email was not sent. ${result.detail}`.trim() };
   }
+  // Whatever this email told them is no longer waiting to be sent, whichever screen it went from.
+  const updates = kind === 'document_request' && link ? context.recipients?.find(person => person.applicantId === email.link!.applicantId)?.updates : undefined;
+  const carried = updates ? carriedEntries(updates, body) : {}; let marked = true;
+  if (Object.keys(carried).length) try { await deps.markSent?.(email.link!.applicantId, carried); } catch { marked = false; }
   let logged = false;
   try {
     logged = await deps.record({
@@ -109,7 +118,7 @@ async function deliver(email: { link: PersonalLink | null; attemptId: string; ke
       resendId: result.id, linkId: link?.id ?? null, offFile: email.offFile, ...(email.recipientName ? { recipientName: email.recipientName } : {}),
     });
   } catch { logged = false; }
-  return { status: 'sent', id: result.id, logged, linkIncluded: !!link };
+  return { status: 'sent', id: result.id, logged: logged && marked, linkIncluded: !!link };
 }
 
 /**
@@ -148,4 +157,27 @@ async function sendToEach(input: Record<string, unknown>, { attemptId, everyone,
     results.push(outcome.status === 'sent' ? { ...base, status: 'sent', logged: outcome.logged } : { ...base, status: outcome.status, error: outcome.error });
   }
   return reply(200, { ok: results.every(row => row.status === 'sent'), results });
+}
+
+/**
+ * "Send updates to [Name]": one email to one applicant with everything they still owe. The address, wording and list are built
+ * here from saved records. The page sends back what it showed only so a send is refused when that is no longer what would go.
+ */
+async function updateOne(input: Record<string, unknown>, world: World): Promise<Reply> {
+  const { context, caller, sender } = world;
+  const person = (context.recipients ?? []).find(one => one.applicantId === input.applicant_id); const updates = person?.updates;
+  if (!person || !updates) return reply(400, { error: 'This applicant is no longer on the deal’s fact find. Refresh the page. Nothing was sent.', sent: false });
+  const subject = DOCUMENT_REQUEST_SUBJECT; const body = documentRequestBody({ firstName: person.firstName, items: updates.lines.map(line => line.label), brokerName: caller.name });
+  if (input.action === 'update_preview') return reply(200, { ok: true, from: sender.from, reply_to: sender.replyTo, applicant_id: person.applicantId, name: person.name, to: person.email, bad_email: person.badEmail, subject, body, summary: updatesSummary(updates), held: updates.held.map(item => item.name), link_active: !!person.link.expiresAt, last_emailed_at: person.lastEmailedAt });
+  if (!hasUpdates(updates)) return reply(409, { error: `There is nothing new to send to ${person.name}. It may have just been sent — check the history.`, sent: false });
+  if (!person.email) return reply(400, { error: `${person.name} has no valid email address. Nothing was sent.`, sent: false });
+  if (!sameEmail(text(input.to), person.email) || text(input.body) !== body) return reply(409, { error: `Something changed for ${person.name} since this preview. Close it and open it again to check the latest version. Nothing was sent.`, sent: false, changed: true });
+  const problems = emailProblems({ to: person.email, subject, body, linkAvailable: true });
+  if (Object.keys(problems).length) return reply(400, { error: Object.values(problems)[0], sent: false });
+  // The attempt is named after the updates themselves, so two presses, two tabs or two people still make one email.
+  const batch = updates.lines.filter(line => line.pending).map(line => `${line.entry}@${updates.entries[line.entry!].at}`).sort().join('|');
+  const attemptId = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${person.applicantId}|${batch}`)))).map(byte => byte.toString(16).padStart(2, '0')).join('');
+  const result = await deliver({ link: person.link, attemptId, key: `connect-update-${attemptId}`, kind: 'document_request', to: person.email, subject, body, offFile: false, recipientName: person.name }, world);
+  if (result.status === 'sent') return reply(200, { ok: true, sent: true, logged: result.logged, name: person.name, to: person.email });
+  return reply(result.code, { error: result.error, sent: result.status === 'unknown' ? null : false });
 }

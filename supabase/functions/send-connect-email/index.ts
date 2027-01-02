@@ -4,6 +4,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { sendWorkflowEmail } from '../_shared/workflowEmail.ts';
+import { documentUpdates } from '../_shared/documentUpdates.ts';
 import { factFindRecipients, notOnFactFind, sameAddress } from '../_shared/documentRecipients.ts';
 import { auditFactFind, handleConnectEmail, type Deps } from './handler.ts';
 
@@ -17,7 +18,7 @@ async function attemptToken(applicantId: string, attemptId: string) {
   return hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`connect-email-link:${applicantId}:${attemptId}`)));
 }
 const Body = z.object({
-  action: z.enum(['prepare', 'send']), lead_id: z.string().uuid().optional(), fact_find_id: z.string().uuid().optional(),
+  action: z.enum(['prepare', 'send', 'update_preview', 'update_send']), applicant_id: z.string().uuid().optional(), lead_id: z.string().uuid().optional(), fact_find_id: z.string().uuid().optional(),
   kind: z.enum(['document_request', 'general']).optional(), to: z.string().max(254).optional(), subject: z.string().max(400).optional(),
   body: z.string().max(10_000).optional(), attempt_id: z.string().uuid().optional(),
   // Joint deals: one message per applicant. `to` is what the broker saw, and is refused if the saved address is different.
@@ -58,7 +59,7 @@ Deno.serve(async req => {
         const { data: lead } = await caller.from('leads').select('id,first_name,last_name,email,co_applicant_contact_id').eq('id', leadId).maybeSingle();
         if (!lead) return null;
         const [findRead, dealRead, contactRead] = await Promise.all([
-          db.from('fact_finds').select('id,email_history,fact_find_applicants(id,name,email,display_order,source_applicant_id,fact_find_links(id,expires_at,revoked_at))').eq('deal_id', lead.id).maybeSingle(),
+          db.from('fact_finds').select('id,doc_purpose,email_history,fact_find_applicants(id,name,email,display_order,source_applicant_id,signed_at,doc_id_type,doc_mode,doc_request,doc_waived,doc_updates,answers,document_requests(fact_find_item,status,rejection_reason,file_name,removed_at,document_request_files(id)),fact_find_links(id,expires_at,revoked_at))').eq('deal_id', lead.id).maybeSingle(),
           db.from('lead_applicants').select('id,name,email,display_order').eq('lead_id', lead.id),
           lead.co_applicant_contact_id ? db.from('contacts').select('first_name,last_name,email').eq('id', lead.co_applicant_contact_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
         ]);
@@ -81,7 +82,7 @@ Deno.serve(async req => {
             // deno-lint-ignore no-explicit-any
             const links = new Set((row.fact_find_links ?? []).map((link: any) => link.id));
             const last = sentLog.filter(entry => entry.link_id ? links.has(entry.link_id) : sameAddress(entry.to, person.email)).map(entry => String(entry.at)).sort().at(-1) ?? null;
-            return { ...person, link: { factFindId: find.id, applicantId: person.applicantId, expiresAt: expiry(row) }, lastEmailedAt: last };
+            return { ...person, link: { factFindId: find.id, applicantId: person.applicantId, expiresAt: expiry(row) }, lastEmailedAt: last, updates: documentUpdates(row, find.doc_purpose) };
           }) : [],
           notOnFactFind: find ? notOnFactFind(lead, people, dealRead.data ?? [], contact ? { name: `${contact.first_name ?? ''} ${contact.last_name ?? ''}`.trim(), email: contact.email } : null) : [],
         };
@@ -101,6 +102,10 @@ Deno.serve(async req => {
       async send(email) {
         const result = await sendWorkflowEmail({ to: email.to, subject: email.subject, html: email.html, text: email.text, from: email.from, replyTo: email.replyTo, idempotencyKey: email.idempotencyKey });
         return result.ok === true ? { ok: true, id: result.id } : { ok: false, status: result.detail === 'Email sending is not configured' ? 500 : result.status, detail: result.status ? `The email service answered: ${result.detail}` : result.detail };
+      },
+      async markSent(applicantId, entries) {
+        const { error } = await db.rpc('fact_find_updates_sent', { _applicant_id: applicantId, _entries: entries });
+        if (error) throw new Error('mark');
       },
       async record(entry) {
         const { data, error } = await db.rpc('connect_email_record', { _lead_id: entry.leadId, _fact_find_id: entry.factFindId, _actor: entry.actor, _kind: entry.kind, _to: entry.to, _subject: entry.subject, _resend_id: entry.resendId, _link_id: entry.linkId, _off_file: entry.offFile });

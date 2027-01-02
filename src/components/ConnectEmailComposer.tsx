@@ -32,7 +32,7 @@ type Props = {
 const SAMPLE_FROM = 'Sample Broker <notifications@margin.com.au>';
 
 /** The email as the client will see it. Links are shown but go nowhere here: the real address exists only once the email is sent. */
-function Preview({ body, kind, label }: { body: string; kind: ConnectEmailKind; label: string }) {
+export function EmailPreview({ body, kind, label }: { body: string; kind: ConnectEmailKind; label: string }) {
   const html = useMemo(() => renderEmailHtml(body, kind, '#'), [body, kind]);
   return <div role="region" aria-label={label} data-testid="email-preview" className="min-h-24 rounded-md border border-border bg-white p-4 text-left break-words [overflow-wrap:anywhere]" onClick={event => { if ((event.target as HTMLElement).closest('a')) event.preventDefault(); }} dangerouslySetInnerHTML={{ __html: html }} />;
 }
@@ -81,7 +81,7 @@ export function ConnectEmailComposer({ open, onOpenChange, kind, clientName, tar
   const locked = Object.values(results).some(result => result.status !== 'failed');
   const recipientWarnings = kind !== 'document_request' ? [] : [
     ...(joint ? applicants.filter(person => !person.email).map(person => `${person.name} has ${person.badEmail ? `an email address that is not valid (${person.badEmail})` : 'no email address saved'}, so they will not receive this request. Add a valid one to them on the deal first.`) : []),
-    ...(joint ? applicants.filter(person => person.email && !labelsFor(person.applicantId).length).map(person => `Nothing is requested from ${person.name}, so they will not be emailed. Tick their documents first if they should be.`) : []),
+    ...(joint ? applicants.filter(person => person.email && !labelsFor(person.applicantId).length).map(person => `Nothing is outstanding from ${person.name}, so they will not be emailed. Tick their documents first if they should be.`) : []),
     ...(joint ? able.filter(person => skipped.includes(person.applicantId)).map(person => `You unticked ${person.name}, so they will not receive this request.`) : []),
     ...(context?.notOnFactFind ?? []).map(name => `${name} is on this deal but not on the fact find, so they have no upload link and will not receive this request. Add them as a co-applicant on the Fact Find tab first.`)];
   const insertLink = () => {
@@ -172,7 +172,7 @@ export function ConnectEmailComposer({ open, onOpenChange, kind, clientName, tar
             </div>
           </div>
           <div className="space-y-1 min-w-0"><p className="text-sm font-medium">Preview — as the client will see it</p>
-            {joint ? shown && <><PreviewPicker people={going.map(person => ({ id: person.applicantId, name: person.name }))} active={shown.applicantId} onPick={setActive} /><Preview body={messageFor(shown)} kind={kind} label={`Email preview for ${shown.name}`} /></> : <Preview body={body} kind={kind} label="Email preview" />}</div>
+            {joint ? shown && <><PreviewPicker people={going.map(person => ({ id: person.applicantId, name: person.name }))} active={shown.applicantId} onPick={setActive} /><EmailPreview body={messageFor(shown)} kind={kind} label={`Email preview for ${shown.name}`} /></> : <EmailPreview body={body} kind={kind} label="Email preview" />}</div>
         </div> : <div className="space-y-4" data-testid="email-confirm">
           <dl className="grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-1.5 text-sm">
             <dt className="text-muted-foreground">From</dt><dd className="break-words min-w-0" data-testid="confirm-from">{context.from}{context.replyTo && <span className="block text-xs text-muted-foreground">Replies go to {context.replyTo}</span>}</dd>
@@ -182,7 +182,7 @@ export function ConnectEmailComposer({ open, onOpenChange, kind, clientName, tar
           {note && <p className="text-sm" data-testid="confirm-note">{note}</p>}
           {warnings.map(warning => <p key={warning} role="alert" data-testid="send-warning" className="flex gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"><TriangleAlert className="w-4 h-4 mt-0.5 shrink-0" aria-hidden />{warning}</p>)}
           <RecipientWarnings warnings={recipientWarnings} />
-          {joint ? shown && <><PreviewPicker people={going.map(person => ({ id: person.applicantId, name: person.name }))} active={shown.applicantId} onPick={setActive} /><Preview body={messageFor(shown)} kind={kind} label={`Email to ${shown.name}`} /></> : <Preview body={body} kind={kind} label="Email to be sent" />}
+          {joint ? shown && <><PreviewPicker people={going.map(person => ({ id: person.applicantId, name: person.name }))} active={shown.applicantId} onPick={setActive} /><EmailPreview body={messageFor(shown)} kind={kind} label={`Email to ${shown.name}`} /></> : <EmailPreview body={body} kind={kind} label="Email to be sent" />}
           {failure && <p role="alert" data-testid="send-failure" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{failure}{joint ? '' : ' Your message is still here.'}</p>}
         </div>}
       <DialogFooter className="gap-2">

@@ -48,6 +48,7 @@ describe('shared Documents review manual checklist', () => {
     fireEvent.click(within(people()[0]).getByTestId('add-custom')); expect(within(people()[0]).getByRole('alert').textContent).toBe('Give the document a name.');
     fireEvent.change(within(people()[0]).getByLabelText('Document name'), { target: { value: 'TEST passport' } }); fireEvent.change(within(people()[0]).getByLabelText('Note for the client (optional)'), { target: { value: 'Certified copy' } });
     fireEvent.click(within(people()[0]).getByRole('radio', { name: 'Both applicants' })); fireEvent.click(within(people()[0]).getByTestId('add-custom')); expect(extras()).toEqual([1, 1]);
+    expect(within(people()[0]).getByText('Ticked on this list for Frankie Review (Sample) and Gia Review (Sample) — not saved yet.')).toBeTruthy();
     fireEvent.click(within(dialog).getByTestId('confirm-request')); await waitFor(() => expect(screen.getByTestId('request-panel')).toHaveAttribute('data-requested', 'true'));
     fireEvent.click(within(dialog).getAllByRole('button', { name: 'Close' })[0]); await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     fireEvent.click(screen.getByTestId('request-documents')); dialog = await screen.findByRole('dialog'); expect(extras()).toEqual([1, 1]); expect(within(people()[1]).getByTestId('request-note').textContent).toBe('Note: Certified copy');
@@ -56,6 +57,10 @@ describe('shared Documents review manual checklist', () => {
   it('cancel never writes or sends', async () => {
     mocks.find = sampleFactFinds()[5]; show(false);
     const dialog = await selectExtra(); fireEvent.click(within(dialog).getByRole('button', { name: /^Cancel$/ }));
+    // Closing with unsaved changes asks first, and going back keeps them.
+    expect((await screen.findByTestId('unsaved-request')).textContent).toContain('have not been saved'); fireEvent.click(screen.getByRole('button', { name: 'Go back' }));
+    await waitFor(() => expect(screen.queryByTestId('unsaved-request')).toBeNull()); expect(within(screen.getByTestId('request-dialog')).getByRole('checkbox', { name: /TEST gift letter/ })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Cancel$/ })); fireEvent.click(await screen.findByTestId('discard-request'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull()); expect(mocks.rpc).not.toHaveBeenCalled(); expect(mocks.invoke).not.toHaveBeenCalled();
   });
   it('a failed checklist read cannot look empty or expose request actions', async () => {

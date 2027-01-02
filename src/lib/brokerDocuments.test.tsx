@@ -65,7 +65,7 @@ describe('broker view of the client’s document page', () => {
     expect(row('medicare').getByText('Checked OK')).toBeTruthy(); expect(screen.getByTestId('documents-count').textContent).toContain('2 of 4 uploaded, 1 checked');
     fireEvent.click(row('payslip_recent').getByRole('button', { name: 'Decline' }));
     fireEvent.change(screen.getByLabelText('Reason the client will see'), { target: { value: 'Page 2 is missing' } }); fireEvent.click(screen.getByRole('button', { name: 'Decline document' }));
-    expect(row('payslip_recent').getByText('Needs re-upload')).toBeTruthy(); expect(row('payslip_recent').getByText('Sent back to the client: Page 2 is missing')).toBeTruthy(); expect(row('payslip_recent').getByText(/payslip_recent\.pdf/)).toBeTruthy();
+    expect(row('payslip_recent').getByText('Needs re-upload')).toBeTruthy(); expect(row('payslip_recent').getByText('Declined: Page 2 is missing')).toBeTruthy(); expect(row('payslip_recent').getByText(/payslip_recent\.pdf/)).toBeTruthy();
     expect(screen.getByTestId('documents-count').textContent).toBe('Documents 25% uploaded · 1 of 4 uploaded, 1 checked');
     const before = now; fireEvent.click(row('medicare').getByRole('button', { name: 'Remove' }));
     expect(screen.getByTestId('remove-dialog').textContent).toContain('Remove “Medicare card” for Frankie Review (Sample)?');

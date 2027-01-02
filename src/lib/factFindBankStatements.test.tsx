@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { FactFindRow } from './factFindBroker';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render as baseRender, screen, within } from '@testing-library/react';
 import { BANKSTATEMENTS_BUTTON, isBankStatementRequest, requestOnChecklist, requestUntouched, bankStatementsHref, documentChecklist, documentProgress, isBankStatementItem, itemState, type DocItem } from '../../supabase/functions/_shared/factFindDocuments';
@@ -82,7 +83,7 @@ const applicant = (requests: FactFindApplicantRow['document_requests'] = []): Fa
 const received = { id: 'r1', name: 'Everyday account statements — last 3 months', fact_find_item: 'bank_statements', status: 'uploaded', file_name: 'Received via BankStatements', uploaded_at: '2026-12-11T01:00:00Z', document_request_files: [] };
 describe('requested-documents checklist (Fact Finds page and deal Documents tab share it)', () => {
   it('lists the whole checklist ID first with a state per item, the count and the BankStatements chip on bank items only', () => {
-    render(<BrokerDocuments applicant={applicant([{ fact_find_item: 'medicare', status: 'approved', document_request_files: [{ id: 'f', file_name: 'm.jpg', uploaded_at: '2026-12-10T03:00:00Z' }] }])} find={{ doc_purpose: 'refinancing' }} />);
+    render(<BrokerDocuments applicant={applicant([{ fact_find_item: 'medicare', status: 'approved', document_request_files: [{ id: 'f', file_name: 'm.jpg', uploaded_at: '2026-12-10T03:00:00Z' }] }])} find={{ doc_purpose: 'refinancing' } as FactFindRow} />);
     const groups = within(screen.getByTestId('document-checklist')).getAllByRole('heading', { level: 3 }).map(h => h.textContent);
     expect(groups[0]).toBe('Identity'); expect(groups).toContain('Bank Statements');
     expect(screen.getByTestId('documents-count').textContent).toBe(`Documents ${Math.round(100 / list.filter(i => !i.optional).length)}% uploaded · 1 of ${list.filter(i => !i.optional).length} uploaded, 1 checked`);
@@ -94,7 +95,7 @@ describe('requested-documents checklist (Fact Finds page and deal Documents tab 
   });
   it('lets the broker mark statements received, writing to the same record the other view reads', async () => {
     let reloaded = 0; calls.length = 0;
-    render(<BrokerDocuments applicant={applicant()} find={{ doc_purpose: 'refinancing' }} onChanged={() => { reloaded++; }} />);
+    render(<BrokerDocuments applicant={applicant()} find={{ doc_purpose: 'refinancing' } as FactFindRow} onChanged={() => { reloaded++; }} />);
     const row = screen.getByTestId('broker-doc-bank_statements');
     expect(within(row).getByTestId('doc-state')).toHaveAttribute('data-state', 'requested');
     expect(within(screen.getByTestId('broker-doc-payslip_recent')).queryByRole('button', { name: 'Mark received' })).toBeNull();
@@ -105,7 +106,7 @@ describe('requested-documents checklist (Fact Finds page and deal Documents tab 
   it('shows a received mark as Received with Checked OK and Undo, and in the audit trail', () => {
     const person = applicant([received]);
     expect(applicantDocuments(person, 'refinancing')!.lines.find(l => l.item.key === 'bank_statements')).toMatchObject({ state: 'received', external: true });
-    render(<BrokerDocuments applicant={person} find={{ doc_purpose: 'refinancing' }} />);
+    render(<BrokerDocuments applicant={person} find={{ doc_purpose: 'refinancing' } as FactFindRow} />);
     const row = screen.getByTestId('broker-doc-bank_statements');
     expect(within(row).getByTestId('doc-state')).toHaveAttribute('data-state', 'received');
     expect(within(row).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
@@ -214,18 +215,19 @@ const savingsFile = { id: 'r2', name: 'Savings account statements — last 3 mon
 describe('flagging a checklist item', () => {
   it('asks for the reason in the app’s own dialog and sends nothing until the broker confirms', async () => {
     const ask = vi.spyOn(window, 'prompt'); let reloaded = 0; calls.length = 0;
-    render(<BrokerDocuments applicant={applicant([savingsFile])} find={{ doc_purpose: 'refinancing' }} onChanged={() => { reloaded++; }} />);
+    render(<BrokerDocuments applicant={applicant([savingsFile])} find={{ doc_purpose: 'refinancing' } as FactFindRow} onChanged={() => { reloaded++; }} />);
     fireEvent.click(within(screen.getByTestId('broker-doc-bank_savings')).getByRole('button', { name: 'Decline' }));
     expect(ask).not.toHaveBeenCalled(); expect(calls).toEqual([]);
     const dialog = await screen.findByTestId('decline-dialog');
     fireEvent.change(within(dialog).getByLabelText('Reason the client will see'), { target: { value: ' Please re-send — pages missing ' } });
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /re-upload/ })); // decline only: asking again is covered in applicantUpdates.test.tsx
     fireEvent.click(within(dialog).getByRole('button', { name: 'Decline document' }));
     await vi.waitFor(() => expect(reloaded).toBe(1));
     expect(calls).toEqual([{ action: 'doc_review', applicant_id: 'a1', item: 'bank_savings', state: 'flagged', reason: 'Please re-send — pages missing' }]);
   });
   it('needs a reason, and cancelling sends nothing', async () => {
     calls.length = 0;
-    render(<BrokerDocuments applicant={applicant([savingsFile])} find={{ doc_purpose: 'refinancing' }} />);
+    render(<BrokerDocuments applicant={applicant([savingsFile])} find={{ doc_purpose: 'refinancing' } as FactFindRow} />);
     const flag = () => fireEvent.click(within(screen.getByTestId('broker-doc-bank_savings')).getByRole('button', { name: 'Decline' }));
     flag(); fireEvent.click(within(await screen.findByTestId('decline-dialog')).getByRole('button', { name: 'Cancel' }));
     await vi.waitFor(() => expect(screen.queryByTestId('decline-dialog')).toBeNull()); expect(calls).toEqual([]);
@@ -237,10 +239,10 @@ describe('flagging a checklist item', () => {
     const person = applicant([{ ...savingsFile, status: 'rejected', rejection_reason: 'Pages missing', reviewed_at: '2026-12-11T02:00:00Z' }]);
     const after = applicantDocuments(person, 'refinancing')!;
     expect(after.complete).toBe(before.complete - 1); expect(after.waiting.map(l => l.item.key)).toContain('bank_savings');
-    render(<BrokerDocuments applicant={person} find={{ doc_purpose: 'refinancing' }} />);
+    render(<BrokerDocuments applicant={person} find={{ doc_purpose: 'refinancing' } as FactFindRow} />);
     const row = screen.getByTestId('broker-doc-bank_savings');
     expect(within(row).getByTestId('doc-state')).toHaveAttribute('data-state', 'flagged');
-    expect(within(row).getByText('Sent back to the client: Pages missing')).toBeInTheDocument();
+    expect(within(row).getByText('Declined: Pages missing')).toBeInTheDocument();
     expect(within(row).getByRole('button', { name: /Undo/ })).toBeInTheDocument();
     expect(auditTrail({ id: 'f', deal_id: 'd', status: '', progress_pct: 0, doc_purpose: 'refinancing', fact_find_applicants: [person] }).map(e => e.text)).toContain('Flagged: Savings account statements — last 3 months — Pages missing');
   });

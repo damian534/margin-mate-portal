@@ -8,11 +8,11 @@ import { factFindRecipients, sameAddress, sharesAddress, validAddress, type Deal
 export const CHASE_DAYS = [2, 4, 7, 11, 16, 22, 30] as const;
 /** Requests emailed before this went live are never chased, so nobody is surprised by a reminder for an old request. */
 export const CHASE_FROM = '2026-12-21T02:30:00.000Z';
-export const CHASE_SELECT = 'id,deal_id,doc_purpose,email_history,fact_find_applicants(id,name,email,source_applicant_id,display_order,signed_at,doc_id_type,doc_mode,doc_request,doc_waived,answers,document_requests(fact_find_item,status,rejection_reason,file_name,document_request_files(id)))';
+export const CHASE_SELECT = 'id,deal_id,doc_purpose,email_history,fact_find_applicants(id,name,email,source_applicant_id,display_order,signed_at,doc_id_type,doc_mode,doc_request,doc_waived,answers,fact_find_links(id),document_requests(fact_find_item,status,rejection_reason,file_name,document_request_files(id)))';
 
 type Row = { fact_find_item?: string | null; status?: string | null; rejection_reason?: string | null; file_name?: string | null; document_request_files?: { id: string }[] | null };
-export type ChasePerson = { id: string; name: string; email?: string | null; source_applicant_id?: string | null; display_order: number; signed_at?: string | null; doc_id_type?: string | null; doc_mode?: string | null; doc_request?: DocRequest | null; doc_waived?: Record<string, unknown> | null; answers?: unknown; document_requests?: Row[] | null };
-export type ChaseFind = { doc_purpose?: string | null; email_history?: { at?: string; kind?: string; to?: string }[] | null; fact_find_applicants?: ChasePerson[] | null };
+export type ChasePerson = { id: string; name: string; email?: string | null; source_applicant_id?: string | null; display_order: number; signed_at?: string | null; doc_id_type?: string | null; doc_mode?: string | null; doc_request?: DocRequest | null; doc_waived?: Record<string, unknown> | null; answers?: unknown; fact_find_links?: { id: string }[] | null; document_requests?: Row[] | null };
+export type ChaseFind = { doc_purpose?: string | null; email_history?: { at?: string; kind?: string; to?: string; link_id?: string | null }[] | null; fact_find_applicants?: ChasePerson[] | null };
 export type ChasePlan = { start: string; dayOffset: number; people: { applicantId: string; name: string; primary: boolean; names: string[] }[] };
 
 const uploadsOf = (person: ChasePerson): DocUpload[] => (person.document_requests ?? []).map(row => ({ item: row.fact_find_item ?? null, status: row.status ?? '', rejection_reason: row.rejection_reason, external: row.file_name === BANKSTATEMENTS_RECEIVED, files: row.document_request_files ?? [] })) as DocUpload[];

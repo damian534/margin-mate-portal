@@ -10,7 +10,7 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.1"
+    PostgrestVersion: "16.7"
   }
   public: {
     Tables: {
@@ -1828,6 +1828,7 @@ export type Database = {
           doc_id_type: string | null
           doc_mode: string | null
           doc_request: Json | null
+          doc_updates: NonNullable<Json>
           doc_waived: NonNullable<Json>
           email: string
           entered_by_applicant_id: string | null
@@ -1858,6 +1859,7 @@ export type Database = {
           doc_id_type?: string | null
           doc_mode?: string | null
           doc_request?: Json | null
+          doc_updates?: NonNullable<Json>
           doc_waived?: NonNullable<Json>
           email?: string
           entered_by_applicant_id?: string | null
@@ -1887,6 +1889,7 @@ export type Database = {
           doc_id_type?: string | null
           doc_mode?: string | null
           doc_request?: Json | null
+          doc_updates?: NonNullable<Json>
           doc_waived?: NonNullable<Json>
           email?: string
           entered_by_applicant_id?: string | null
@@ -5051,6 +5054,10 @@ export type Database = {
         Args: { _lead_id: string; _workflow_id: string }
         Returns: Json
       }
+      fact_find_ask_reupload: {
+        Args: { _applicant_id: string; _item: string; _on: boolean }
+        Returns: undefined
+      }
       fact_find_assistant_create: {
         Args: {
           _check_only: boolean
@@ -5154,6 +5161,10 @@ export type Database = {
           _user_agent: string
         }
         Returns: boolean
+      }
+      fact_find_updates_sent: {
+        Args: { _applicant_id: string; _entries: Json }
+        Returns: undefined
       }
       get_director_company_id: { Args: { _user_id: string }; Returns: string }
       get_invite_preview: {

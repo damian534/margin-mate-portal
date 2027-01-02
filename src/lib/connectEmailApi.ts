@@ -38,3 +38,15 @@ export async function sendJointRequest(to: ConnectEmailTarget, email: { subject:
   const data = await call({ action: 'send', ...target(to), kind: 'document_request', subject: email.subject, attempt_id: email.attemptId, recipients: email.messages.map(row => ({ applicant_id: row.applicantId, to: row.to, body: row.body })), not_emailing: email.notEmailing });
   return ((data.results as Record<string, unknown>[] | undefined) ?? []).map(row => ({ applicantId: String(row.applicant_id), status: row.status as EmailResult['status'], error: row.error as string | undefined, logged: row.logged as boolean | undefined }));
 }
+
+/** One applicant's update email exactly as the server would send it now. */
+export type UpdatePreview = { from: string; replyTo: string | null; to: string | null; badEmail: string | null; subject: string; body: string; /** Declined documents left out because nobody has chosen to ask for them again. */ held: string[] };
+export async function previewUpdates(factFindId: string, applicantId: string): Promise<UpdatePreview> {
+  const data = await call({ action: 'update_preview', fact_find_id: factFindId, applicant_id: applicantId });
+  return { from: String(data.from ?? ''), replyTo: (data.reply_to as string | null) ?? null, to: (data.to as string | null) ?? null, badEmail: (data.bad_email as string | null) ?? null, subject: String(data.subject ?? ''), body: String(data.body ?? ''), held: (data.held as string[] | undefined) ?? [] };
+}
+/** Sends that one email to that one applicant; refused if it is no longer what was previewed. */
+export async function sendUpdates(factFindId: string, applicantId: string, shown: { to: string; body: string }) {
+  const data = await call({ action: 'update_send', fact_find_id: factFindId, applicant_id: applicantId, to: shown.to, body: shown.body });
+  return { logged: !!data.logged };
+}

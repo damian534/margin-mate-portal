@@ -4,8 +4,9 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { loadChecklistDuplicates } from "../_shared/dealChecklist.ts";
 import { declinedDealDocumentChaseable, reminderStopped } from "./rules.ts";
 import { chaseDue, chasePlan, chaseRecipients, CHASE_SELECT } from "../_shared/factFindChase.ts";
-import { alreadyReminded, dealReminders } from "../_shared/documentRecipients.ts";
-import { chaseFile, REMINDER_SUBJECT } from "./chase.ts";
+import { emailedToday } from "../_shared/documentUpdates.ts";
+import { alreadyReminded, dealReminders, factFindRecipients } from "../_shared/documentRecipients.ts";
+import { chaseFile, notEmailedToday, REMINDER_SUBJECT } from "./chase.ts";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -126,7 +127,8 @@ async function chaseFactFindRequests(admin: any, summary: { sent: number; skippe
     const portalToken = tokenByLead.get(lead.id);
     const { data: broker } = lead.broker_id ? await admin.from("profiles").select("full_name").eq("user_id", lead.broker_id).maybeSingle() : { data: null };
     // deno-lint-ignore no-explicit-any
-    const people = chaseRecipients(find, plan, lead, (dealRead.data || []).filter((row: any) => row.lead_id === lead.id));
+    const owing = chaseRecipients(find, plan, lead, (dealRead.data || []).filter((row: any) => row.lead_id === lead.id));
+    const people = notEmailedToday(find, owing, now); summary.skipped += owing.length - people.length;
     await chaseFile({ leadId: lead.id, day: plan.dayOffset, people, past: pastRead.data || [] }, {
       now: () => now,
       // The claim comes first: if the same day is ever run twice, the second run finds this row and sends nothing.
@@ -254,6 +256,17 @@ Deno.serve(async (req) => {
       ? await admin.from("profiles").select("user_id, full_name").in("user_id", brokerIds)
       : { data: [] as any[] };
     const brokerNameById = new Map((brokerProfiles || []).map(p => [p.user_id, p.full_name || ""]));
+
+    // Anyone staff emailed about their documents today gets no reminder today, for these documents either.
+    const { data: emailed, error: emailedErr } = await admin.from("fact_finds").select("deal_id,email_history,fact_find_applicants(id,name,email,display_order,source_applicant_id,fact_find_links(id))").in("deal_id", leadIds).not("email_history", "is", null);
+    if (emailedErr) throw emailedErr;
+    for (const find of (emailed || []) as any[]) {
+      const lead = (leads || []).find(l => l.id === find.deal_id);
+      if (lead) for (const person of factFindRecipients(lead, find.fact_find_applicants || [], applicantsByLead.get(lead.id) || [])) {
+        if (!person.email || !emailedToday(find, { applicantId: person.applicantId, to: person.email }, new Date())) continue;
+        const key = `${lead.id}::${person.email.toLowerCase()}`; sentThisRun.add(key); sentThisRun.add(`${key}::${person.name.toLowerCase()}`);
+      }
+    }
 
     const today = new Date();
     today.setUTCHours(0, 0, 0, 0);

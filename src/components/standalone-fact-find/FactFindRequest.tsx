@@ -8,6 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { CUSTOM_NAME_MAX, CUSTOM_NOTE_MAX, YEAR_MAX } from '../../../supabase/functions/_shared/factFindDocuments';
 import { derivedStage, documentsRequested, findName, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
@@ -34,7 +35,7 @@ function AddDocument({ applicant, section, others, onAdd }: { applicant: FactFin
   const [open, setOpen] = useState(false); const [name, setName] = useState(''); const [note, setNote] = useState(''); const [who, setWho] = useState<'one' | 'all'>('one'); const [problem, setProblem] = useState(''); const [done, setDone] = useState('');
   const id = `add-${applicant.id}-${section.replace(/\s+/g, '-')}`; const everyone = others === 1 ? 'Both applicants' : 'All applicants';
   const close = () => { setOpen(false); setName(''); setNote(''); setWho('one'); setProblem(''); };
-  const add = () => { const result = onAdd({ name, section, note }, who === 'all'); if (result.problem) { setProblem(result.problem); return; } setDone(others ? `Added for ${(result.added ?? []).join(' and ')}.` : ''); close(); };
+  const add = () => { const result = onAdd({ name, section, note }, who === 'all'); if (result.problem) { setProblem(result.problem); return; } setDone(`Ticked on this list for ${(result.added ?? []).join(' and ')} — not saved yet.`); close(); };
   const enter = (event: KeyboardEvent) => { if (event.key === 'Enter') { event.preventDefault(); add(); } };
   if (!open) return <div className="flex flex-wrap items-center gap-2 pt-1"><Button type="button" variant="ghost" className="h-11 sm:h-8 gap-1.5 px-2 text-xs text-primary hover:text-primary" aria-label={`Add a document under ${section} for ${applicant.name}`} data-testid="add-document" onClick={() => { setDone(''); setOpen(true); }}><Plus className="w-3.5 h-3.5" />Add a document</Button>{done && <span role="status" className="text-xs text-muted-foreground">{done}</span>}</div>;
   return <div role="group" aria-label={`Add a document under ${section} for ${applicant.name}`} className="mt-2 space-y-3 rounded-lg border border-border bg-muted/40 p-3" data-testid="add-document-form">
@@ -95,12 +96,17 @@ export function RequestPanel({ find, onConfirm, onEmail, composer, disabled, ope
   // 'pending' reviews the selection still open in the pop-up (saved only at Confirm send); 'saved' emails the request already saved.
   const [emailing, setEmailing] = useState<null | 'pending' | 'saved'>(null); const [problem, setProblem] = useState('');
   const complete = factFindComplete(find); const emailed = requestEmailed(find); const mail = requestEmail(find, emailing === 'pending' ? selections : undefined);
+  const [leaving, setLeaving] = useState(false);
   const sendSaved = composer ? () => setEmailing('saved') : onEmail;
   const people = requestable(find); const requested = documentsRequested(find); const all = [...find.fact_find_applicants].sort((a, b) => a.display_order - b.display_order);
   useEffect(() => { setMessage(''); }, [find.id]);
   useEffect(() => { if (openSignal && people.length) start(proposal); }, [openSignal]); // eslint-disable-line react-hooks/exhaustive-deps
   const start = (draft?: ProposedDocuments[] | null) => { setSelections(Object.fromEntries(people.map(applicant => [applicant.id, draft ? selectionFrom(applicant, find.doc_purpose, draft) : startingSelection(applicant, find.doc_purpose)]))); setDone(null); setProblem(''); setOpen(true); };
-  const reviewAndSend = () => { if (!total) { setProblem('Tick at least one document first — there is nothing to send yet.'); return; } setProblem(''); setOpen(false); setEmailing('pending'); };
+  // Ticks, years and added documents live only in this window until they are saved, so closing with changes asks first.
+  const picked = (of: (applicant: FactFindApplicantRow) => Selection) => JSON.stringify(people.map(applicant => { const { items, custom, years } = normalise(applicant, of(applicant), find.doc_purpose); return [items, custom, items.map(key => years?.[key] ?? '')]; }));
+  const unsaved = open && !done && picked(applicant => selections[applicant.id] ?? { items: [], custom: [] }) !== picked(applicant => startingSelection(applicant, find.doc_purpose));
+  const leave = () => { if (busy) return; if (unsaved) setLeaving(true); else setOpen(false); };
+  const reviewAndSend = () => { if (!total) { setProblem('Tick at least one document first — there is nothing to send yet.'); return; } if (!requestEmail(find, selections).documents.length) { setProblem('Everything ticked has already been received, so there is nothing to ask for by email. You can still save the list.'); return; } setProblem(''); setOpen(false); setEmailing('pending'); };
   const addExtra = (applicant: FactFindApplicantRow, entry: { name: string; section: string; note: string }, everyone: boolean) => {
     const result = addExtraDocument(everyone ? people : [applicant], selections, entry, find.doc_purpose);
     if ('selections' in result) setSelections(result.selections);
@@ -122,11 +128,11 @@ export function RequestPanel({ find, onConfirm, onEmail, composer, disabled, ope
     <div className="flex flex-wrap gap-2">
       <Button className="h-11 sm:h-10 gap-2" disabled={disabled || !people.length} data-testid="request-documents" onClick={() => start()}><ClipboardList className="w-4 h-4" />{requested ? 'Change document request' : 'Request documents'}</Button>
       {requested && <Button variant="outline" className="h-11 sm:h-10 gap-2" data-testid="copy-request-message" onClick={() => { const text = requestMessage(find); setMessage(text); void copy(text, 'Client message copied'); }}><Copy className="w-4 h-4" />Copy client message</Button>}
-      {requested && sendSaved && <Button variant="outline" className="h-11 sm:h-10 gap-2" data-testid="email-request" onClick={sendSaved}><Mail className="w-4 h-4" />Send email to client</Button>}
+      {requested && sendSaved && <Button variant="outline" className="h-11 sm:h-10 gap-2" data-testid="email-request" disabled={!requestEmail(find).documents.length} title={requestEmail(find).documents.length ? undefined : 'Everything requested has been received'} onClick={sendSaved}><Mail className="w-4 h-4" />Send email to client</Button>}
     </div>
     {message && !open && <textarea readOnly aria-label="Client message to copy" data-testid="request-message" rows={Math.min(12, message.split('\n').length + 1)} className="w-full rounded-md border border-input px-3 py-2 text-sm" value={message} onFocus={event => event.target.select()} />}
     <p className="text-xs text-muted-foreground">Staff choose every document by hand. Saving a selection never emails the client: an email goes only after you review it and press Confirm send. Once the fact find is completed, a request moves it to Documents requested and the deal to Pending Documents (forwards only); before that, nothing moves. Items the client has already sent are always kept.</p>
-    <Dialog open={open} onOpenChange={next => { if (!busy) setOpen(next); }}>
+    <Dialog open={open} onOpenChange={next => { if (next) setOpen(true); else leave(); }}>
       <DialogContent className="ff-paper sm:max-w-2xl max-h-[92dvh] overflow-y-auto p-4 sm:p-6" data-testid="request-dialog">
         {done ? <>
           <DialogHeader><DialogTitle>{done.changed ? (done.first ? 'Documents requested' : 'Request updated') : 'Nothing changed'}</DialogTitle>
@@ -139,12 +145,16 @@ export function RequestPanel({ find, onConfirm, onEmail, composer, disabled, ope
           <div className="space-y-8">{people.map(applicant => <ApplicantPicker key={applicant.id} applicant={applicant} purpose={find.doc_purpose} showName={all.length > 1} others={people.length - 1} onAdd={(entry, everyone) => addExtra(applicant, entry, everyone)} selection={selections[applicant.id] ?? { items: [], custom: [], years: {} }} onChange={next => setSelections(current => ({ ...current, [applicant.id]: next }))} />)}</div>
           {problem && <p role="alert" className="text-sm font-medium text-destructive" data-testid="request-problem">{problem}</p>}
           <DialogFooter className="gap-2 sm:items-center"><span className="text-xs text-muted-foreground sm:mr-auto" data-testid="request-total"><FileText className="inline w-3.5 h-3.5 mr-1" aria-hidden />{total} document{total === 1 ? '' : 's'} in this request</span>
-            <Button variant="ghost" className="h-11 sm:h-10" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
+            <Button variant="ghost" className="h-11 sm:h-10" disabled={busy} onClick={leave}>Cancel</Button>
             <Button variant={composer ? 'outline' : 'default'} className="h-11 sm:h-10 gap-2" disabled={busy || !people.length} data-testid="confirm-request" onClick={() => void confirm()}>{busy && <Loader2 className="w-4 h-4 animate-spin" />}{composer ? 'Save only — no email' : requested ? 'Update request' : 'Request documents'}</Button>
             {composer && <Button className="h-11 sm:h-10 gap-2" disabled={busy || !people.length} data-testid="review-request" onClick={reviewAndSend}><Send className="w-4 h-4" />Review and send</Button>}</DialogFooter>
         </>}
       </DialogContent>
     </Dialog>
+    <AlertDialog open={leaving} onOpenChange={setLeaving}><AlertDialogContent data-testid="unsaved-request">
+      <AlertDialogHeader><AlertDialogTitle>Close without saving?</AlertDialogTitle><AlertDialogDescription>Your changes to this document list have not been saved. To keep them, go back and press {composer ? '“Save only — no email” or “Review and send”' : 'the save button'}.</AlertDialogDescription></AlertDialogHeader>
+      <AlertDialogFooter><AlertDialogCancel>Go back</AlertDialogCancel><AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" data-testid="discard-request" onClick={() => setOpen(false)}>Close without saving</AlertDialogAction></AlertDialogFooter>
+    </AlertDialogContent></AlertDialog>
     {/* The same preview and Confirm send as every client email. Closing it without sending returns to the selection, unchanged and unsaved. */}
     {composer && <ConnectEmailComposer open={!!emailing} kind="document_request" clientName={findName(find)} target={composer.target} sample={composer.sample} items={mail.items} documents={mail.documents}
       note={[mail.note, emailing === 'pending' ? 'Nothing is saved or sent until you press Confirm send. Close this window to go back to the selection.' : ''].filter(Boolean).join(' ')}
