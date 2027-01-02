@@ -5,6 +5,7 @@ const EMAIL = /^[^\s@,;<>()"']+@[^\s@,;<>()"']+\.[A-Za-z]{2,}$/;
 export const validAddress = (value?: string | null): string | null => { const email = (value ?? '').trim(); return email.length <= 254 && EMAIL.test(email) ? email : null; };
 const key = (value?: string | null) => (value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 export const sameAddress = (a?: string | null, b?: string | null) => !!key(a) && key(a) === key(b);
+export const sameName = sameAddress;
 export const firstNameOf = (name?: string | null) => (name ?? '').trim().split(/\s+/)[0] || 'there';
 
 export type DealPerson = { id: string; name: string; email?: string | null; display_order?: number | null };

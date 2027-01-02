@@ -5,13 +5,13 @@ import { loadChecklistDuplicates } from "../_shared/dealChecklist.ts";
 import { declinedDealDocumentChaseable, reminderStopped } from "./rules.ts";
 import { chaseDue, chasePlan, chaseRecipients, CHASE_SELECT } from "../_shared/factFindChase.ts";
 import { emailedToday } from "../_shared/documentUpdates.ts";
-import { alreadyReminded, dealReminders, factFindRecipients } from "../_shared/documentRecipients.ts";
+import { alreadyReminded, dealDocumentsFor, dealReminders, factFindRecipients } from "../_shared/documentRecipients.ts";
 import { personalUpload } from "../_shared/personalLink.ts";
 import { personDealDocuments } from "../_shared/personDocuments.ts";
 import { MIR_REMINDER_DAYS } from "../_shared/mirDue.ts";
 import { renderEmailHtml, renderEmailText } from "../_shared/connectEmail.ts";
 import { applicantPortalUrl } from "../_shared/dealDocumentEmail.ts";
-import { remindMirDue, type MirFile } from "./mir.ts";
+import { lenderRemindedToday, lenderSendsToday, NO_ANSWER, remindMirDue, type MirFile, type ReminderSend } from "./mir.ts";
 import { chaseFile, notEmailedToday, REMINDER_SUBJECT } from "./chase.ts";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
@@ -120,7 +120,7 @@ const stopUrl = (token: string) => `${SUPABASE_URL}/functions/v1/unsubscribe-doc
 
 /** Lender requests with a due date in two days or today. Nothing is sent for one without a date. */
 // deno-lint-ignore no-explicit-any
-async function remindLenderDueDates(admin: any, summary: { sent: number; skipped: number; errors: number }, sentThisRun: Set<string>) {
+async function remindLenderDueDates(admin: any, summary: { sent: number; skipped: number; errors: number }) {
   const now = new Date(); const day = (offset: number) => new Date(now.getTime() + offset * 86_400_000).toISOString().slice(0, 10);
   // A day either side of the calendar in Melbourne; the shared rule picks the exact day.
   const { data: requests, error } = await admin.from("mir_requests").select("id, lead_id, lender, due_date, requested_at").gte("due_date", day(-1)).lte("due_date", day(Math.max(...MIR_REMINDER_DAYS) + 1)).order("due_date").order("id").limit(1000);
@@ -148,11 +148,19 @@ async function remindLenderDueDates(admin: any, summary: { sent: number; skipped
       const html = `${renderEmailHtml(email.body, "document_request", email.url)}<p style="font-family:Arial,sans-serif;font-size:12px;color:#999"><a href="${stop}" style="color:#999">Stop these reminders</a></p>`;
       const res = await fetch("https://api.resend.com/emails", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${RESEND_API_KEY}`, "Idempotency-Key": email.key }, body: JSON.stringify({ from: "Margin Finance <notifications@margin.com.au>", to: [email.to], subject: email.subject, html, text: `${renderEmailText(email.body, "document_request", email.url)}\n\nStop these reminders: ${stop}` }) }).catch(() => null);
       const data = res ? await res.json().catch(() => ({})) : {};
-      return res?.ok ? { ok: true, id: data?.id || null } : { ok: false, detail: res ? JSON.stringify(data) : "No answer from the email service" };
+      return res?.ok ? { ok: true, id: data?.id || null } : { ok: false, detail: res ? JSON.stringify(data) : NO_ANSWER };
     },
     async finish(id, result) { await admin.from("document_reminder_sends").update(result.error ? { error: result.error.slice(0, 500) } : { resend_id: result.resendId ?? null }).eq("id", id); },
     async note(leadId, content) { await admin.from("notes").insert({ lead_id: leadId, author_id: null, content }); },
-  }, summary, (leadId, email, name) => { const run = `${leadId}::${email.toLowerCase()}`; sentThisRun.add(run); sentThisRun.add(`${run}::${name.trim().toLowerCase()}`); });
+  }, summary);
+}
+/** Today's lender reminders, from the record rather than this run's memory, so a second run the same day knows of them too. */
+// deno-lint-ignore no-explicit-any
+async function loadLenderSends(admin: any): Promise<ReminderSend[]> {
+  const now = new Date();
+  const { data, error } = await admin.from("document_reminder_sends").select("lead_id, recipient_email, recipient_name, sent_at, error").not("mir_due_date", "is", null).gte("sent_at", new Date(now.getTime() - 86_400_000 * 1.5).toISOString()).order("sent_at", { ascending: false }).order("id").limit(1000);
+  if (error) throw error;
+  return lenderSendsToday(data || [], now);
 }
 
 /**
@@ -161,7 +169,7 @@ async function remindLenderDueDates(admin: any, summary: { sent: number; skipped
  * their own email, with their own greeting, documents and link, once on each scheduled day.
  */
 // deno-lint-ignore no-explicit-any
-async function chaseFactFindRequests(admin: any, summary: { sent: number; skipped: number; errors: number }, sentThisRun: Set<string>) {
+async function chaseFactFindRequests(admin: any, summary: { sent: number; skipped: number; errors: number }, sentThisRun: Set<string>, lenderToday: ReminderSend[]) {
   const { data: finds, error } = await admin.from("fact_finds").select(CHASE_SELECT).not("email_history", "is", null).limit(1000);
   if (error) throw error;
   const now = new Date();
@@ -201,7 +209,13 @@ async function chaseFactFindRequests(admin: any, summary: { sent: number; skippe
       // deno-lint-ignore no-explicit-any
       person.names = [...new Set([...person.names, ...mine.map((row: any) => String(row.name))])];
     }
-    const people = notEmailedToday(find, owing, now); summary.skipped += owing.length - people.length;
+    const people = notEmailedToday(find, owing, now).filter(person => {
+      // deno-lint-ignore no-explicit-any
+      const row = find.fact_find_applicants.find((one: any) => one.id === person.applicantId); const saved = dealDocumentsFor(row, applicants, []).dealApplicantId;
+      // deno-lint-ignore no-explicit-any
+      const names = [person.name, applicants.find((one: any) => one.id === saved)?.name, row.display_order === 0 ? `${lead.first_name ?? ""} ${lead.last_name ?? ""}` : null];
+      return !lenderRemindedToday(lenderToday, lead, applicants, { email: person.to, names, shared: person.shared });
+    }); summary.skipped += owing.length - people.length;
     await chaseFile({ leadId: lead.id, day: plan.dayOffset, people, past: pastRead.data || [] }, {
       now: () => now,
       // The claim comes first: if the same day is ever run twice, the second run finds this row and sends nothing.
@@ -247,12 +261,16 @@ Deno.serve(async (req) => {
   const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
   const summary = { scanned: 0, sent: 0, skipped: 0, errors: 0 as number, details: [] as any[] };
 
-  // Lender due dates come first; anyone reminded of one today is not also sent the deal's general reminder below.
   const sentThisRun = new Set<string>();
-  try { await remindLenderDueDates(admin, summary, sentThisRun); } catch (e) { summary.errors++; console.error("lender due-date reminders failed", e); }
+  // Lender due dates come first; anyone reminded of one today gets neither normal document reminder below.
+  try { await remindLenderDueDates(admin, summary); } catch (e) { summary.errors++; console.error("lender due-date reminders failed", e); }
+
+  // Without knowing who they reached, no normal reminder is sent: nobody may get both on one day.
+  let lenderToday: ReminderSend[];
+  try { lenderToday = await loadLenderSends(admin); } catch (e) { console.error("today's lender reminders could not be read", e); return new Response(JSON.stringify({ error: "Could not read today's lender reminders", ...summary, errors: summary.errors + 1 }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }); }
 
   // Fact-find document requests that were emailed to the client are chased first; a failure here never stops the pass below.
-  try { await chaseFactFindRequests(admin, summary, sentThisRun); } catch (e) { summary.errors++; console.error("fact-find document chase failed", e); }
+  try { await chaseFactFindRequests(admin, summary, sentThisRun, lenderToday); } catch (e) { summary.errors++; console.error("fact-find document chase failed", e); }
 
   try {
     // Pull all pending document requests grouped by lead
@@ -370,6 +388,7 @@ Deno.serve(async (req) => {
       // Each applicant gets only their own outstanding documents; unassigned ones are the main applicant's.
       for (const person of dealReminders(lead, applicantsByLead.get(lead.id) || [], meta.docs)) {
         const rcpt = { ...person, name: cleanText(person.name, "there") || "there" };
+        if (lenderRemindedToday(lenderToday, lead, applicantsByLead.get(lead.id) || [], { email: person.email, names: [person.name], shared: person.shared })) { summary.skipped++; continue; }
         const run = `${lead.id}::${rcpt.email.toLowerCase()}`;
         if (alreadyReminded(pastSends || [], lead.id, dayOffset, rcpt.email, rcpt.name, rcpt.shared) || sentThisRun.has(rcpt.shared ? `${run}::${person.name.toLowerCase()}` : run)) { summary.skipped++; continue; }
 
