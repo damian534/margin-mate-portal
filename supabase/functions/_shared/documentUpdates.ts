@@ -13,8 +13,10 @@ export type UpdateLine = { /** Checklist item. */ key: string; name: string; /**
 export type DocumentUpdates = { /** Every bullet, in checklist order. */ lines: UpdateLine[]; /** Declined, but nobody has chosen to ask for it again yet. */ held: { key: string; name: string; reason: string }[]; declined: number; added: number; entries: UpdateEntries };
 
 export const PHOTO_ID_LABEL = 'Photo ID — driver licence (front and back) or passport';
+/** How a document that was sent back reads in an email. */
+export const sentBackLabel = (name: string, reason?: string | null) => `${plainLine(name)} — needs re-upload${plainLine(reason) ? `: ${plainLine(reason)}` : ''}`;
 /** One line, and never a placeholder the email would fill in. */
-const plain = (text?: string | null) => (text ?? '').replace(/\{\{|\}\}/g, '').replace(/\s+/g, ' ').trim();
+export const plainLine = (text?: string | null) => (text ?? '').replace(/\{\{|\}\}/g, '').replace(/\s+/g, ' ').trim();
 /** How an extra document reads in an email: its section, unless that is Additional, and its note. */
 export const extraLabel = (doc: { name: string; section: string; note?: string | null }) => `${doc.name}${doc.section === 'Additional' ? '' : ` (${doc.section})`}${doc.note ? ` — ${doc.note}` : ''}`;
 
@@ -26,7 +28,7 @@ export const isAsked = (entry?: UpdateEntry | null) => !!entry && !entry.sent_at
  */
 export function documentUpdates(person: UpdatePerson, purpose?: string | null, askDeclined = false): DocumentUpdates {
   const entries = { ...(person.doc_updates && typeof person.doc_updates === 'object' ? person.doc_updates : {}) } as UpdateEntries;
-  // Previewing “Re-request all declined”: reads as it will once every declined document has been asked for again. Saves nothing.
+  // Previewing a selection: reads as it will once every rejected document has been asked for again. Saves nothing.
   if (askDeclined) for (const row of person.document_requests ?? []) if (row.fact_find_item && row.status === 'rejected' && !row.removed_at && !isAsked(entries[row.fact_find_item])) entries[row.fact_find_item] = { at: new Date().toISOString(), reupload: true };
   const uploads = (person.document_requests ?? []).filter(row => !row.removed_at).map(row => ({ item: row.fact_find_item ?? null, status: row.status, rejection_reason: row.rejection_reason, external: row.file_name === BANKSTATEMENTS_RECEIVED, files: row.document_request_files ?? [] })) as DocUpload[];
   const waived = (person.doc_waived ?? {}) as Record<string, unknown>;
@@ -38,8 +40,8 @@ export function documentUpdates(person: UpdatePerson, purpose?: string | null, a
   for (const item of items) {
     const back = sentBack(item.key);
     if (back) {
-      const reason = plain(back.rejection_reason); const name = plain(item.name); const entry = entries[item.key];
-      if (entry) lines.push({ key: item.key, name, label: `${name} — needs re-upload${reason ? `: ${reason}` : ''}`, kind: 'reupload', pending: !entry.sent_at, entry: item.key });
+      const reason = plainLine(back.rejection_reason); const name = plainLine(item.name); const entry = entries[item.key];
+      if (entry) lines.push({ key: item.key, name, label: sentBackLabel(name, reason), kind: 'reupload', pending: !entry.sent_at, entry: item.key });
       else held.push({ key: item.key, name, reason });
       continue;
     }
@@ -47,16 +49,20 @@ export function documentUpdates(person: UpdatePerson, purpose?: string | null, a
     // The photo ID is asked for once, as in a first request, unless part of it is already in or was sent back.
     const whole = key === PHOTO_ID && allPhotos && !photos.some(photo => sentBack(photo.key));
     if (whole && lines.some(line => line.entry === PHOTO_ID || line.name === PHOTO_ID_LABEL)) continue;
-    const name = whole ? PHOTO_ID_LABEL : plain(item.name);
-    lines.push({ key: item.key, name, label: custom ? plain(extraLabel({ name, section: customSection(custom), note: custom.note })) : name, kind: 'outstanding', pending: !!entry && !entry.sent_at, entry: entry ? key : null });
+    const name = whole ? PHOTO_ID_LABEL : plainLine(item.name);
+    lines.push({ key: item.key, name, label: custom ? plainLine(extraLabel({ name, section: customSection(custom), note: custom.note })) : name, kind: 'outstanding', pending: !!entry && !entry.sent_at, entry: entry ? key : null });
   }
   const pending = lines.filter(line => line.pending);
   return { lines, held, entries, declined: pending.filter(line => line.kind === 'reupload').length, added: new Set(pending.filter(line => line.kind === 'outstanding').map(line => line.entry)).size };
 }
+/** Only the documents staff ticked. Null when one of them is no longer something this applicant has to send. */
+export function selectUpdates(updates: DocumentUpdates, keys: string[]): DocumentUpdates | null {
+  const lines = updates.lines.filter(line => keys.includes(line.key)); return lines.length === new Set(keys).size ? { ...updates, lines } : null;
+}
 export const hasUpdates = (updates: Pick<DocumentUpdates, 'declined' | 'added'>) => updates.declined + updates.added > 0;
-/** "2 declined, 1 new document — not sent yet". Empty when there is nothing to tell them. */
+/** "2 rejected, 1 new document — not sent yet". Empty when there is nothing to tell them. */
 export function updatesSummary({ declined, added }: Pick<DocumentUpdates, 'declined' | 'added'>) {
-  const parts = [declined ? `${declined} declined` : '', added ? `${added} new document${added === 1 ? '' : 's'}` : ''].filter(Boolean);
+  const parts = [declined ? `${declined} rejected` : '', added ? `${added} new document${added === 1 ? '' : 's'}` : ''].filter(Boolean);
   return parts.length ? `${parts.join(', ')} — not sent yet` : '';
 }
 /** The saved entries an email carried: those whose document is named in it. Anything added meanwhile stays pending. */

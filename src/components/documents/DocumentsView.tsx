@@ -1,45 +1,46 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ClipboardList, Download, RotateCcw, Send } from 'lucide-react';
+import { ClipboardList, Download, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { SplitProgress } from '@/components/DealProgress';
-import { BrokerDocuments } from '@/components/standalone-fact-find/BrokerDocuments';
+import { BrokerDocuments, type DealSections } from '@/components/standalone-fact-find/BrokerDocuments';
 import type { Sample } from '@/components/standalone-fact-find/ApplicantUpdates';
 import { applicantStatuses, type DocumentsMeasure } from '@/lib/dealProgress';
-import { portalGroups, type BrokerStatus } from '@/lib/brokerDocuments';
-import { SHARED, checkedProgress, declinedByPerson, declinedOptional, documentOwner, documentPeople, type DealPersonRow, type DocumentPerson } from '@/lib/documentPeople';
+import { DOCUMENT_SECTIONS, portalGroups, sectionOf, statusFromRequest, type BrokerStatus } from '@/lib/brokerDocuments';
+import { NEEDED_LABEL, SHARED, checkedProgress, documentOwner, documentPeople, neededDocuments, requestGroups, startsTicked, type DealPersonRow, type DocumentPerson, type NeededDealDocument, type NeededDocument } from '@/lib/documentPeople';
 import type { DocumentCopy } from '@/lib/dealDocumentSend';
 import type { SendState } from '@/components/RecipientNotices';
 import type { FactFindRow } from '@/lib/factFindBroker';
 import { applicantUploads } from '@/lib/factFindBroker';
 import { supersededId } from '../../../supabase/functions/_shared/factFindDocuments';
-import { DocumentGroup, RemovedRequests, Tick, type RemovedRow } from './DocumentCard';
-import { DocumentsBar } from './DocumentsBar';
+import { DocumentGroup, DocumentSection, RemovedRequests, Tick, type CardSelect, type RemovedRow } from './DocumentCard';
 import { ReRequestDialog } from './ReRequestDialog';
 
 type DealDoc = { id: string; name: string; description: string | null; section: string | null; status: string; applicant_id: string | null; rejection_reason: string | null; requested_at: string | null };
 /** The deal's own documents, as its panel hands them to this layout. The panel still owns every save, send and dialog. */
 export type DealDocuments = {
-  loading: boolean; applicants: DealPersonRow[]; docs: DealDoc[]; card: (id: string) => ReactNode; /** Where each counted one stands. */ statuses: (docs: DealDoc[]) => BrokerStatus[]; removed: (RemovedRow & { applicant_id: string | null })[];
-  /** Sent back, and the client can be asked for them again. */ declined: DealDoc[]; copies: (ids: string[]) => DocumentCopy[]; afterSend: (copies: DocumentCopy[], results: Record<string, SendState>, sentNow: DocumentCopy[]) => Promise<void>;
+  loading: boolean; applicants: DealPersonRow[]; docs: DealDoc[]; card: (id: string, options?: { select?: CardSelect; group?: string }) => ReactNode; /** Where each counted one stands. */ statuses: (docs: DealDoc[]) => BrokerStatus[]; removed: (RemovedRow & { applicant_id: string | null })[];
+  /** Rejected or not uploaded yet, and the client can be asked for them. */ needed: NeededDealDocument[]; copies: (ids: string[]) => DocumentCopy[]; afterSend: (copies: DocumentCopy[], results: Record<string, SendState>, sentNow: DocumentCopy[]) => Promise<void>;
   /** Added but never sent to the client. */ ready: { count: number; open: () => void }; download: { count: number; busy: boolean; run: () => void }; /** Points the add tools at a person, or at shared. */ aim: (id: string) => void; tools: ReactNode; duplicates: ReactNode;
 };
 
-/** Checked OK out of everything asked for, as a small ring that becomes a tick. */
+/** Approved out of everything asked for, as a small ring that becomes a tick. */
 function Ring({ checked, total, done }: { checked: number; total: number; done: boolean }) {
-  if (done) return <Tick className="!h-5 !w-5" />;
+  if (done) return <Tick className="!h-4 !w-4" />;
   const round = 2 * Math.PI * 8;
-  return <svg viewBox="0 0 20 20" className="h-5 w-5 shrink-0 -rotate-90" aria-hidden><circle cx="10" cy="10" r="8" fill="none" strokeWidth="2.5" className="stroke-current opacity-20" /><circle cx="10" cy="10" r="8" fill="none" strokeWidth="2.5" strokeLinecap="round" className={`docs-ring ${checked ? 'stroke-success' : 'stroke-transparent'}`} strokeDasharray={`${total ? round * checked / total : 0} ${round}`} /></svg>;
+  return <svg viewBox="0 0 20 20" className="h-4 w-4 shrink-0 -rotate-90" aria-hidden><circle cx="10" cy="10" r="8" fill="none" strokeWidth="2.5" className="stroke-current opacity-20" /><circle cx="10" cy="10" r="8" fill="none" strokeWidth="2.5" strokeLinecap="round" className={`docs-ring ${checked ? 'stroke-success' : 'stroke-transparent'}`} strokeDasharray={`${total ? round * checked / total : 0} ${round}`} /></svg>;
 }
 
 /**
- * The broker's Documents tab: names at the top, what needs attention next, then each person's documents. Both lists (fact
- * find and deal) are shown together under the person they belong to.
+ * The broker's Documents tab: names at the top, everything still needed in one glance, then each person's documents as Rejected,
+ * Outstanding and Approved. Both lists (fact find and deal) are shown together under the person they belong to. Ticking documents
+ * and “Request selected” is the one way to ask again: one review, one confirm, one email per person.
  */
 export function DocumentsView({ find, sample, overall, deal, onRequest, request, notice, history, extra, onChanged, onSample }: {
   find: FactFindRow | null; sample: boolean; /** The deal's Documents measure; null when shown without one. */ overall: DocumentsMeasure | null; deal?: DealDocuments;
   /** Opens the manual Request documents window. */ onRequest?: () => void; /** What has been requested and emailed, with its actions. */ request?: ReactNode; notice?: ReactNode; history?: ReactNode; extra?: ReactNode; onChanged?: () => void | Promise<void>; onSample?: Sample;
 }) {
-  const [picked, setPicked] = useState('all'); const [asking, setAsking] = useState(false);
+  const [picked, setPicked] = useState('all'); const [asking, setAsking] = useState<NeededDocument[] | null>(null); /** Ticks changed by hand; everything else follows startsTicked. */ const [ticks, setTicks] = useState<Record<string, boolean>>({});
   const people = useMemo(() => documentPeople(find?.fact_find_applicants ?? [], deal?.applicants ?? []), [find, deal?.applicants]);
   const docs = deal?.docs ?? []; const mine = (key: string) => docs.filter(doc => documentOwner(people, doc.applicant_id) === key); const removedOf = (key: string) => (deal?.removed ?? []).filter(row => documentOwner(people, row.applicant_id) === key);
   const shared = mine(SHARED); const hasShared = shared.length > 0 || removedOf(SHARED).length > 0;
@@ -47,55 +48,64 @@ export function DocumentsView({ find, sample, overall, deal, onRequest, request,
   const statuses = (person: DocumentPerson) => [...(person.applicant ? applicantStatuses(person.applicant, find?.doc_purpose) : []), ...(deal?.statuses(mine(person.key)) ?? [])];
   const sharedStatuses = deal?.statuses(shared) ?? []; const everything = [...people.flatMap(statuses), ...sharedStatuses];
   const showing = people.filter(person => view === 'all' || view === person.key); const showShared = hasShared && (view === 'all' || view === SHARED);
-  const only = view === 'all' ? null : view; const declined = declinedByPerson(people, find?.doc_purpose, deal?.declined ?? [], only); const count = declined.reduce((sum, row) => sum + row.documents.length, 0);
-  const isDeclined = (doc: DealDoc) => doc.status === 'rejected';
-  const attention = (person: DocumentPerson) => (person.applicant?.document_requests ?? []).some(row => row.status === 'rejected' && !row.removed_at && !row.superseded_at) || mine(person.key).some(isDeclined);
-  const needs = showing.filter(attention); const sharedNeeds = showShared ? shared.filter(isDeclined) : []; const optional = needs.flatMap(person => declinedOptional(person, find?.doc_purpose));
   const aimed = view === SHARED ? SHARED : people.find(person => person.key === view)?.dealId;
   useEffect(() => { if (aimed) deal?.aim(aimed); }, [aimed]); // eslint-disable-line react-hooks/exhaustive-deps
-  const first = (name: string) => name.trim().split(/\s+/)[0];
+  const first = (name: string) => name.trim().split(/\s+/)[0]; const main = people.find(person => person.primary) ?? people[0];
+
+  const needed = neededDocuments(people, find?.doc_purpose, deal?.needed ?? []); const inView = needed.filter(doc => view === 'all' || doc.owner === view);
+  const ticked = (doc: NeededDocument) => doc.requestable && (ticks[doc.key] ?? startsTicked(doc)); const selected = inView.filter(ticked); const open = inView.filter(doc => doc.requestable);
+  const tick = (list: NeededDocument[], on: boolean) => setTicks(current => ({ ...current, ...Object.fromEntries(list.map(doc => [doc.key, on])) }));
+  const select = (doc?: NeededDocument): CardSelect | undefined => doc?.requestable ? { checked: ticked(doc), toggle: on => tick([doc], on), only: () => setAsking([doc]) } : undefined;
+  const factFindSelect = (owner: string) => (item: string) => select(needed.find(doc => doc.owner === owner && doc.source === 'fact_find' && doc.covers.includes(item)));
+
   const tabs = [{ key: 'all', label: 'All', progress: checkedProgress(everything) }, ...people.map(person => ({ key: person.key, label: person.name, progress: checkedProgress(statuses(person)) })), ...(hasShared ? [{ key: SHARED, label: 'Shared', progress: checkedProgress(sharedStatuses) }] : [])];
-  const groupsOf = (list: DealDoc[]) => portalGroups(list.filter(doc => !isDeclined(doc))).map(group => ({ title: group.title, node: group.items.map(doc => deal!.card(doc.id)) }));
-  const head = (name: string, role: string, list: BrokerStatus[]) => { const progress = checkedProgress(list); return <div className="space-y-3"><div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><h3 className="text-2xl font-semibold break-words sm:text-[28px]">{name}{role && <span className="block pt-0.5 font-sans text-sm font-normal tracking-normal text-muted-foreground">{role}</span>}</h3><p className="text-[15px] text-muted-foreground" data-testid="person-progress">{progress.label}{progress.toCheck > 0 && ` · ${progress.toCheck} awaiting check`}</p></div>{progress.total > 0 && <DocumentsBar docs={progress} className="h-1.5" />}</div>; };
+  const sectionsOf = (list: DealDoc[]) => Object.fromEntries(DOCUMENT_SECTIONS.map(([section]) => [section, portalGroups(list.filter(doc => sectionOf(statusFromRequest(doc)) === section)).map(group => ({ title: group.title, nodes: group.items.map(doc => deal!.card(doc.id, { group: group.title, select: select(needed.find(one => one.source === 'deal' && one.id === doc.id)) })) }))])) as DealSections;
+  const dealOnly = (list: DealDoc[]) => { const by = sectionsOf(list); return <div className="space-y-4">{DOCUMENT_SECTIONS.map(([section]) => { const count = by[section].reduce((sum, group) => sum + group.nodes.length, 0); return section === 'not_needed' && !count ? null : <DocumentSection key={section} section={section} count={count}>{by[section].map(group => <DocumentGroup key={group.title} plain title={group.title}>{group.nodes}</DocumentGroup>)}</DocumentSection>; })}</div>; };
+  const head = (name: string, role: string, list: BrokerStatus[]) => { const progress = checkedProgress(list); return <div className="flex flex-wrap items-baseline justify-between gap-x-4 border-b border-border pb-1.5"><h3 className="text-lg font-semibold break-words">{name}{role && <span className="pl-2 font-sans text-xs font-normal tracking-normal text-muted-foreground">{role}</span>}</h3><p className="text-[13px] text-muted-foreground" data-testid="person-progress">{progress.label}{progress.toCheck > 0 && ` · ${progress.toCheck} awaiting check`}</p></div>; };
   const primaryRequest = onRequest ?? (deal?.ready.count ? deal.ready.open : undefined);
-  return <div className="docs-calm space-y-10" data-testid="documents-view">
-    <header className="z-10 -mx-1 space-y-4 border-b border-border bg-card px-1 pb-4 pt-3 sm:sticky sm:top-[var(--docs-top,0px)]" data-testid="documents-header">
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <div className="min-w-0 flex-1 basis-60" data-testid="deal-documents-summary">{overall ? <SplitProgress only="documents" find={find} documents={overall} className="max-w-sm" /> : <h3 className="text-xl font-semibold">Documents</h3>}</div>
+  const owners = [...people.map(person => ({ key: person.key, name: person.name, note: '', statuses: statuses(person) })), ...(hasShared ? [{ key: SHARED, name: 'Shared', note: main ? `emailed to ${first(main.name)}` : '', statuses: sharedStatuses }] : [])];
+  const going = requestGroups(people, selected);
+  return <div className="docs-calm space-y-5" data-testid="documents-view">
+    <header className="z-10 -mx-1 space-y-2.5 border-b border-border bg-card px-1 pb-2.5 pt-2 sm:sticky sm:top-[var(--docs-top,0px)]" data-testid="documents-header">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        <div className="min-w-0 flex-1 basis-60" data-testid="deal-documents-summary">{overall ? <SplitProgress only="documents" find={find} documents={overall} className="max-w-sm" /> : <h3 className="text-lg font-semibold">Documents</h3>}</div>
         <div className="flex flex-wrap gap-2">
-          {deal && <Button variant="ghost" className="h-11 gap-2 text-muted-foreground" disabled={deal.download.busy || !deal.download.count} onClick={deal.download.run} title="Download every uploaded document as a ZIP"><Download className="h-4 w-4" />{deal.download.busy ? 'Preparing…' : `Download all (${deal.download.count})`}</Button>}
-          {primaryRequest && <Button variant={count ? 'outline' : 'default'} className="h-11 gap-2 px-5" data-testid="header-request" onClick={primaryRequest}><ClipboardList className="h-4 w-4" />Request documents</Button>}
+          {deal && <Button variant="ghost" size="sm" className="h-10 sm:h-9 gap-2 text-muted-foreground" disabled={deal.download.busy || !deal.download.count} onClick={deal.download.run} title="Download every uploaded document as a ZIP"><Download className="h-4 w-4" />{deal.download.busy ? 'Preparing…' : `Download all (${deal.download.count})`}</Button>}
+          {primaryRequest && <Button size="sm" variant={selected.length ? 'outline' : 'default'} className="h-10 sm:h-9 gap-2 px-4" data-testid="header-request" onClick={primaryRequest}><ClipboardList className="h-4 w-4" />Request documents</Button>}
         </div>
       </div>
-      {(people.length > 0 || hasShared) && <div role="group" aria-label="Whose documents to show" className="flex gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-testid="people-tabs">{tabs.map(tab => <button key={tab.key} type="button" aria-pressed={view === tab.key} data-testid="person-tab" onClick={() => setPicked(tab.key)}
-        className={`flex min-h-12 shrink-0 items-center gap-2.5 rounded-xl border px-4 py-1.5 text-left transition-colors ${view === tab.key ? 'border-foreground bg-foreground text-background' : 'border-border bg-card hover:bg-muted'}`}>
-        <Ring checked={tab.progress.checked} total={tab.progress.total} done={tab.progress.done} /><span><span className="block text-sm font-semibold leading-5">{tab.label}</span><span className="block text-xs leading-4 opacity-70">{tab.progress.label}</span></span></button>)}</div>}
+      {(people.length > 0 || hasShared) && <div role="group" aria-label="Whose documents to show" className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-testid="people-tabs">{tabs.map(tab => <button key={tab.key} type="button" aria-pressed={view === tab.key} data-testid="person-tab" onClick={() => setPicked(tab.key)}
+        className={`flex min-h-10 shrink-0 items-center gap-2 rounded-lg border px-3 py-1 text-left transition-colors ${view === tab.key ? 'border-foreground bg-foreground text-background' : 'border-border bg-card hover:bg-muted'}`}>
+        <Ring checked={tab.progress.checked} total={tab.progress.total} done={tab.progress.done} /><span><span className="block text-[13px] font-semibold leading-4">{tab.label}</span><span className="block text-[11px] leading-4 opacity-70">{tab.progress.label}</span></span></button>)}</div>}
     </header>
     {notice}
-    {!!onRequest && !!deal?.ready.count && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/70 px-5 py-4" data-testid="ready-banner"><p className="text-[15px]">{deal.ready.count} document{deal.ready.count === 1 ? ' is' : 's are'} on the list but not sent to the client yet.</p><Button variant="outline" className="h-11 gap-2 bg-card" onClick={deal.ready.open}><Send className="h-4 w-4" />Review and send</Button></div>}
+    {!!onRequest && !!deal?.ready.count && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/70 px-4 py-2.5" data-testid="ready-banner"><p className="text-sm">{deal.ready.count} document{deal.ready.count === 1 ? ' is' : 's are'} on the list but not sent to the client yet.</p><Button variant="outline" size="sm" className="h-10 sm:h-9 gap-2 bg-card" onClick={deal.ready.open}><Send className="h-4 w-4" />Review and send</Button></div>}
 
-    <div key={view} className="docs-in space-y-12">
-      {(needs.length > 0 || sharedNeeds.length > 0) && <section aria-label="Needs attention" data-testid="needs-attention" className="space-y-6 rounded-xl border border-destructive/20 bg-destructive/5 p-5 sm:p-7">
-        <div className="flex flex-wrap items-center justify-between gap-4"><div className="min-w-0"><h3 className="text-2xl font-semibold">Needs attention</h3><p className="text-[15px] text-muted-foreground">Declined, and waiting for a better copy.</p></div>
-          {count > 0 && <Button className="h-11 gap-2 px-5" data-testid="re-request-all" onClick={() => setAsking(true)}><RotateCcw className="h-4 w-4" />{only ? `Re-request ${only === SHARED ? 'shared' : `${first(people.find(person => person.key === only)?.name ?? '')}’s`} declined (${count})` : `Re-request all declined (${count})`}</Button>}</div>
-        {needs.map(person => <div key={person.key} className="space-y-3" data-testid="attention-person" data-person={person.name}><h4 className="text-base font-semibold">{person.name}</h4>
-          {person.applicant && find && <BrokerDocuments part="attention" find={find} applicant={person.applicant} onChanged={onChanged} onSample={onSample} />}
-          {mine(person.key).some(isDeclined) && <ul className="space-y-3">{mine(person.key).filter(isDeclined).map(doc => deal!.card(doc.id))}</ul>}</div>)}
-        {sharedNeeds.length > 0 && <div className="space-y-3" data-testid="attention-person" data-person="Shared"><h4 className="text-base font-semibold">Shared</h4><ul className="space-y-3">{sharedNeeds.map(doc => deal!.card(doc.id))}</ul></div>}
-        {optional.length > 0 && <p className="text-sm text-muted-foreground">Not in the re-request email, because it was only asked for if it applies: {optional.join(', ')}.</p>}
+    <div key={view} className="docs-in space-y-8">
+      {view === 'all' && everything.length > 0 && <section aria-label="Outstanding for everyone" data-testid="outstanding-overview" data-count={needed.length} className="docs-card rounded-xl border border-border bg-card">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-2.5"><h3 className="text-base font-semibold">Outstanding <span className="font-sans text-[13px] font-normal tracking-normal text-muted-foreground">{needed.length ? `${needed.length} document${needed.length === 1 ? '' : 's'} needed from clients` : 'Nothing needed from clients'}</span></h3>
+          {open.length > 0 && <button type="button" className="min-h-8 text-[13px] font-medium text-primary underline-offset-4 hover:underline" onClick={() => tick(open, selected.length < open.length)}>{selected.length < open.length ? `Select all ${open.length}` : 'Clear all'}</button>}</div>
+        <ul className="grid md:grid-cols-2">{owners.map(owner => { const list = needed.filter(doc => doc.owner === owner.key); const check = checkedProgress(owner.statuses).toCheck;
+          return <li key={owner.key} className="min-w-0 border-b border-border px-4 py-2.5 last:border-b-0 md:odd:border-r md:last:odd:col-span-2 md:last:odd:border-r-0" data-testid="outstanding-person" data-person={owner.name} data-count={list.length}>
+            <h4 className="text-[13px] font-semibold leading-5">{owner.name}<span className="font-normal text-muted-foreground"> {list.length ? `needs ${list.length}` : 'needs nothing'}{owner.note && list.length > 0 && ` · ${owner.note}`}{check > 0 && ` · ${check} for us to check`}</span></h4>
+            {list.length > 0 && <ul className="pt-1">{list.map(doc => <li key={doc.key} data-testid="outstanding-document" data-document={doc.name} data-status={doc.status} data-person={owner.name}><label className={`flex items-start gap-2.5 rounded-md py-1 ${doc.requestable ? 'cursor-pointer' : ''}`}>
+              <Checkbox className="mt-px h-[18px] w-[18px] shrink-0" disabled={!doc.requestable} checked={ticked(doc)} onCheckedChange={value => tick([doc], value === true)} aria-label={`Request ${doc.name} from ${owner.name}`} />
+              <span className="min-w-0 flex-1 text-[13px] leading-5"><span className="flex flex-wrap items-baseline justify-between gap-x-3"><span className="font-medium break-words">{doc.name}</span><span className={`text-[11px] font-semibold ${doc.status === 'rejected' ? 'text-destructive' : 'text-muted-foreground'}`}>{NEEDED_LABEL[doc.status]}{doc.asked && ' · asked again'}</span></span>{doc.reason && <span className="block text-xs leading-4 text-muted-foreground">{doc.reason}</span>}</span></label></li>)}</ul>}</li>; })}</ul>
       </section>}
 
-      {showing.map(person => { const old = person.applicant && supersededId(person.applicant.doc_id_type, applicantUploads(person.applicant)); const groups = groupsOf(mine(person.key));
-        return <section key={person.key} aria-label={`${person.name}’s documents`} data-testid="deal-documents-applicant" data-person={person.name} className="space-y-6">
+      {showing.map(person => { const old = person.applicant && supersededId(person.applicant.doc_id_type, applicantUploads(person.applicant));
+        return <section key={person.key} aria-label={`${person.name}’s documents`} data-testid="deal-documents-applicant" data-person={person.name} className="space-y-3">
           {head(person.name, people.length > 1 ? person.primary ? 'Primary applicant' : 'Co-applicant' : '', statuses(person))}
-          {person.applicant && find ? <BrokerDocuments part="rest" find={find} applicant={person.applicant} dealGroups={groups} dealRemoved={removedOf(person.key)} onChanged={onChanged} onSample={onSample} />
-            : <div className="space-y-7">{groups.map(group => <DocumentGroup key={group.title} title={group.title}>{group.node}</DocumentGroup>)}{!mine(person.key).length && !deal?.loading && <p className="text-[15px] text-muted-foreground">Nothing requested yet.</p>}<RemovedRequests sample={sample} rows={removedOf(person.key)} /></div>}
-          {old && <p className="text-sm text-muted-foreground" data-testid="superseded-id">Superseded ID: {old.label} — {old.files} file{old.files === 1 ? '' : 's'} kept, not counted</p>}
+          {person.applicant && find ? <BrokerDocuments find={find} applicant={person.applicant} deal={sectionsOf(mine(person.key))} select={factFindSelect(person.key)} dealRemoved={removedOf(person.key)} onChanged={onChanged} onSample={onSample} />
+            : <div className="space-y-4">{mine(person.key).length > 0 ? dealOnly(mine(person.key)) : !deal?.loading && <p className="text-sm text-muted-foreground">Nothing requested yet.</p>}<RemovedRequests sample={sample} rows={removedOf(person.key)} /></div>}
+          {old && <p className="text-xs text-muted-foreground" data-testid="superseded-id">Superseded ID: {old.label} — {old.files} file{old.files === 1 ? '' : 's'} kept, not counted</p>}
         </section>; })}
-      {showShared && <section aria-label="Shared documents" data-testid="shared-documents" className="space-y-6">{head('Shared', 'Not for one person in particular', sharedStatuses)}
-        <div className="space-y-7">{groupsOf(shared).map(group => <DocumentGroup key={group.title} title={group.title}>{group.node}</DocumentGroup>)}<RemovedRequests sample={sample} rows={removedOf(SHARED)} /></div></section>}
+      {showShared && <section aria-label="Shared documents" data-testid="shared-documents" className="space-y-3">{head('Shared', 'Not for one person in particular', sharedStatuses)}{dealOnly(shared)}<RemovedRequests sample={sample} rows={removedOf(SHARED)} /></section>}
     </div>
-    {(request || deal || history || extra) && <div className="space-y-6 border-t border-border pt-8">{deal?.duplicates}{request}{deal && <section className="docs-card rounded-xl border border-border bg-card p-5 sm:p-6">{deal.tools}</section>}{extra}{history}</div>}
-    <ReRequestDialog open={asking} groups={declined} find={find} sample={sample} copies={ids => deal?.copies(ids) ?? []} onClose={() => setAsking(false)} onDealSent={deal?.afterSend} onDone={onChanged} onSample={onSample} />
+    {(request || deal || history || extra) && <div className="space-y-5 border-t border-border pt-6">{deal?.duplicates}{request}{deal && <section className="docs-card rounded-xl border border-border bg-card p-4 sm:p-5">{deal.tools}</section>}{extra}{history}</div>}
+    {selected.length > 0 && <div role="region" aria-label="Documents selected to request" data-testid="selection-bar" data-count={selected.length} className="docs-in sticky bottom-3 z-20 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-border bg-card px-4 py-2.5 shadow-lg">
+      <Button size="sm" className="h-11 sm:h-9 gap-2 px-4" data-testid="request-selected" onClick={() => setAsking(selected)}><Send className="h-4 w-4" />Request selected ({selected.length})</Button><Button variant="ghost" size="sm" className="h-11 sm:h-9 text-muted-foreground" onClick={() => tick(open, false)}>Clear</Button>
+      <p className="min-w-0 text-[13px] leading-5"><span className="font-semibold">{going.map(group => `${first(group.person.name)} ${group.documents.length}`).join(' · ')}</span><span className="text-muted-foreground"> — {going.length === 1 ? 'one email' : 'one email each'}, after you review</span></p></div>}
+    <ReRequestDialog open={!!asking} groups={requestGroups(people, asking ?? [])} find={find} sample={sample} copies={ids => deal?.copies(ids) ?? []} onClose={() => setAsking(null)} onSent={() => setTicks({})} onDealSent={deal?.afterSend} onDone={onChanged} onSample={onSample} />
   </div>;
 }

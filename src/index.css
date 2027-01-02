@@ -150,11 +150,11 @@ h1 { font-weight: 700; }
 .ff-paper .docs-calm .rounded-lg { border-radius: 0.75rem; }
 .docs-card { box-shadow: 0 1px 2px hsl(var(--foreground) / 0.03), 0 12px 28px -24px hsl(var(--foreground) / 0.3); transition: box-shadow 0.25s ease, border-color 0.25s ease; }
 .docs-in { animation: docs-in 0.3s ease-out; }
-.docs-tick svg path { stroke-dasharray: 24; animation: docs-draw 0.45s ease-out 0.1s both; }
+.docs-tick svg path, .docs-check path { stroke-dasharray: 24; animation: docs-draw 0.45s ease-out 0.1s both; }
 .docs-ring { transition: stroke-dasharray 0.6s ease; }
 @keyframes docs-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes docs-draw { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
-@media (prefers-reduced-motion: reduce) { .docs-in, .docs-tick svg path { animation: none; } .docs-ring, .docs-card { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .docs-in, .docs-tick svg path, .docs-check path { animation: none; } .docs-ring, .docs-card { transition: none; } }
 
 /* Commissions look (Damian, 21 Dec 2026): warm off-white, navy text, teal accent and highlight cards, red negatives,
    serif headings, rounder cards. Scoped to the Commissions section and the dialogs it opens; nothing else in Connect uses it. */

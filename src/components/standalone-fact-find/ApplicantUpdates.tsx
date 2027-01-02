@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DOCUMENT_REQUEST_SUBJECT, documentRequestBody } from '../../../supabase/functions/_shared/connectEmail';
-import { documentUpdates, hasUpdates, updatesSummary } from '../../../supabase/functions/_shared/documentUpdates';
+import { documentUpdates, hasUpdates, selectUpdates, updatesSummary } from '../../../supabase/functions/_shared/documentUpdates';
 import { CUSTOM_NAME_MAX, CUSTOM_NOTE_MAX, FACT_FIND_CHANGED, REQUEST_SECTIONS, hasRequest } from '../../../supabase/functions/_shared/factFindDocuments';
 import { firstNameOf } from '../../../supabase/functions/_shared/documentRecipients';
 import { EmailPreview } from '@/components/ConnectEmailComposer';
@@ -20,19 +20,19 @@ import { toast } from 'sonner';
 export type Sample = (change: (find: FactFindRow) => FactFindRow) => void;
 const patch = (find: FactFindRow, id: string, doc_updates: FactFindApplicantRow['doc_updates']): FactFindRow => ({ ...find, fact_find_applicants: find.fact_find_applicants.map(person => person.id === id ? { ...person, doc_updates } : person) });
 
-/** Adds a declined document to one applicant's pending updates, or takes it off. Never emails anyone. */
+/** Adds a rejected document to one applicant's pending updates, or takes it off. Never emails anyone. */
 export async function askReupload(applicant: FactFindApplicantRow, item: string, on: boolean, onSample?: Sample) {
   if (onSample) { onSample(find => { const next = { ...(find.fact_find_applicants.find(person => person.id === applicant.id)?.doc_updates ?? {}) }; delete next[item]; if (on) next[item] = { at: new Date().toISOString(), reupload: true }; return patch(find, applicant.id, next); }); return; }
   const { error } = await supabase.rpc('fact_find_ask_reupload', { _applicant_id: applicant.id, _item: item, _on: on });
   if (error) throw new Error(error.code === '42501' ? 'You don’t have access to change documents on this fact find.' : error.code === '22023' ? error.message : 'Could not update the pending list. Please try again.');
 }
 /** Sample mode: the email as it would read, built on screen by the same rules as the server. */
-export function sampleUpdatePreview(find: FactFindRow, applicant: FactFindApplicantRow, askDeclined = false): UpdatePreview {
-  const details = sampleComposer(find); const person = details.recipients.find(row => row.applicantId === applicant.id); const updates = documentUpdates(applicant, find.doc_purpose, askDeclined);
-  return { from: 'Sample Broker <notifications@margin.com.au>', replyTo: null, to: person?.email ?? 'sample.client@example.com', badEmail: null, subject: DOCUMENT_REQUEST_SUBJECT, held: updates.held.map(item => item.name), body: documentRequestBody({ firstName: person?.firstName, items: updates.lines.map(line => line.label), brokerName: details.brokerName }) };
+export function sampleUpdatePreview(find: FactFindRow, applicant: FactFindApplicantRow, only?: { items: string[]; pageItems: string[] }): UpdatePreview {
+  const details = sampleComposer(find); const person = details.recipients.find(row => row.applicantId === applicant.id); const all = documentUpdates(applicant, find.doc_purpose, !!only); const updates = only ? selectUpdates(all, only.items) ?? all : all;
+  return { from: 'Sample Broker <notifications@margin.com.au>', replyTo: null, to: person?.email ?? 'sample.client@example.com', badEmail: null, subject: DOCUMENT_REQUEST_SUBJECT, held: updates.held.map(item => item.name), body: documentRequestBody({ firstName: person?.firstName, items: updates.lines.map(line => line.label), pageItems: only?.pageItems, brokerName: details.brokerName }) };
 }
-/** Sample mode: marks everything waiting as emailed, on screen only. */
-export const sampleUpdatesSent = (latest: FactFindRow, applicantId: string) => { const person = latest.fact_find_applicants.find(row => row.id === applicantId)!; return patch(latest, applicantId, Object.fromEntries(Object.entries(person.doc_updates ?? {}).map(([key, entry]) => [key, { ...entry, sent_at: entry.sent_at ?? new Date().toISOString() }]))); };
+/** Sample mode: marks everything waiting (or just the entries an email carried) as emailed, on screen only. */
+export const sampleUpdatesSent = (latest: FactFindRow, applicantId: string, carried?: string[]) => { const person = latest.fact_find_applicants.find(row => row.id === applicantId)!; return patch(latest, applicantId, Object.fromEntries(Object.entries(person.doc_updates ?? {}).map(([key, entry]) => [key, carried && !carried.includes(key) ? entry : { ...entry, sent_at: entry.sent_at ?? new Date().toISOString() }]))); };
 /** Adds one document to one applicant's request and saves it straight away. Everyone else's request is left alone. */
 async function addDocument(find: FactFindRow, applicant: FactFindApplicantRow, entry: { name: string; section: string; note: string }, onSample?: Sample) {
   let current = applicant;
@@ -59,16 +59,16 @@ export function ApplicantUpdates({ find, applicant, adding, onAdding, onChanged,
   const updates = documentUpdates(applicant, find.doc_purpose); const pending = updates.lines.filter(line => line.pending); const first = firstNameOf(applicant.name);
   const refresh = async () => { await onChanged?.(); window.dispatchEvent(new Event(FACT_FIND_CHANGED)); };
   const ask = async (key: string, on: boolean) => { setBusy(key); try { await askReupload(applicant, key, on, onSample); await refresh(); } catch (e) { toast.error((e as Error).message); } finally { setBusy(''); } };
-  return <div className={pending.length ? 'rounded-xl bg-muted/70 p-5 space-y-3' : 'space-y-3'} data-testid="applicant-updates" data-applicant={applicant.name} data-pending={pending.length}>
+  return <div className={pending.length ? 'rounded-xl bg-muted/70 p-3 space-y-2' : 'space-y-2'} data-testid="applicant-updates" data-applicant={applicant.name} data-pending={pending.length}>
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="min-w-0">{pending.length > 0 && <p className="text-sm font-semibold">Updates for {applicant.name}</p>}<p className="text-sm text-muted-foreground" role="status" data-testid="updates-summary">{updatesSummary(updates) || 'Nothing waiting to be sent.'}</p></div>
+      <div className="min-w-0">{pending.length > 0 && <p className="text-sm font-semibold">Updates for {applicant.name}</p>}<p className="text-xs text-muted-foreground" role="status" data-testid="updates-summary">{updatesSummary(updates)}</p></div>
       <div className="flex flex-wrap gap-2">
-        <Button variant="ghost" className="h-11 sm:h-10 gap-2" aria-label={`Request more documents from ${applicant.name}`} data-testid="request-more" onClick={() => onAdding('Additional')}><ListPlus className="h-4 w-4" />Request more documents</Button>
-        {hasUpdates(updates) && <Button variant="outline" className="h-auto min-h-11 sm:min-h-10 gap-2 whitespace-normal bg-card" data-testid="send-updates" onClick={() => setSending(true)}><Send className="h-4 w-4 shrink-0" />Send updates to {applicant.name}</Button>}
+        <Button variant="ghost" size="sm" className="h-10 sm:h-8 gap-1.5 text-[13px]" aria-label={`Request more documents from ${applicant.name}`} data-testid="request-more" onClick={() => onAdding('Additional')}><ListPlus className="h-4 w-4" />Request more documents</Button>
+        {hasUpdates(updates) && <Button variant="outline" size="sm" className="h-auto min-h-10 sm:min-h-8 gap-1.5 whitespace-normal bg-card text-[13px]" data-testid="send-updates" onClick={() => setSending(true)}><Send className="h-4 w-4 shrink-0" />Send updates to {applicant.name}</Button>}
       </div>
     </div>
     {pending.length > 0 && <ul className="space-y-1 text-sm" data-testid="pending-updates">{pending.map(line => <li key={line.key} className="flex items-center gap-2"><span className="min-w-0 break-words">• {line.label}</span>
-      {line.kind === 'reupload' && <Button type="button" variant="ghost" size="icon" className="h-9 w-9 shrink-0 text-muted-foreground" disabled={!!busy} aria-label={`Don’t ask for ${line.name} again yet`} title="Take off this list — it stays declined" onClick={() => void ask(line.key, false)}><X className="h-4 w-4" /></Button>}</li>)}</ul>}
+      {line.kind === 'reupload' && <Button type="button" variant="ghost" size="icon" className="h-9 w-9 shrink-0 text-muted-foreground" disabled={!!busy} aria-label={`Don’t ask for ${line.name} again yet`} title="Take off this list — it stays rejected" onClick={() => void ask(line.key, false)}><X className="h-4 w-4" /></Button>}</li>)}</ul>}
     <RequestMore find={find} applicant={applicant} section={adding} first={first} held={updates.held} summary={updatesSummary(updates)} busy={busy} onAsk={key => void ask(key, true)} onClose={() => onAdding(null)} onSaved={refresh} onSample={onSample} onSend={() => { onAdding(null); setSending(true); }} />
     <SendUpdates open={sending} find={find} applicant={applicant} onClose={() => setSending(false)} onSent={refresh} onSample={onSample} />
   </div>;
@@ -95,7 +95,7 @@ function RequestMore({ find, applicant, section, first, held, summary, busy, onA
       <Button className="h-11 sm:h-10 gap-2" disabled={saving} data-testid="save-document" onClick={() => void add()}>{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}Add document</Button>
       {done && <p role="status" className="text-sm text-success" data-testid="more-saved">{done}</p>}
     </div>
-    {held.length > 0 && <div className="space-y-2 border-t border-border pt-4" data-testid="declined-to-ask"><p className="text-sm font-semibold">Declined — ask {first} to send again?</p>
+    {held.length > 0 && <div className="space-y-2 border-t border-border pt-4" data-testid="declined-to-ask"><p className="text-sm font-semibold">Rejected — ask {first} to send again?</p>
       <ul className="space-y-2">{held.map(item => <li key={item.key} className="flex flex-wrap items-center justify-between gap-2 text-sm"><span className="min-w-0 flex-1 break-words">{item.name}{item.reason && <span className="block text-muted-foreground">{item.reason}</span>}</span><Button variant="outline" className="h-11 sm:h-9" disabled={!!busy} aria-label={`Ask ${first} to re-upload ${item.name}`} onClick={() => onAsk(item.key)}>Ask to re-upload</Button></li>)}</ul></div>}
     <DialogFooter className="gap-2 sm:items-center"><span className="text-sm text-muted-foreground sm:mr-auto">{summary}</span><Button variant="ghost" className="h-11 sm:h-10" onClick={close}>Done</Button>{summary && <Button variant="outline" className="h-11 sm:h-10" disabled={saving || !!name.trim()} onClick={onSend}>Review email</Button>}</DialogFooter>
   </DialogContent></Dialog>;
@@ -134,7 +134,7 @@ function SendUpdates({ open, find, applicant, onClose, onSent, onSample }: { ope
         <Row label="To"><span className="font-medium" data-testid="updates-to">{applicant.name}{shown.to && ` — ${shown.to}`}</span></Row><Row label="From">{shown.from}</Row><Row label="Subject">{shown.subject}</Row>
       </dl>
       {!shown.to && <p role="alert" className="text-sm font-medium text-destructive">{applicant.name} has {shown.badEmail ? `an email address that is not valid (${shown.badEmail})` : 'no email address saved'}. Add a valid one on the deal first.</p>}
-      {shown.held.length > 0 && <p className="text-sm text-muted-foreground" data-testid="updates-held">Not in this email: {shown.held.join(', ')}. Declined, but you haven’t asked for {shown.held.length === 1 ? 'it' : 'them'} again yet.</p>}
+      {shown.held.length > 0 && <p className="text-sm text-muted-foreground" data-testid="updates-held">Not in this email: {shown.held.join(', ')}. Rejected, but you haven’t asked for {shown.held.length === 1 ? 'it' : 'them'} again yet.</p>}
       <EmailPreview body={shown.body} kind="document_request" label={`Email to ${applicant.name}`} />
     </div>}
     {problem && <p role="alert" data-testid="updates-problem" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{problem}</p>}

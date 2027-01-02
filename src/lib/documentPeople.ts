@@ -1,6 +1,6 @@
 // Pure rules behind the per-person Documents layout: whose document is whose, what each person's progress is, and exactly
-// which declined documents one re-request covers.
-import { documentUpdates } from '../../supabase/functions/_shared/documentUpdates';
+// what is still needed from each person and who each request goes to.
+import { PHOTO_ID_LABEL, documentUpdates } from '../../supabase/functions/_shared/documentUpdates';
 import { applicantDocuments, type FactFindApplicantRow } from './factFindBroker';
 import { brokerSummary, type BrokerStatus } from './brokerDocuments';
 
@@ -24,26 +24,38 @@ export function documentPeople(applicants: FactFindApplicantRow[], deal: DealPer
 /** Shared means exactly this: the saved request names nobody on the deal. It is never worked out from a document's wording. */
 export const documentOwner = (people: DocumentPerson[], applicantId: string | null | undefined) => people.find(person => !!applicantId && person.dealId === applicantId)?.key ?? SHARED;
 
-/** "2 of 5 checked OK". A document still waiting for a check never counts as checked. */
+/** "2 of 5 approved". A document still waiting for a check never counts as checked. */
 export function checkedProgress(statuses: BrokerStatus[]) {
   const s = brokerSummary(statuses);
-  return { ...s, label: s.total ? `${s.checked} of ${s.total} checked OK` : s.waived ? 'None needed' : 'Nothing requested', done: s.total > 0 && s.checked === s.total };
+  return { ...s, label: s.total ? `${s.checked} of ${s.total} approved` : s.waived ? 'None needed' : 'Nothing requested', done: s.total > 0 && s.checked === s.total };
 }
 
-export type DeclinedDocument = { id: string; name: string; reason: string; source: 'fact_find' | 'deal' };
-export type DeclinedDealDocument = { id: string; name: string; rejection_reason?: string | null; applicant_id: string | null };
-/**
- * What one “Re-request all declined” covers: every declined document in both lists, under the person it is emailed to. A
- * shared document goes to the main applicant, as every document request on the deal does.
- */
-export function declinedByPerson(people: DocumentPerson[], purpose: string | null | undefined, deal: DeclinedDealDocument[], only?: string | null) {
-  const main = people.find(person => person.primary)?.key ?? people[0]?.key;
-  const own = deal.map(doc => ({ doc, owner: documentOwner(people, doc.applicant_id) })).filter(row => !only || row.owner === only);
-  return people.map(person => {
-    const factFind: DeclinedDocument[] = person.applicant && (!only || only === person.key) ? documentUpdates(person.applicant, purpose, true).lines.filter(line => line.kind === 'reupload').map(line => ({ id: line.key, name: line.name, reason: person.applicant!.document_requests?.find(row => row.fact_find_item === line.key && !row.removed_at)?.rejection_reason ?? '', source: 'fact_find' })) : [];
-    const dealOnes: DeclinedDocument[] = own.filter(row => (row.owner === SHARED ? main : row.owner) === person.key).map(({ doc }) => ({ id: doc.id, name: doc.name, reason: doc.rejection_reason ?? '', source: 'deal' }));
-    return { person, documents: [...factFind, ...dealOnes] };
-  }).filter(row => row.documents.length > 0);
+export type NeededDocument = {
+  /** Unique across people and both lists, and different once its state changes, so a tick never carries over to a new situation. */ key: string;
+  /** Whose list it is on: a person, or SHARED. */ owner: string; source: 'fact_find' | 'deal'; id: string; /** The fact find items it stands for: photo ID is asked for once, whichever card is ticked. */ covers: string[];
+  name: string; status: 'rejected' | 'not_uploaded' | 'not_sent'; reason: string; /** Rejected, and the client has been emailed for a better copy since. */ asked: boolean; /** False when a request email cannot carry it. */ requestable: boolean;
+};
+export type NeededDealDocument = { id: string; name: string; status: string; rejection_reason?: string | null; applicant_id: string | null; requested_at?: string | null; reviewed_at?: string | null };
+export const NEEDED_LABEL: Record<NeededDocument['status'], string> = { rejected: 'Rejected', not_uploaded: 'Not uploaded', not_sent: 'Not sent to client yet' };
+/** Everything still needed from the clients, in the order the page lists people: rejected first, then not uploaded. Never anything waiting for our own check. */
+export function neededDocuments(people: DocumentPerson[], purpose: string | null | undefined, deal: NeededDealDocument[]): NeededDocument[] {
+  const make = (row: Omit<NeededDocument, 'key'>): NeededDocument => ({ ...row, key: [row.owner, row.source, row.id, row.status, row.asked ? 'asked' : ''].join(':') });
+  const own = deal.map(doc => make({ owner: documentOwner(people, doc.applicant_id), source: 'deal', id: doc.id, covers: [], name: doc.name, status: doc.status === 'rejected' ? 'rejected' : doc.requested_at ? 'not_uploaded' : 'not_sent', reason: doc.status === 'rejected' ? doc.rejection_reason ?? '' : '', asked: doc.status === 'rejected' && !!doc.requested_at && !!doc.reviewed_at && Date.parse(doc.requested_at) > Date.parse(doc.reviewed_at), requestable: true }));
+  const rejectedFirst = (rows: NeededDocument[]) => [...rows.filter(row => row.status === 'rejected'), ...rows.filter(row => row.status !== 'rejected')];
+  return [...people.flatMap(person => {
+    const { applicant } = person; const mine = own.filter(row => row.owner === person.key); if (!applicant) return rejectedFirst(mine);
+    const reasonFor = (item: string) => applicant.document_requests?.find(row => row.fact_find_item === item && !row.removed_at)?.rejection_reason ?? '';
+    const listed = documentUpdates(applicant, purpose, true).lines.map(line => make({ owner: person.key, source: 'fact_find', id: line.key, covers: line.name === PHOTO_ID_LABEL ? [line.key, 'photo_id', 'licence_front', 'licence_back', 'passport'] : [line.key], name: line.name, status: line.kind === 'reupload' ? 'rejected' : 'not_uploaded', reason: line.kind === 'reupload' ? reasonFor(line.key) : '', asked: line.kind === 'reupload' && !!applicant.doc_updates?.[line.key]?.sent_at, requestable: true }));
+    // Only asked for “if it applies”, so no request email lists it: shown, and never tickable.
+    const optional = (applicantDocuments(applicant, purpose)?.lines ?? []).filter(line => line.state === 'flagged' && line.item.optional).map(line => make({ owner: person.key, source: 'fact_find', id: line.item.key, covers: [line.item.key], name: line.item.name, status: 'rejected', reason: reasonFor(line.item.key), asked: false, requestable: false }));
+    return rejectedFirst([...listed, ...optional, ...mine]);
+  }), ...rejectedFirst(own.filter(row => row.owner === SHARED))];
 }
-/** Declined, but only asked for “if it applies”: the client email never lists these, so a re-request cannot carry them. */
-export const declinedOptional = (person: DocumentPerson, purpose?: string | null) => person.applicant ? (applicantDocuments(person.applicant, purpose)?.lines ?? []).filter(line => line.state === 'flagged' && line.item.optional).map(line => line.item.name) : [];
+/** Ticked to begin with: every rejected document the client has not already been asked to send again. */
+export const startsTicked = (doc: NeededDocument) => doc.requestable && doc.status === 'rejected' && !doc.asked;
+export type RequestGroup = { person: DocumentPerson; documents: NeededDocument[] };
+/** Who a selection is emailed to: one group, and so one email, per person. A shared document goes to the main applicant, as every document request on the deal does. */
+export function requestGroups(people: DocumentPerson[], docs: NeededDocument[]): RequestGroup[] {
+  const main = people.find(person => person.primary)?.key ?? people[0]?.key;
+  return people.map(person => ({ person, documents: docs.filter(doc => doc.requestable && (doc.owner === SHARED ? main : doc.owner) === person.key) })).filter(group => group.documents.length > 0);
+}

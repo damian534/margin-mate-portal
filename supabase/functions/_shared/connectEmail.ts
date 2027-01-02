@@ -2,6 +2,9 @@
 // send function render from this one module, so what the broker reviews is what the client receives.
 export type ConnectEmailKind = 'document_request' | 'general';
 export const SECURE_LINK = '{{secure_link}}';
+/** The deal's own upload page, for the documents that are not on the applicant's fact find link. Only a reviewed selection uses it. */
+export const UPLOAD_PAGE = '{{upload_page}}';
+export const UPLOAD_PAGE_TEXT = 'Upload these documents securely';
 export const LINK_TEXT: Record<ConnectEmailKind, string> = { document_request: 'Upload your documents securely', general: 'Open your secure Margin Connect link' };
 /** On a joint deal one message is written for everyone; these become each applicant's own first name and documents. */
 export const FIRST_NAME = '{{first_name}}';
@@ -60,14 +63,14 @@ export function sendWarnings(input: { to: string; onFile?: string | null; kind: 
 export const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const RED = '#d72d27';
 const BULLET = /^\s*[•\-*–]\s+(.*)$/;
-const anchor = (kind: ConnectEmailKind, url: string, button: boolean) => `<a href="${escapeHtml(url)}" style="${button ? `display:inline-block;background:${RED};color:#ffffff;padding:12px 22px;border-radius:6px;text-decoration:none;font-weight:600` : `color:${RED};font-weight:600`}">${escapeHtml(LINK_TEXT[kind])}</a>`;
+const anchor = (label: string, url: string, button: boolean) => `<a href="${escapeHtml(url)}" style="${button ? `display:inline-block;background:${RED};color:#ffffff;padding:12px 22px;border-radius:6px;text-decoration:none;font-weight:600` : `color:${RED};font-weight:600`}">${escapeHtml(label)}</a>`;
 /** Everything the broker typed is escaped first; only then does the link token become a hyperlink with readable text. */
-const inline = (text: string, kind: ConnectEmailKind, url: string | null, button = false) => escapeHtml(text).split(SECURE_LINK).join(url ? anchor(kind, url, button) : '');
+const inline = (text: string, kind: ConnectEmailKind, url: string | null, page: string | null, button = false) => escapeHtml(text).split(SECURE_LINK).join(url ? anchor(LINK_TEXT[kind], url, button) : '').split(UPLOAD_PAGE).join(page ? anchor(UPLOAD_PAGE_TEXT, page, button) : '');
 /**
  * The HTML email: blank lines separate paragraphs, single line breaks are kept, and lines starting with •, - or *
  * become a bullet list. The link token shows as readable link text (a button when on a line of its own), never the raw address.
  */
-export function renderEmailHtml(body: string, kind: ConnectEmailKind, linkUrl: string | null) {
+export function renderEmailHtml(body: string, kind: ConnectEmailKind, linkUrl: string | null, pageUrl: string | null = null) {
   const blocks: string[] = []; let lines: string[] = []; let bullets: string[] = [];
   const flush = () => {
     if (lines.length) blocks.push(`<p style="margin:0 0 14px">${lines.join('<br>')}</p>`);
@@ -77,23 +80,23 @@ export function renderEmailHtml(body: string, kind: ConnectEmailKind, linkUrl: s
   for (const raw of body.replace(/\r\n?/g, '\n').split('\n')) {
     const bullet = raw.match(BULLET);
     if (!raw.trim()) flush();
-    else if (bullet) { if (lines.length) flush(); bullets.push(inline(bullet[1], kind, linkUrl)); }
-    else { if (bullets.length) flush(); lines.push(inline(raw, kind, linkUrl, raw.trim() === SECURE_LINK)); }
+    else if (bullet) { if (lines.length) flush(); bullets.push(inline(bullet[1], kind, linkUrl, pageUrl)); }
+    else { if (bullets.length) flush(); lines.push(inline(raw, kind, linkUrl, pageUrl, raw.trim() === SECURE_LINK || raw.trim() === UPLOAD_PAGE)); }
   }
   flush();
   return `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#111111">${blocks.join('')}</div>`;
 }
 /** The plain-text alternative: the same words, with the address written out after the link text. */
-export function renderEmailText(body: string, kind: ConnectEmailKind, linkUrl: string | null) {
-  return body.replace(/\r\n?/g, '\n').split(SECURE_LINK).join(linkUrl ? `${LINK_TEXT[kind]}: ${linkUrl}` : '').trim();
+export function renderEmailText(body: string, kind: ConnectEmailKind, linkUrl: string | null, pageUrl: string | null = null) {
+  return body.replace(/\r\n?/g, '\n').split(SECURE_LINK).join(linkUrl ? `${LINK_TEXT[kind]}: ${linkUrl}` : '').split(UPLOAD_PAGE).join(pageUrl ? `${UPLOAD_PAGE_TEXT}: ${pageUrl}` : '').trim();
 }
 
 const first = (name?: string | null) => (name ?? '').trim().split(/\s+/)[0] || 'there';
 const signOff = (brokerName?: string | null) => ['Kind regards,', (brokerName ?? '').trim(), 'Margin'].filter(Boolean).join('\n');
-/** Document request: exactly the items given, one bullet each, and the secure link on its own line. */
-export function documentRequestBody(input: { firstName?: string | null; items: string[]; brokerName?: string | null }) {
+/** Document request: exactly the items given, one bullet each, and the secure link on its own line. `pageItems` are uploaded on the deal's own page, so they follow with that link. */
+export function documentRequestBody(input: { firstName?: string | null; items: string[]; pageItems?: string[]; brokerName?: string | null }) {
   return [`Hi ${first(input.firstName)},`, '', 'To keep your application moving, could you please upload the following documents:', '',
-    ...input.items.map(item => `• ${item}`), '', SECURE_LINK, '', 'If you have any questions, just reply to this email.', '', signOff(input.brokerName)].join('\n');
+    ...input.items.map(item => `• ${item}`), '', SECURE_LINK, '', ...(input.pageItems?.length ? ['Please also upload:', '', ...input.pageItems.map(item => `• ${item}`), '', UPLOAD_PAGE, ''] : []), 'If you have any questions, just reply to this email.', '', signOff(input.brokerName)].join('\n');
 }
 /** The shared message for a joint deal: the usual wording with each applicant's name and documents left to fill in. */
 export const jointRequestBody = (brokerName?: string | null) => documentRequestBody({ firstName: FIRST_NAME, items: [DOCUMENTS], brokerName });

@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { sampleDealDocuments, sampleFactFinds } from './factFindSamples';
-import { SHARED, checkedProgress, declinedByPerson, documentOwner, documentPeople } from './documentPeople';
-import { documentUpdates } from '../../supabase/functions/_shared/documentUpdates';
+import { SHARED, checkedProgress, documentOwner, documentPeople, neededDocuments, requestGroups, startsTicked, type NeededDocument } from './documentPeople';
+import { sectionOf } from './brokerDocuments';
 
 const find = () => sampleFactFinds().find(row => row.id === 'sample-11')!;
 const deal = sampleDealDocuments('sample-lead-ob-11'); const main = { id: 'contact-card-primary-applicant', name: 'Jordan Joint (Sample)', display_order: 0 };
 const people = () => documentPeople(find().fact_find_applicants, [main, ...deal.applicants]);
-const declinedDeal = () => deal.documents.filter(doc => doc.status === 'rejected');
 
 describe('whose document is whose', () => {
   it('joins the two records of one person, and never joins different names', () => {
@@ -16,15 +15,23 @@ describe('whose document is whose', () => {
   it('shared is only a document saved against nobody, whatever it is called', () => {
     expect(documentOwner(people(), null)).toBe(SHARED); expect(documentOwner(people(), 'sample-deal-riley')).toBe('sample-a12'); expect(documentOwner(people(), main.id)).toBe('sample-a11');
   });
-  it('a document awaiting a check is never counted as checked', () => { expect(checkedProgress(['checked', 'awaiting_check', 'reupload', 'waived'])).toMatchObject({ label: '1 of 3 checked OK', done: false }); });
+  it('a document awaiting a check is never counted as checked', () => { expect(checkedProgress(['checked', 'awaiting_check', 'reupload', 'waived'])).toMatchObject({ label: '1 of 3 approved', done: false }); });
 });
-describe('what one re-request covers', () => {
-  const names = (only?: string) => declinedByPerson(people(), 'buying', declinedDeal(), only).map(row => [row.person.key, row.documents.map(doc => doc.name)]);
-  it('every declined document in both lists, each under their own person, and nothing else', () => { expect(names()).toEqual([['sample-a11', ['Most recent payslip', 'Car loan statement']], ['sample-a12', ['Passport photo page']]]); });
-  it('one person when one is chosen', () => { expect(names('sample-a12')).toEqual([['sample-a12', ['Passport photo page']]]); });
-  it('a shared declined document goes to the main applicant only', () => { const rows = declinedByPerson(people(), 'buying', [{ id: 's', name: 'Rates notice', applicant_id: null }], SHARED); expect(rows.map(row => [row.person.key, row.documents.map(doc => doc.name)])).toEqual([['sample-a11', ['Rates notice']]]); });
-  it('previewing the email with every declined document leaves the saved record alone', () => {
-    const riley = find().fact_find_applicants[1]; expect(documentUpdates(riley, 'buying').held.map(row => row.name)).toEqual(['Passport photo page']);
-    const all = documentUpdates(riley, 'buying', true); expect(all.held).toEqual([]); expect(all.lines.find(line => line.kind === 'reupload')!.label).toContain('The photo is blurry'); expect(riley.doc_updates ?? {}).toEqual({});
+describe('what is still needed, and who it is asked of', () => {
+  const needed = (docs = deal.documents.filter(doc => doc.status === 'pending' || doc.status === 'rejected'), from = find()) => neededDocuments(documentPeople(from.fact_find_applicants, [main, ...deal.applicants]), 'buying', docs);
+  const list = (rows: NeededDocument[]) => rows.map(doc => [doc.owner, doc.name, doc.status]);
+  it('lists rejected first, then not uploaded, under each person, and never what is approved or waiting for our check', () => {
+    expect(list(needed())).toEqual([['sample-a11', 'Most recent payslip', 'rejected'], ['sample-a11', 'Car loan statement', 'rejected'], ['sample-a11', 'Everyday account statements — last 3 months', 'not_uploaded'], ['sample-a12', 'Passport photo page', 'rejected'],
+      ['sample-a12', 'Most recent payslip', 'not_uploaded'], ['sample-a12', 'Previous payslip', 'not_uploaded'], ['sample-a12', 'Everyday account statements — last 3 months', 'not_uploaded'], ['sample-a12', 'Gift letter', 'not_uploaded']]);
+  });
+  it('every rejected document starts ticked, nothing else does, and one already asked for again does not', () => {
+    expect(needed().filter(startsTicked).map(doc => doc.name)).toEqual(['Most recent payslip', 'Car loan statement', 'Passport photo page']);
+    const asked = find(); asked.fact_find_applicants[1].doc_updates = { passport: { at: '2027-01-02T00:00:00Z', sent_at: '2027-01-02T00:00:00Z', reupload: true } }; expect(needed(undefined, asked).filter(startsTicked).map(doc => doc.name)).toEqual(['Most recent payslip', 'Car loan statement']);
+  });
+  it('a rejected document that is sent again and approved leaves the list', () => {
+    const jordan = find(); jordan.fact_find_applicants[0].document_requests!.find(row => row.fact_find_item === 'payslip_recent')!.status = 'uploaded'; expect(needed(undefined, jordan).some(doc => doc.name === 'Most recent payslip' && doc.owner === 'sample-a11')).toBe(false); expect(sectionOf('awaiting_check')).toBe('outstanding'); expect(sectionOf('checked')).toBe('approved'); expect(sectionOf('reupload')).toBe('rejected');
+  });
+  it('makes one group, and so one email, per person; a shared document goes to the main applicant', () => {
+    const shared = needed([{ ...deal.documents[2], status: 'rejected' }]); const groups = requestGroups(people(), shared.filter(startsTicked)); expect(groups.map(group => [group.person.key, group.documents.map(doc => doc.name)])).toEqual([['sample-a11', ['Most recent payslip', 'Council rates notice']], ['sample-a12', ['Passport photo page']]]);
   });
 });

@@ -6,7 +6,7 @@ import { factFindCall, type FactFindAnswers, type FactFindTeamMember } from '@/l
 import { TeamStatus } from './FactFindJoint';
 import { BANKSTATEMENTS_BUTTON, ID_TYPES, MAX_FILES_PER_ITEM, PURPOSES, bankStatementsHref, isBankStatementItem, isManualMode, awaitingRequest, checklistFor, documentProgress, groupedChecklist, itemComplete, itemState, purposeLabel, supersededId, type DocItem, type DocState, type DocUpload } from '../../../supabase/functions/_shared/factFindDocuments';
 import { brokerSummary, statusFromState } from '@/lib/brokerDocuments';
-import { ClientAttention, ClientPill, ClientProgress, type ClientStatus } from '@/components/documents/ClientDocuments';
+import { ClientAttention, ClientPill, ClientProgress, ClientReason, ClientSection, type ClientStatus } from '@/components/documents/ClientDocuments';
 import { Tick } from '@/components/documents/DocumentCard';
 import { sampleSentBack } from '@/lib/factFindSamples';
 import { sampleDemoRequest } from '@/lib/factFindRequest';
@@ -85,6 +85,8 @@ export function FactFindDocuments({ demo, token, answers, signed, onBack, busine
   // This applicant's own list, counted the way their broker sees it: uploaded and checked apart, waived items left out.
   const measure = (list: DocItem[]) => brokerSummary(list.filter(i => !i.optional).map(i => statusFromState(itemState(i.key, docs.uploads, { waived }))));
   const counts = measure(items); const sentBack = (item: DocItem) => docs.uploads.some(u => u.item === item.key && u.status === 'rejected');
+  /** Checked by the broker, or not needed: nothing more for the client to do. */
+  const settled = (item: DocItem) => docs.uploads.some(u => u.item === item.key && u.status === 'approved') || item.key in waived;
   const again = items.filter(i => !i.placeholder && sentBack(i));
   // One thing at a time: only the next document has the solid button, in the order the page lists them.
   const order = [...again, ...groupedChecklist(items.filter(i => !i.placeholder && !sentBack(i))).flatMap(group => group.items)]; const next = order.find(i => !i.optional && !(i.key in waived) && !itemComplete(i.key, docs.uploads))?.key;
@@ -106,7 +108,7 @@ export function FactFindDocuments({ demo, token, answers, signed, onBack, busine
   </>;
 
   return <main className="ff-paper min-h-dvh font-[Poppins,sans-serif] pb-16">
-    <section className="docs-calm max-w-xl mx-auto px-5 pt-8 space-y-10">
+    <section className="docs-calm max-w-xl mx-auto px-5 pt-6 space-y-7">
       {!signed && <div className="rounded-xl border border-border bg-card p-4 space-y-3 text-sm" data-testid="documents-before-submit"><p className="font-medium">{business} has asked for some documents.</p><p className="text-muted-foreground">You can add them now. Your fact find isn’t finished yet — you can go back to it any time, and everything you’ve entered is saved.</p>{onBack && <Button className="h-12 w-full text-base" data-testid="back-to-fact-find" onClick={onBack}>Continue your fact find</Button>}</div>}
       {signed && !listing && <Pipeline stages={JOURNEY} current={JOURNEY.length} label="Your progress" />}
       {!listing && aside}
@@ -139,11 +141,11 @@ export function FactFindDocuments({ demo, token, answers, signed, onBack, busine
           : <ClientProgress name={name} docs={counts} business={business}>{!isManualMode(mode) && <p className="text-sm text-muted-foreground">{purposeLabel(docs.purpose)} · <button type="button" className="underline underline-offset-4 min-h-11" onClick={() => setView('purpose')}>Change</button></p>}</ClientProgress>}
         {!review && <ClientAttention count={again.length}>{again.map(card)}</ClientAttention>}
         {!review && chooseId && <div className="docs-card rounded-xl border border-border bg-card p-5 space-y-3" data-testid="choose-photo-id"><h3 className="text-base font-semibold">Photo ID</h3><p className="text-sm text-muted-foreground leading-6">Your broker has asked for photo ID. Choose driver licence or passport to add it.</p><Button type="button" variant="outline" className="w-full h-12 text-base" disabled={!!busy} onClick={() => { setView('id'); window.scrollTo({ top: 0 }); }}>Choose your photo ID</Button></div>}
-        {groupedChecklist(items.filter(i => !i.placeholder && !sentBack(i))).map(group => <div key={group.title} className="space-y-4" data-testid="doc-group" data-group={group.title}>
-            <h2 className="text-xl font-semibold">{group.title === 'Identity' ? 'Your ID' : group.title}</h2>
+        {(['outstanding', 'approved'] as const).map(section => { const own = groupedChecklist(items.filter(i => !i.placeholder && !sentBack(i) && settled(i) === (section === 'approved'))); return own.length > 0 && <ClientSection key={section} section={section}>{own.map(group => <div key={group.title} className="space-y-2" data-testid="doc-group" data-group={group.title}>
+            <p className="text-[13px] font-semibold text-muted-foreground">{group.title === 'Identity' ? 'Your ID' : group.title}</p>
             {group.title === 'Identity' && group.items.some(i => i.group === 'id') && <><button type="button" className="text-sm underline underline-offset-4 min-h-11 text-left" onClick={() => setView('id')}>Use {docs.id_type === 'passport' ? 'driver licence' : 'passport'} instead</button>{oldIdNote}</>}
             {group.items.map(card)}
-          </div>)}
+          </div>)}</ClientSection>; })}
         {listing && aside}
       </>}
 
@@ -160,10 +162,10 @@ export function ItemCard({ next = true, item, upload, done, waived, busy, disabl
   const [showUpload, setShowUpload] = useState(false); const uploadOpen = !bankLink || showUpload || files.length > 0;
   const flagged = upload?.status === 'rejected'; const arrived = !!upload?.external && !files.length && !flagged;
   const status: ClientStatus = waived && !done ? 'waived' : flagged ? 'again' : done ? locked ? 'checked' : 'uploaded' : item.optional ? 'optional' : 'todo';
-  return <div className="docs-card rounded-xl border border-border bg-card p-5 space-y-4" data-testid={`doc-item-${item.key}`} data-complete={done} data-attention={flagged}>
-    <div className="space-y-2"><div className="flex items-start justify-between gap-3"><h3 className="min-w-0 text-lg font-semibold leading-6 break-words">{item.name}</h3>{status === 'checked' && <Tick label="Checked" />}</div><ClientPill status={status} /><p className="text-[15px] leading-6 text-muted-foreground">{item.hint}</p></div>
+  return <div className="docs-card rounded-xl border border-border bg-card p-4 space-y-3" data-testid={`doc-item-${item.key}`} data-complete={done} data-attention={flagged}>
+    <div className="space-y-1.5"><div className="flex items-start justify-between gap-3"><h3 className="min-w-0 text-base font-semibold leading-6 break-words">{item.name}</h3>{status === 'checked' && <Tick label="Checked" />}</div><ClientPill status={status} /><p className={locked ? 'sr-only' : 'text-sm leading-5 text-muted-foreground'}>{item.hint}</p></div>
     {waived && !done && <p className="text-sm text-muted-foreground" data-testid="doc-waived">Not needed — your broker has waived this one.</p>}
-    {flagged && <p className="text-[15px] leading-6 font-medium text-destructive bg-destructive/5 rounded-lg p-4" data-testid="doc-flagged">Please send this again{upload.rejection_reason ? `: ${upload.rejection_reason}` : '.'}</p>}
+    {flagged && <ClientReason testId="doc-flagged" reason={upload.rejection_reason} />}
     {files.length > 0 && <ul className="space-y-2">{files.map(file => <li key={file.id} className="flex items-center gap-2 rounded-lg bg-card border border-border pl-3 pr-1 min-h-11 text-sm"><FileText className="w-4 h-4 text-muted-foreground shrink-0" /><span className="truncate flex-1">{file.file_name}</span>{file.test && <span className="text-[11px] rounded-full bg-warning/10 text-warning px-2 py-0.5 shrink-0">Test upload</span>}{!locked && <Button type="button" variant="ghost" size="icon" className="h-11 w-11 shrink-0 text-muted-foreground" disabled={disabled} aria-label={`Remove ${file.file_name}`} onClick={() => onRemove(file.id)}><Trash2 className="w-4 h-4" /></Button>}</li>)}</ul>}
     <input ref={input} type="file" multiple={item.multiple} className="hidden" aria-label={`Upload ${item.name}`} onChange={e => { const list = Array.from(e.target.files ?? []); e.target.value = ''; if (list.length) onUpload(list); }} />
     {/* A problem with this document is shown on its own card, next to the button it relates to. */}

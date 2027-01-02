@@ -1,13 +1,17 @@
 // Pure rules behind the broker's view of a client's requested documents: the same grouping the client sees, one set of
-// status words, the progress counts, and what Approve / Decline / Remove change. The database and the fact-find
+// status words, the progress counts, and what Approve / Reject / Remove change. The database and the fact-find
 // function apply the same rules; the `apply…` helpers mirror them for sample mode, where nothing is saved.
 import { BANKSTATEMENTS_RECEIVED, PHOTO_ID, hasRequest, isBankStatementItem, isManualMode, requestKey, type DocItem, type DocStateKey } from '../../supabase/functions/_shared/factFindDocuments';
 import { type DocLine, type FactFindApplicantRow, type FactFindFileRow, type FactFindRequestRow, type FactFindRow } from './factFindBroker';
 
 export type BrokerStatus = 'not_sent' | 'not_uploaded' | 'awaiting_check' | 'checked' | 'reupload' | 'waived';
-export const BROKER_STATUS_LABEL: Record<BrokerStatus, string> = { not_sent: 'Not sent to client yet', not_uploaded: 'Not uploaded', awaiting_check: 'Uploaded — awaiting check', checked: 'Checked OK', reupload: 'Declined — needs re-upload', waived: 'Waived' };
+export const BROKER_STATUS_LABEL: Record<BrokerStatus, string> = { not_sent: 'Not sent to client yet', not_uploaded: 'Not uploaded', awaiting_check: 'Uploaded — awaiting check', checked: 'Approved', reupload: 'Rejected', waived: 'Waived' };
 const FROM_STATE: Record<DocStateKey, BrokerStatus> = { needed: 'not_uploaded', requested: 'not_uploaded', received: 'awaiting_check', checked: 'checked', flagged: 'reupload', waived: 'waived' };
 export const statusFromState = (state: DocStateKey) => FROM_STATE[state];
+/** Where a document sits under its person. Outstanding is not uploaded yet, or uploaded and waiting for a check. */
+export type DocumentSectionKey = 'rejected' | 'outstanding' | 'approved' | 'not_needed';
+export const DOCUMENT_SECTIONS: [DocumentSectionKey, string][] = [['rejected', 'Rejected'], ['outstanding', 'Outstanding'], ['approved', 'Approved'], ['not_needed', 'Not needed']];
+export const sectionOf = (status: BrokerStatus): DocumentSectionKey => status === 'reupload' ? 'rejected' : status === 'checked' ? 'approved' : status === 'waived' ? 'not_needed' : 'outstanding';
 /** The same words for a deal document request, from its saved status. */
 export function statusFromRequest(doc: { status: string; requested_at?: string | null }): BrokerStatus {
   if (doc.status === 'approved') return 'checked';

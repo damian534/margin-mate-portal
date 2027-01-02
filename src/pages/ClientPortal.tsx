@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { Toaster as Sonner } from '@/components/ui/sonner';
 import { FileText, Upload, CheckCircle2, Shield, ExternalLink, Loader2 } from 'lucide-react';
 import { Tick } from '@/components/documents/DocumentCard';
-import { ClientAttention, ClientPill, ClientProgress, type ClientStatus } from '@/components/documents/ClientDocuments';
+import { ClientAttention, ClientPill, ClientProgress, ClientReason, ClientSection, type ClientStatus } from '@/components/documents/ClientDocuments';
 import { samplePortal } from '@/lib/factFindSamples';
 import { extractFirstUrl } from '@/lib/extractUrl';
 import { brokerSummary, portalGroups, statusFromRequest } from '@/lib/brokerDocuments';
@@ -199,10 +199,10 @@ export default function ClientPortal() {
     const bankHref = isBankStatementRequest(doc) ? (bankLink ?? bankStatementsHref(extractFirstUrl(doc.description))) : null;
     const uploadOpen = !bankHref || !!uploadShown[doc.id] || doc.status === 'rejected' || (doc.files?.length ?? 0) > 0;
     const next = doc.id === nextId; const status = STATUS[doc.status] ?? 'todo'; const files = doc.files?.length ? doc.files : doc.file_name ? [{ id: doc.id, file_name: doc.file_name, uploaded_at: '' }] : [];
-    return <div key={doc.id} className="docs-card rounded-xl border border-border bg-card p-5 space-y-4" data-testid={`portal-doc-${doc.id}`}>
-      <div className="space-y-2"><div className="flex items-start justify-between gap-3"><h3 className="min-w-0 text-lg font-semibold leading-6 break-words">{doc.name}</h3>{status === 'checked' && <Tick label="Checked" />}</div><ClientPill status={status} />
-        {doc.description && <p className="text-[15px] leading-6 text-muted-foreground whitespace-pre-wrap break-words">{linkify(doc.description)}</p>}</div>
-      {doc.status === 'rejected' && <p className="rounded-lg bg-destructive/5 p-4 text-[15px] leading-6 font-medium text-destructive" data-testid="portal-reason">Please send this again{doc.rejection_reason ? `: ${doc.rejection_reason}` : '.'}</p>}
+    return <div key={doc.id} className="docs-card rounded-xl border border-border bg-card p-4 space-y-3" data-testid={`portal-doc-${doc.id}`}>
+      <div className="space-y-1.5"><div className="flex items-start justify-between gap-3"><h3 className="min-w-0 text-base font-semibold leading-6 break-words">{doc.name}</h3>{status === 'checked' && <Tick label="Checked" />}</div><ClientPill status={status} />
+        {doc.description && doc.status !== 'approved' && <p className="text-sm leading-5 text-muted-foreground whitespace-pre-wrap break-words">{linkify(doc.description)}</p>}</div>
+      {doc.status === 'rejected' && <ClientReason testId="portal-reason" reason={doc.rejection_reason} />}
       {files.length > 0 && <ul className="space-y-2">{files.map(f => <li key={f.id} className="flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 text-sm"><FileText className="w-4 h-4 shrink-0 text-muted-foreground" /><span className="truncate">{f.file_name}</span></li>)}</ul>}
       {doc.status !== 'approved' && <>
         {bankHref && (
@@ -275,12 +275,13 @@ export default function ClientPortal() {
   };
   return <main className="ff-paper min-h-dvh font-[Poppins,sans-serif] pb-16">
     <Sonner />
-    <section className="docs-calm mx-auto max-w-xl space-y-10 px-5 pt-8">
+    <section className="docs-calm mx-auto max-w-xl space-y-7 px-5 pt-6">
       {demo && <p className="border-l-2 border-warning pl-3 text-sm text-muted-foreground">Sample page. Nothing you choose here is uploaded or saved.</p>}
       <ClientProgress name={`Welcome, ${applicantName || leadName}`} docs={measure} business="Your broker" {...(documents.length ? {} : { title: 'Nothing to do yet.', hint: 'No documents have been requested yet.' })} />
       <ClientAttention count={again.length}>{again.map(card)}</ClientAttention>
-      {portalGroups(own).map(({ title, items }) => <div key={title} className="space-y-4"><h2 className="text-xl font-semibold">{title === 'Identity' ? 'Your ID' : title}</h2>{items.map(card)}</div>)}
-      {shared.length > 0 && <div className="space-y-4" data-testid="portal-shared"><h2 className="text-xl font-semibold">Shared</h2>{shared.map(card)}</div>}
+      {(['outstanding', 'approved'] as const).map(section => { const here = (doc: DocumentRequest) => (doc.status === 'approved') === (section === 'approved'); const mine = portalGroups(own.filter(here)); const both = shared.filter(here);
+        return (mine.length > 0 || both.length > 0) && <ClientSection key={section} section={section}>{mine.map(({ title, items }) => <div key={title} className="space-y-2"><p className="text-[13px] font-semibold text-muted-foreground">{title === 'Identity' ? 'Your ID' : title}</p>{items.map(card)}</div>)}
+          {both.length > 0 && <div className="space-y-2" data-testid="portal-shared"><p className="text-[13px] font-semibold text-muted-foreground">Shared</p>{both.map(card)}</div>}</ClientSection>; })}
       <p className="text-sm leading-6 text-muted-foreground">Your information is sent and stored securely. If you have any questions, please contact your broker.</p>
     </section>
   </main>;

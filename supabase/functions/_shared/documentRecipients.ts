@@ -26,6 +26,12 @@ export function factFindRecipients(lead: DealLead, people: FactFindPerson[], dea
       email: options.map(validAddress).find(Boolean) ?? null, badEmail: options.map(value => (value ?? '').trim()).find(Boolean) ?? null };
   }).map(person => ({ ...person, badEmail: person.email ? null : person.badEmail }));
 }
+export type DealDocument = { id: string; name: string; status: string; rejection_reason?: string | null; applicant_id?: string | null };
+/** The deal's own record for a fact find applicant, and the deal documents emailed to them: their own, and for the main applicant the shared ones too. */
+export function dealDocumentsFor(person: FactFindPerson, deal: DealPerson[], docs: DealDocument[]): { dealApplicantId: string | null; documents: DealDocument[] } {
+  const primary = person.display_order === 0; const row = primary ? deal.find(one => one.display_order === 0) : dealRecord(person, deal.filter(one => one.display_order !== 0));
+  return { dealApplicantId: row?.id ?? null, documents: docs.filter(doc => (doc.status === 'pending' || doc.status === 'rejected') && (doc.applicant_id ? doc.applicant_id === row?.id : primary)) };
+}
 /** People on the deal who have no place on the fact find, so they have no personal link and cannot be emailed from it. */
 export function notOnFactFind(lead: DealLead, people: FactFindPerson[], deal: DealPerson[], contact?: { name: string; email?: string | null } | null): string[] {
   const known = (name: string, email?: string | null) => key(name) === key(`${lead.first_name ?? ''} ${lead.last_name ?? ''}`) || people.some(person => key(person.name) === key(name) || (person.display_order !== 0 && sameAddress(person.email, email)));

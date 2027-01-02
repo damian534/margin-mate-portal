@@ -92,7 +92,7 @@ describe('uploaded and checked are shown apart', () => {
   it('the client’s own page separates checked from uploaded and says All done only once all are checked', () => {
     const page = (find: FactFindRow) => { cleanup(); render(<FactFindDocuments demo={false} token="t" answers={{} as never} signed={{ name: null, at: '2026-12-26T00:00:00Z' }} business="Margin" initial={clientDocState(find, find.fact_find_applicants[0]) as never} team={[]} onDemoChange={() => undefined} onRestartDemo={() => undefined} />); return screen.getByTestId('doc-progress').textContent; };
     const find = all(); expect(page(applyDocReview(find, 'sample-a6', item(find, 'medicare'), 'checked'))).toContain('4 of 4 uploaded, 1 checked'); expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Everything is uploaded. Thank you.'); expect(screen.getAllByText('Uploaded — we’re checking it')).toHaveLength(3); expect(screen.getAllByLabelText('Checked')).toHaveLength(1);
-    expect(page(applyDocReview(find, 'sample-a6', item(find, 'medicare'), 'flagged', 'Blurry'))).toContain('3 of 4 uploaded, 0 checked · 1 needs re-upload'); expect(page(applyDocReview(find, 'sample-a6', item(find, 'medicare'), 'waived'))).toContain('3 of 3 uploaded');
+    expect(page(applyDocReview(find, 'sample-a6', item(find, 'medicare'), 'flagged', 'Blurry'))).toContain('3 of 4 uploaded, 0 checked · 1 to send again'); expect(page(applyDocReview(find, 'sample-a6', item(find, 'medicare'), 'waived'))).toContain('3 of 3 uploaded');
     expect(page(check(find))).toContain('4 of 4 uploaded, 4 checked'); expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('All done. Thank you.');
   });
 });
@@ -104,7 +104,7 @@ describe('every screen shows the same two figures for one client', () => {
     const want = ['Fact find100%Completed', 'Documents50% uploaded4 of 8 uploaded, 2 checkedChecked OKAwaiting check'];
     board('board'); expect(read((await screen.findAllByTestId('kanban-card')).find(card => card.dataset.deal === 'sample-lead-ob-4')!)).toEqual(want); cleanup();
     board('list'); expect(read((await screen.findAllByTestId('onboarding-row')).find(row => row.dataset.deal === 'sample-lead-ob-4')!)).toEqual(want); expect(document.body.textContent).not.toContain('% complete'); cleanup();
-    wrap(<DealDocumentChecklist leadId="sample-lead-ob-4" isPreviewMode />); expect(within(await screen.findByTestId('deal-documents-summary')).getByTestId('documents-progress').textContent).toBe(want[1]); expect(screen.queryByTestId('fact-find-progress')).toBeNull(); expect(screen.getByTestId('person-progress').textContent).toBe('2 of 8 checked OK · 2 awaiting check'); cleanup();
+    wrap(<DealDocumentChecklist leadId="sample-lead-ob-4" isPreviewMode />); expect(within(await screen.findByTestId('deal-documents-summary')).getByTestId('documents-progress').textContent).toBe(want[1]); expect(screen.queryByTestId('fact-find-progress')).toBeNull(); expect(screen.getByTestId('person-progress').textContent).toBe('2 of 8 approved · 2 awaiting check'); cleanup();
     const find = sampleFactFinds()[3]; wrap(<BrokerDocuments find={find} applicant={find.fact_find_applicants[0]} />); expect(screen.getByTestId('documents-count').textContent).toBe('Documents 50% uploaded · 4 of 8 uploaded, 2 checked');
   });
 });

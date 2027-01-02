@@ -34,11 +34,10 @@ describe('one applicant’s own document actions', () => {
     fireEvent.change(within(dialog).getByLabelText('Document name'), { target: { value: 'TEST letter' } }); fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
     expect(within(dialog).getByRole('alert').textContent).toContain('has not been added yet'); expect(mocks.rpc).not.toHaveBeenCalled();
   });
-  it('declining offers to ask for it again, which only adds it to the pending updates', async () => {
-    show(); fireEvent.click(within(within(screen.getByTestId(A)).getByTestId('broker-doc-passport')).getByRole('button', { name: 'Decline' })); const dialog = await screen.findByTestId('decline-dialog');
-    expect(within(dialog).getByRole('checkbox', { name: /Ask Frankie to re-upload/ })).toHaveAttribute('aria-checked', 'true');
-    fireEvent.change(within(dialog).getByLabelText('Reason the client will see'), { target: { value: 'Blurry' } }); fireEvent.click(within(dialog).getByRole('button', { name: 'Decline document' }));
-    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith('fact_find_ask_reupload', { _applicant_id: A, _item: 'passport', _on: true }));
+  it('rejecting only records the reason: the client is not asked again or emailed until a request is confirmed', async () => {
+    show(); fireEvent.click(within(within(screen.getByTestId(A)).getByTestId('broker-doc-passport')).getByRole('button', { name: 'Reject' })); const dialog = await screen.findByTestId('decline-dialog');
+    fireEvent.change(within(dialog).getByLabelText('Reason the client will see'), { target: { value: 'Blurry' } }); fireEvent.click(within(dialog).getByRole('button', { name: 'Reject document' }));
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalled()); expect(mocks.rpc).not.toHaveBeenCalled();
     expect(mocks.invoke.mock.calls.map(call => [call[0], call[1].body.action])).toEqual([['fact-find', 'doc_review']]);
   });
   it('shows what is waiting, and the one send names and reaches only that applicant', async () => {

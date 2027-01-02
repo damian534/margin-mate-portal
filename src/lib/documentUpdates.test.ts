@@ -12,6 +12,7 @@ import { dealDocuments } from './dealProgress';
 import type { FactFindRow } from './factFindBroker';
 
 const LEAD = '11111111-1111-4111-8111-111111111111'; const FIND = '22222222-2222-4222-8222-222222222222'; const ONE = '44444444-4444-4444-8444-444444444441'; const TWO = '44444444-4444-4444-8444-444444444442';
+const CAR = '55555555-5555-4555-8555-555555555551'; const ATTEMPT = '66666666-6666-4666-8666-666666666666';
 const AT = '2027-01-02T01:00:00Z';
 const row = (item: string, status: string, reason?: string) => ({ fact_find_item: item, status, rejection_reason: reason ?? null, document_request_files: [{ id: `f-${item}` }] });
 /** Three declines, one new document, one checked, one awaiting a check, one waived. */
@@ -23,7 +24,7 @@ describe('what one applicant is told', () => {
   it('lists only outstanding, new and declined items, with the reason, and never what is received, checked or waived', () => {
     const updates = documentUpdates(sam(), 'buying');
     expect(updates.lines.map(line => line.label)).toEqual(['Most recent payslip — needs re-upload: Page 2 is missing', 'Gift letter (Income) — Signed by your parents', 'Everyday account statements — last 3 months', 'Savings account statements — last 3 months — needs re-upload: Wrong secure_link account', 'Tax returns — last 2 years — needs re-upload: Only one year']);
-    expect(updatesSummary(updates)).toBe('3 declined, 1 new document — not sent yet');
+    expect(updatesSummary(updates)).toBe('3 rejected, 1 new document — not sent yet');
   });
   it('a declined item nobody asked for again is held back; one already emailed is still listed but no longer pending', () => {
     const person = sam(); person.doc_updates = { tax_returns: { at: AT, sent_at: AT, reupload: true } }; const updates = documentUpdates(person, 'buying');
@@ -45,25 +46,33 @@ describe('what one applicant is told', () => {
 
 function world(answer?: () => SendOutcome | undefined, signInEmail = 'broker@example.com') {
   const people: Record<string, UpdatePerson> = { [ONE]: { signed_at: AT, doc_mode: 'manual', doc_request: { items: ['medicare', 'contract_of_sale'] }, doc_updates: { contract_of_sale: { at: AT } }, document_requests: [row('medicare', 'rejected', 'Blurry')] }, [TWO]: sam() };
-  const sent = new Map<string, Outgoing>(); const records: EmailRecord[] = []; const dropped: string[] = [];
-  const person = (id: string, name: string, email: string, primary: boolean) => ({ applicantId: id, name, firstName: name.split(' ')[0], primary, email, badEmail: null, lastEmailedAt: null, link: { factFindId: FIND, applicantId: id, expiresAt: null }, updates: documentUpdates(people[id], 'buying'), updatesAskingDeclined: documentUpdates(people[id], 'buying', true) });
+  const sent = new Map<string, Outgoing>(); const records: EmailRecord[] = []; const dropped: string[] = []; const pages: unknown[] = [];
+  const person = (id: string, name: string, email: string, primary: boolean) => ({ applicantId: id, name, firstName: name.split(' ')[0], primary, email, badEmail: null, lastEmailedAt: null, link: { factFindId: FIND, applicantId: id, expiresAt: null }, updates: documentUpdates(people[id], 'buying'), updatesAskingDeclined: documentUpdates(people[id], 'buying', true), ...(id === TWO ? { dealApplicantId: 'deal-sam', dealDocuments: [{ id: CAR, name: 'Car loan statement', status: 'rejected', rejection_reason: 'Too old', applicant_id: 'deal-sam' }] } : {}) });
   const deps: Deps = {
     caller: async () => ({ id: 'u', signInEmail, email: 'broker@example.com', name: 'TEST Broker', roles: ['broker_staff'] }),
     context: async (): Promise<EmailContext> => ({ leadId: LEAD, factFindId: FIND, clientEmail: 'alex@example.com', clientFirstName: 'Alex', link: null, recipients: [person(ONE, 'Alex Dummy', 'alex@example.com', true), person(TWO, 'Sam Dummy', 'sam@example.com', false)] }),
-    mintLink: async (link, attempt) => ({ id: `link-${link.applicantId}`, url: `https://x.example/fact-find/${link.applicantId}-${attempt}`, created: true }), dropLink: async id => { dropped.push(id); },
+    mintLink: async (link, attempt) => ({ id: `link-${link.applicantId}`, url: `https://x.example/fact-find/${link.applicantId}-${attempt}`, created: true }), dropLink: async id => { dropped.push(id); }, uploadPage: async (_, who) => { pages.push(who); return `https://x.example/upload/${who}`; },
     send: async email => { const refused = answer?.(); if (refused) return refused; if (!sent.has(email.idempotencyKey)) sent.set(email.idempotencyKey, email); return { ok: true, id: email.idempotencyKey }; },
     markSent: async (id, entries) => { const updates = people[id].doc_updates as Record<string, { at: string; sent_at?: string }>; for (const key of Object.keys(entries)) updates[key] = { ...updates[key], sent_at: AT }; },
     record: async entry => { records.push(entry); return true; },
   };
   const call = (action: string, extra: Record<string, unknown> = {}) => handleConnectEmail({ action, fact_find_id: FIND, applicant_id: TWO, ...extra }, deps);
-  return { call, people, sent, records, dropped, deps };
+  return { call, people, sent, records, dropped, pages, deps };
 }
 describe('Send updates to one applicant', () => {
-  it('re-request preview adds every declined document without saving it, and that exact email sends once it is asked for', async () => {
-    const w = world(); const ask = { applicant_id: ONE }; expect((await w.call('update_preview', ask)).body.body).not.toContain('Blurry');
-    const preview = (await w.call('update_preview', { ...ask, ask_declined: true })).body; expect(preview.body).toContain('needs re-upload: Blurry'); expect(preview.held).toEqual([]); expect(w.people[ONE].doc_updates).toEqual({ contract_of_sale: { at: AT } }); expect(w.sent.size).toBe(0);
-    expect((await w.call('update_send', { ...ask, to: preview.to, body: preview.body, ask_declined: true })).status).toBe(409); // not asked for yet, so refused
-    (w.people[ONE].doc_updates as Record<string, unknown>).medicare = { at: AT, reupload: true }; expect((await w.call('update_send', { ...ask, to: preview.to, body: preview.body })).status).toBe(200); expect([...w.sent.values()].map(email => email.to)).toEqual(['alex@example.com']);
+  it('“Request selected” is one email with exactly the ticked documents from both lists, and nothing is saved or sent before it is confirmed', async () => {
+    const w = world(); const ask = { applicant_id: TWO, items: ['tax_returns'], deal_documents: [CAR] }; const before = JSON.stringify(w.people[TWO].doc_updates);
+    const preview = (await w.call('update_preview', ask)).body; const bullets = (body: unknown) => String(body).split('\n').filter(line => line.startsWith('• '));
+    expect(bullets(preview.body)).toEqual(['• Tax returns — last 2 years — needs re-upload: Only one year', '• Car loan statement — needs re-upload: Too old']); expect(w.sent.size).toBe(0); expect(w.pages).toEqual([]); expect(JSON.stringify(w.people[TWO].doc_updates)).toBe(before);
+    const send = () => w.call('update_send', { ...ask, to: preview.to, body: preview.body, attempt_id: ATTEMPT }); expect((await send()).body).toMatchObject({ sent: true }); await send();
+    const emails = [...w.sent.values()]; expect(emails.map(email => email.to)).toEqual(['sam@example.com']); expect(emails[0].html).toContain('https://x.example/upload/deal-sam'); expect(emails[0].html).toContain(`/fact-find/${TWO}-`); expect(emails[0].html + emails[0].text).not.toMatch(/\{\{|Page 2|Gift letter/);
+    const saved = w.people[TWO].doc_updates as Record<string, { sent_at?: string }>; expect(saved.tax_returns.sent_at).toBe(AT); expect(saved.payslip_recent.sent_at).toBeUndefined();
+  });
+  it('a selection of a rejected document sends only once it has been asked for, and never carries someone else’s or a settled document', async () => {
+    const w = world(); const ask = { applicant_id: ONE, items: ['medicare'], deal_documents: [] }; const preview = (await w.call('update_preview', ask)).body; expect(preview.body).toContain('needs re-upload: Blurry'); expect(preview.body).not.toContain('Contract of sale');
+    const send = () => w.call('update_send', { ...ask, to: preview.to, body: preview.body, attempt_id: ATTEMPT }); expect((await send()).status).toBe(409);
+    (w.people[ONE].doc_updates as Record<string, unknown>).medicare = { at: AT, reupload: true }; expect((await send()).status).toBe(200); expect([...w.sent.values()].map(email => email.to)).toEqual(['alex@example.com']);
+    expect((await w.call('update_preview', { ...ask, deal_documents: [CAR] })).status).toBe(409); expect((await w.call('update_preview', { ...ask, applicant_id: TWO })).status).toBe(409); expect((await w.call('update_preview', { ...ask, items: [] })).status).toBe(400);
   });
   it('three declines and one extra document are one email, to that applicant only, and then nothing is pending', async () => {
     const w = world(); const preview = (await w.call('update_preview')).body; expect(w.sent.size).toBe(0);

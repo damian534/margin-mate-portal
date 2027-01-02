@@ -53,19 +53,19 @@ describe('broker view of the client’s document page', () => {
     expect(broker).toEqual(client); expect(broker.length).toBeGreaterThan(1);
     expect(screen.getByTestId('documents-count').textContent).toBe('Documents 50% uploaded · 2 of 4 uploaded, 0 checked');
   });
-  it('offers only Remove (never Approve or Decline) while nothing is uploaded', () => {
+  it('offers only Remove (never Approve or Reject) while nothing is uploaded', () => {
     render(<BrokerDocuments find={dummy()} applicant={dummy().fact_find_applicants[0]} />);
     const row = within(screen.getByTestId('broker-doc-income_statement'));
-    expect(row.getByText('Not uploaded')).toBeTruthy(); expect(row.queryByRole('button', { name: 'Approve' })).toBeNull(); expect(row.queryByRole('button', { name: 'Decline' })).toBeNull(); expect(row.getByRole('button', { name: 'Remove' })).toBeTruthy();
+    expect(row.getByText('Not uploaded')).toBeTruthy(); expect(row.queryByRole('button', { name: 'Approve' })).toBeNull(); expect(row.queryByRole('button', { name: 'Reject' })).toBeNull(); expect(row.getByRole('button', { name: 'Remove' })).toBeTruthy();
   });
   it('approve, decline with a reason and remove update the broker list and what the client reads, keeping every file and sending nothing', async () => {
     let now = dummy(); render(<Broker start={now} seen={find => { now = find; }} />);
     const row = (key: string) => within(screen.getByTestId(`broker-doc-${key}`));
     fireEvent.click(row('medicare').getByRole('button', { name: 'Approve' }));
-    expect(row('medicare').getByText('Checked OK')).toBeTruthy(); expect(screen.getByTestId('documents-count').textContent).toContain('2 of 4 uploaded, 1 checked');
-    fireEvent.click(row('payslip_recent').getByRole('button', { name: 'Decline' }));
-    fireEvent.change(screen.getByLabelText('Reason the client will see'), { target: { value: 'Page 2 is missing' } }); fireEvent.click(screen.getByRole('button', { name: 'Decline document' }));
-    expect(row('payslip_recent').getByText('Declined — needs re-upload')).toBeTruthy(); expect(row('payslip_recent').getByText('Declined: Page 2 is missing')).toBeTruthy(); expect(row('payslip_recent').getByText(/payslip_recent\.pdf/)).toBeTruthy();
+    expect(row('medicare').getByText('Approved')).toBeTruthy(); expect(screen.getByTestId('documents-count').textContent).toContain('2 of 4 uploaded, 1 checked');
+    fireEvent.click(row('payslip_recent').getByRole('button', { name: 'Reject' }));
+    fireEvent.change(screen.getByLabelText('Reason the client will see'), { target: { value: 'Page 2 is missing' } }); fireEvent.click(screen.getByRole('button', { name: 'Reject document' }));
+    expect(row('payslip_recent').getByText('Rejected')).toBeTruthy(); expect(row('payslip_recent').getByText('Reason: Page 2 is missing')).toBeTruthy(); expect(row('payslip_recent').getByText(/payslip_recent\.pdf/)).toBeTruthy();
     expect(screen.getByTestId('documents-count').textContent).toBe('Documents 25% uploaded · 1 of 4 uploaded, 1 checked');
     const before = now; fireEvent.click(row('medicare').getByRole('button', { name: 'Remove' }));
     expect(screen.getByTestId('remove-dialog').textContent).toContain('Remove “Medicare card” for Frankie Review (Sample)?');
@@ -78,7 +78,7 @@ describe('broker view of the client’s document page', () => {
     expect(auditTrail(now).some(event => event.text.includes('Document request removed — removed Medicare card — by Sample Broker · 1 uploaded file kept'))).toBe(true);
     expect(mocks.calls).toEqual([]); expect(mocks.rpc).not.toHaveBeenCalled();
     cleanup(); clientPage(now);
-    expect(screen.queryByTestId('doc-item-medicare')).toBeNull(); expect(screen.getByTestId('doc-flagged').textContent).toBe('Please send this again: Page 2 is missing'); expect(screen.getByTestId('doc-progress').textContent).toContain('0 of 3');
+    expect(screen.queryByTestId('doc-item-medicare')).toBeNull(); expect(screen.getByTestId('doc-flagged').textContent).toBe('What to fix: Page 2 is missing'); expect(screen.getByTestId('doc-progress').textContent).toContain('0 of 3');
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
   it('saves a removal only through the checked database action', async () => {
@@ -118,9 +118,9 @@ describe('documents requested on the deal', () => {
     expect(mocks.deletes).toEqual([]); expect(mocks.storageRemoved).not.toHaveBeenCalled(); expect(mocks.fetch).not.toHaveBeenCalled();
   });
   it('declines with a required reason, keeping the file and sending nothing', async () => {
-    const row = await show(); fireEvent.click(within(row).getByRole('button', { name: 'Decline' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Decline document' })); expect(mocks.updates).toEqual([]);
-    fireEvent.change(screen.getByLabelText('Reason the client will see'), { target: { value: 'Too old' } }); fireEvent.click(screen.getByRole('button', { name: 'Decline document' }));
+    const row = await show(); fireEvent.click(within(row).getByRole('button', { name: 'Reject' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reject document' })); expect(mocks.updates).toEqual([]);
+    fireEvent.change(screen.getByLabelText('Reason the client will see'), { target: { value: 'Too old' } }); fireEvent.click(screen.getByRole('button', { name: 'Reject document' }));
     await waitFor(() => expect(mocks.updates[0]?.values).toMatchObject({ status: 'rejected', rejection_reason: 'Too old', reviewed_by: 'staff-1' }));
     expect(mocks.deletes).toEqual([]); expect(mocks.storageRemoved).not.toHaveBeenCalled(); expect(mocks.fetch).not.toHaveBeenCalled();
   });

@@ -33,7 +33,7 @@ const SAMPLE_FROM = 'Sample Broker <notifications@margin.com.au>';
 
 /** The email as the client will see it. Links are shown but go nowhere here: the real address exists only once the email is sent. */
 export function EmailPreview({ body, kind, label }: { body: string; kind: ConnectEmailKind; label: string }) {
-  const html = useMemo(() => renderEmailHtml(body, kind, '#'), [body, kind]);
+  const html = useMemo(() => renderEmailHtml(body, kind, '#', '#'), [body, kind]);
   return <div role="region" aria-label={label} data-testid="email-preview" className="min-h-24 rounded-md border border-border bg-white p-4 text-left break-words [overflow-wrap:anywhere]" onClick={event => { if ((event.target as HTMLElement).closest('a')) event.preventDefault(); }} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 

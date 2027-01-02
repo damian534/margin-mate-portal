@@ -5,7 +5,8 @@ import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { sendWorkflowEmail } from '../_shared/workflowEmail.ts';
 import { documentUpdates } from '../_shared/documentUpdates.ts';
-import { factFindRecipients, notOnFactFind, sameAddress } from '../_shared/documentRecipients.ts';
+import { dealDocumentsFor, factFindRecipients, notOnFactFind, sameAddress } from '../_shared/documentRecipients.ts';
+import { applicantPortalUrl } from '../_shared/dealDocumentEmail.ts';
 import { auditFactFind, handleConnectEmail, type Deps } from './handler.ts';
 
 const PUBLIC_URL = 'https://connect.margin.com.au';
@@ -23,6 +24,8 @@ const Body = z.object({
   body: z.string().max(10_000).optional(), attempt_id: z.string().uuid().optional(),
   // Joint deals: one message per applicant. `to` is what the broker saw, and is refused if the saved address is different.
   recipients: z.array(z.object({ applicant_id: z.string().uuid(), to: z.string().max(254), body: z.string().max(10_000) }).strict()).max(12).optional(),
+  // “Request selected”: only these fact find items and deal documents, in one email to this applicant.
+  items: z.array(z.string().max(80)).min(1).max(80).optional(), deal_documents: z.array(z.string().uuid()).max(80).optional(),
   not_emailing: z.array(z.string().uuid()).max(12).optional(),
 }).strict();
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
@@ -58,13 +61,14 @@ Deno.serve(async req => {
         if (!allowed) return null;
         const { data: lead } = await caller.from('leads').select('id,first_name,last_name,email,co_applicant_contact_id').eq('id', leadId).maybeSingle();
         if (!lead) return null;
-        const [findRead, dealRead, contactRead] = await Promise.all([
+        const [findRead, dealRead, contactRead, docsRead] = await Promise.all([
           db.from('fact_finds').select('id,doc_purpose,email_history,fact_find_applicants(id,name,email,display_order,source_applicant_id,signed_at,doc_id_type,doc_mode,doc_request,doc_waived,doc_updates,answers,document_requests(fact_find_item,status,rejection_reason,file_name,removed_at,document_request_files(id)),fact_find_links(id,expires_at,revoked_at))').eq('deal_id', lead.id).maybeSingle(),
           db.from('lead_applicants').select('id,name,email,display_order').eq('lead_id', lead.id),
           lead.co_applicant_contact_id ? db.from('contacts').select('first_name,last_name,email').eq('id', lead.co_applicant_contact_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+          db.from('document_requests').select('id,name,status,rejection_reason,applicant_id').eq('lead_id', lead.id).is('fact_find_applicant_id', null).is('removed_at', null).in('status', ['pending', 'rejected']).order('created_at').order('id'),
         ]);
         // A failed read must stop the send, or an applicant could be left out without anyone knowing.
-        if (findRead.error || dealRead.error || contactRead.error) throw new Error('recipients');
+        if (findRead.error || dealRead.error || contactRead.error || docsRead.error) throw new Error('recipients');
         const find = findRead.data;
         // deno-lint-ignore no-explicit-any
         const people = (find?.fact_find_applicants ?? []) as any[];
@@ -82,7 +86,7 @@ Deno.serve(async req => {
             // deno-lint-ignore no-explicit-any
             const links = new Set((row.fact_find_links ?? []).map((link: any) => link.id));
             const last = sentLog.filter(entry => entry.link_id ? links.has(entry.link_id) : sameAddress(entry.to, person.email)).map(entry => String(entry.at)).sort().at(-1) ?? null;
-            return { ...person, link: { factFindId: find.id, applicantId: person.applicantId, expiresAt: expiry(row) }, lastEmailedAt: last, updates: documentUpdates(row, find.doc_purpose), updatesAskingDeclined: documentUpdates(row, find.doc_purpose, true) };
+            return { ...person, link: { factFindId: find.id, applicantId: person.applicantId, expiresAt: expiry(row) }, lastEmailedAt: last, updates: documentUpdates(row, find.doc_purpose), updatesAskingDeclined: documentUpdates(row, find.doc_purpose, true), ...(({ dealApplicantId, documents }) => ({ dealApplicantId, dealDocuments: documents }))(dealDocumentsFor(row, dealRead.data ?? [], docsRead.data ?? [])) };
           }) : [],
           notOnFactFind: find ? notOnFactFind(lead, people, dealRead.data ?? [], contact ? { name: `${contact.first_name ?? ''} ${contact.last_name ?? ''}`.trim(), email: contact.email } : null) : [],
         };
@@ -99,6 +103,14 @@ Deno.serve(async req => {
         return { id: existing.id, url: `${PUBLIC_URL}/fact-find/${token}`, created: false };
       },
       async dropLink(id) { await db.from('fact_find_links').delete().eq('id', id); },
+      async uploadPage(leadId, dealApplicantId, actor) {
+        // The same page and link the deal's own document request uses; one is made only when the deal has none yet.
+        const active = await db.from('client_portal_tokens').select('token').eq('lead_id', leadId).eq('is_active', true).maybeSingle();
+        if (active.error) throw new Error('page');
+        const made = active.data ?? (await db.from('client_portal_tokens').insert({ lead_id: leadId, created_by: actor, is_active: true }).select('token').maybeSingle()).data;
+        if (!made?.token) throw new Error('page');
+        return applicantPortalUrl(PUBLIC_URL, made.token, dealApplicantId);
+      },
       async send(email) {
         const result = await sendWorkflowEmail({ to: email.to, subject: email.subject, html: email.html, text: email.text, from: email.from, replyTo: email.replyTo, idempotencyKey: email.idempotencyKey });
         return result.ok === true ? { ok: true, id: result.id } : { ok: false, status: result.detail === 'Email sending is not configured' ? 500 : result.status, detail: result.status ? `The email service answered: ${result.detail}` : result.detail };

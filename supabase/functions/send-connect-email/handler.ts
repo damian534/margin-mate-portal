@@ -2,8 +2,8 @@
 // so it can be tested without sending anything. Order matters: check the caller, check the deal, validate, send,
 // and only after Resend accepts the message record it.
 import { ASSISTANT_REFUSED, isAssistantEmail } from '../_shared/assistantAccount.ts';
-import { type Recipient, sameAddress } from '../_shared/documentRecipients.ts';
-import { carriedEntries, hasUpdates, updatesSummary, type DocumentUpdates } from '../_shared/documentUpdates.ts';
+import { type DealDocument, type Recipient, sameAddress } from '../_shared/documentRecipients.ts';
+import { carriedEntries, hasUpdates, selectUpdates, plainLine, sentBackLabel, updatesSummary, type DocumentUpdates } from '../_shared/documentUpdates.ts';
 import { DOCUMENTS, DOCUMENT_REQUEST_SUBJECT, FIRST_NAME, cleanSubject, documentRequestBody, emailProblems, hasLinkToken, isKind, renderEmailHtml, renderEmailText, sameEmail, senderFor, type ConnectEmailKind } from '../_shared/connectEmail.ts';
 
 export const ALLOWED_ROLES = ['broker', 'broker_staff', 'super_admin'];
@@ -25,7 +25,7 @@ export type EmailContext = {
 };
 /** `expiresAt` is null when the applicant holds no active link: one is then created with the usual expiry. */
 export type PersonalLink = { factFindId: string; applicantId: string; expiresAt: string | null };
-export type DealApplicant = Recipient & { link: PersonalLink; /** When a document request last went to them. */ lastEmailedAt: string | null; /** What they still owe, and what they have not been told yet. */ updates?: DocumentUpdates; /** The same, as it will read once every declined document is asked for again. Previews only. */ updatesAskingDeclined?: DocumentUpdates };
+export type DealApplicant = Recipient & { link: PersonalLink; /** When a document request last went to them. */ lastEmailedAt: string | null; /** What they still owe, and what they have not been told yet. */ updates?: DocumentUpdates; /** The same, as it will read once every rejected document is asked for again. Previews of a selection only. */ updatesAskingDeclined?: DocumentUpdates; /** The deal's own documents this applicant is emailed about, and their record on that list. */ dealDocuments?: DealDocument[]; dealApplicantId?: string | null };
 /** What happened to one applicant's email. `unknown` means no answer came back: confirming the same attempt again is safe. */
 export type RecipientResult = { applicant_id: string; name: string; to: string; status: 'sent' | 'failed' | 'unknown'; logged?: boolean; error?: string };
 export type Outgoing = { from: string; replyTo: string | null; to: string; subject: string; html: string; text: string; idempotencyKey: string };
@@ -38,6 +38,8 @@ export interface Deps {
   /** Adds a working link beside the client's active one for this send attempt; the same attempt always gives the same link. */
   mintLink(link: PersonalLink, attemptId: string): Promise<{ id: string; url: string; created: boolean }>;
   dropLink(id: string): Promise<void>;
+  /** The deal's own upload page for one applicant. Called only when a confirmed email carries deal documents. */
+  uploadPage?(leadId: string, dealApplicantId: string | null, actor: string): Promise<string>;
   send(email: Outgoing): Promise<SendOutcome>;
   /** Marks the updates an email carried as sent, by item and the time each was added. */
   markSent?(applicantId: string, entries: Record<string, string>): Promise<void>;
@@ -88,16 +90,21 @@ export async function handleConnectEmail(raw: unknown, deps: Deps): Promise<Repl
 type World = { context: EmailContext; caller: Caller; sender: ReturnType<typeof senderFor>; deps: Deps };
 type Delivery = { status: 'sent'; id: string; logged: boolean; linkIncluded: boolean } | { status: 'failed' | 'unknown'; code: number; error: string };
 /** One email to one person: their link, the send, and the record. Each call succeeds or fails on its own. */
-async function deliver(email: { link: PersonalLink | null; attemptId: string; key: string; kind: ConnectEmailKind; to: string; subject: string; body: string; offFile: boolean; recipientName: string | null }, { context, caller, sender, deps }: World): Promise<Delivery> {
+async function deliver(email: { link: PersonalLink | null; attemptId: string; key: string; kind: ConnectEmailKind; to: string; subject: string; body: string; offFile: boolean; recipientName: string | null; /** What a selection carried, when it is less than everything they owe. */ updates?: DocumentUpdates; /** Set when deal documents are in the email: whose upload page to link. */ page?: { dealApplicantId: string | null } }, { context, caller, sender, deps }: World): Promise<Delivery> {
   const { kind, to, subject, body } = email;
   let link: { id: string; url: string; created: boolean } | null = null;
   if (hasLinkToken(body) && email.link) {
     try { link = await deps.mintLink(email.link, email.attemptId); }
     catch { return { status: 'failed', code: 500, error: 'The client’s secure link could not be prepared, so the email was not sent. Please try again.' }; }
   }
+  let page: string | null = null;
+  if (email.page) {
+    try { page = await deps.uploadPage!(context.leadId, email.page.dealApplicantId, caller.id); }
+    catch { if (link?.created) await deps.dropLink(link.id).catch(() => undefined); return { status: 'failed', code: 500, error: 'The client’s upload page could not be prepared, so the email was not sent. Please try again.' }; }
+  }
   // A document request opens the client's page on their documents, even when their fact find is not finished yet.
   const url = link ? (kind === 'document_request' ? `${link.url}#documents` : link.url) : null;
-  const result = await deps.send({ from: sender.from, replyTo: sender.replyTo, to, subject, html: renderEmailHtml(body, kind, url), text: renderEmailText(body, kind, url), idempotencyKey: email.key });
+  const result = await deps.send({ from: sender.from, replyTo: sender.replyTo, to, subject, html: renderEmailHtml(body, kind, url, page), text: renderEmailText(body, kind, url, page), idempotencyKey: email.key });
   if (result.ok === false) {
     // Another copy of this same attempt is in flight or already went: say so rather than invite a duplicate.
     if (result.status === 409) return { status: 'failed', code: 409, error: 'This email is already being sent, or has just been sent. Check the audit trail before trying again.' };
@@ -108,7 +115,7 @@ async function deliver(email: { link: PersonalLink | null; attemptId: string; ke
     return { status: 'failed', code: 502, error: `The email was not sent. ${result.detail}`.trim() };
   }
   // Whatever this email told them is no longer waiting to be sent, whichever screen it went from.
-  const updates = kind === 'document_request' && link ? context.recipients?.find(person => person.applicantId === email.link!.applicantId)?.updates : undefined;
+  const updates = email.updates ? email.updates : kind === 'document_request' && link ? context.recipients?.find(person => person.applicantId === email.link!.applicantId)?.updates : undefined;
   const carried = updates ? carriedEntries(updates, body) : {}; let marked = true;
   if (Object.keys(carried).length) try { await deps.markSent?.(email.link!.applicantId, carried); } catch { marked = false; }
   let logged = false;
@@ -160,24 +167,31 @@ async function sendToEach(input: Record<string, unknown>, { attemptId, everyone,
 }
 
 /**
- * "Send updates to [Name]": one email to one applicant with everything they still owe. The address, wording and list are built
- * here from saved records. The page sends back what it showed only so a send is refused when that is no longer what would go.
+ * "Send updates to [Name]": one email to one applicant with everything they still owe. With `items`, it is “Request selected”:
+ * only the documents staff ticked, the deal's own (`deal_documents`) included, still as one email. The address, wording and list
+ * are built here from saved records. The page sends back what it showed only so a send is refused when that is no longer what would go.
  */
 async function updateOne(input: Record<string, unknown>, world: World): Promise<Reply> {
-  const { context, caller, sender } = world;
-  const person = (context.recipients ?? []).find(one => one.applicantId === input.applicant_id); const updates = input.action === 'update_preview' && input.ask_declined === true ? person?.updatesAskingDeclined : person?.updates;
-  if (!person || !updates) return reply(400, { error: 'This applicant is no longer on the deal’s fact find. Refresh the page. Nothing was sent.', sent: false });
-  const subject = DOCUMENT_REQUEST_SUBJECT; const body = documentRequestBody({ firstName: person.firstName, items: updates.lines.map(line => line.label), brokerName: caller.name });
-  if (input.action === 'update_preview') return reply(200, { ok: true, from: sender.from, reply_to: sender.replyTo, applicant_id: person.applicantId, name: person.name, to: person.email, bad_email: person.badEmail, subject, body, summary: updatesSummary(updates), held: updates.held.map(item => item.name), link_active: !!person.link.expiresAt, last_emailed_at: person.lastEmailedAt });
-  if (!hasUpdates(updates)) return reply(409, { error: `There is nothing new to send to ${person.name}. It may have just been sent — check the history.`, sent: false });
+  const { context, caller, sender } = world; const preview = input.action === 'update_preview'; const selecting = Array.isArray(input.items);
+  const person = (context.recipients ?? []).find(one => one.applicantId === input.applicant_id); const all = preview && selecting ? person?.updatesAskingDeclined : person?.updates;
+  if (!person || !all) return reply(400, { error: 'This applicant is no longer on the deal’s fact find. Refresh the page. Nothing was sent.', sent: false });
+  const ids = new Set(selecting && Array.isArray(input.deal_documents) ? input.deal_documents.map(text) : []); const dealDocs = (person.dealDocuments ?? []).filter(doc => ids.has(doc.id));
+  const updates = selecting ? selectUpdates(all, (input.items as unknown[]).map(text)) : all;
+  if (!updates || dealDocs.length !== ids.size) return reply(409, { error: `One of these documents is no longer waiting on ${person.name}. Close this window and check the list again. Nothing was sent.`, sent: false, changed: true });
+  if (selecting && !updates.lines.length) return reply(400, { error: 'Choose at least one document. Nothing was sent.', sent: false });
+  const subject = DOCUMENT_REQUEST_SUBJECT; const body = documentRequestBody({ firstName: person.firstName, items: updates.lines.map(line => line.label), pageItems: dealDocs.map(doc => doc.status === 'rejected' ? sentBackLabel(doc.name, doc.rejection_reason) : plainLine(doc.name)), brokerName: caller.name });
+  if (preview) return reply(200, { ok: true, from: sender.from, reply_to: sender.replyTo, applicant_id: person.applicantId, name: person.name, to: person.email, bad_email: person.badEmail, subject, body, summary: updatesSummary(updates), held: updates.held.map(item => item.name), link_active: !!person.link.expiresAt, last_emailed_at: person.lastEmailedAt });
+  if (!selecting && !hasUpdates(updates)) return reply(409, { error: `There is nothing new to send to ${person.name}. It may have just been sent — check the history.`, sent: false });
   if (!person.email) return reply(400, { error: `${person.name} has no valid email address. Nothing was sent.`, sent: false });
   if (!sameEmail(text(input.to), person.email) || text(input.body) !== body) return reply(409, { error: `Something changed for ${person.name} since this preview. Close it and open it again to check the latest version. Nothing was sent.`, sent: false, changed: true });
   const problems = emailProblems({ to: person.email, subject, body, linkAvailable: true });
   if (Object.keys(problems).length) return reply(400, { error: Object.values(problems)[0], sent: false });
-  // The attempt is named after the updates themselves, so two presses, two tabs or two people still make one email.
-  const batch = updates.lines.filter(line => line.pending).map(line => `${line.entry}@${updates.entries[line.entry!].at}`).sort().join('|');
+  const confirmed = text(input.attempt_id); if (selecting && !UUID.test(confirmed)) return reply(400, { error: 'Unknown request.', sent: false });
+  // The attempt is named after the updates themselves, so two presses, two tabs or two people still make one email. A selection may
+  // repeat something already asked for, so it is named after the review it was confirmed in: a retry of that is still one email.
+  const batch = selecting ? confirmed : updates.lines.filter(line => line.pending).map(line => `${line.entry}@${updates.entries[line.entry!].at}`).sort().join('|');
   const attemptId = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${person.applicantId}|${batch}`)))).map(byte => byte.toString(16).padStart(2, '0')).join('');
-  const result = await deliver({ link: person.link, attemptId, key: `connect-update-${attemptId}`, kind: 'document_request', to: person.email, subject, body, offFile: false, recipientName: person.name }, world);
+  const result = await deliver({ link: person.link, attemptId, key: `connect-${selecting ? 'selection' : 'update'}-${attemptId}`, kind: 'document_request', to: person.email, subject, body, offFile: false, recipientName: person.name, updates, ...(dealDocs.length ? { page: { dealApplicantId: person.dealApplicantId ?? null } } : {}) }, world);
   if (result.status === 'sent') return reply(200, { ok: true, sent: true, logged: result.logged, name: person.name, to: person.email });
   return reply(result.code, { error: result.error, sent: result.status === 'unknown' ? null : false });
 }

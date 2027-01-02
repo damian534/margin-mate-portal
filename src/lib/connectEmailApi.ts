@@ -40,13 +40,16 @@ export async function sendJointRequest(to: ConnectEmailTarget, email: { subject:
 }
 
 /** One applicant's update email exactly as the server would send it now. */
-export type UpdatePreview = { from: string; replyTo: string | null; to: string | null; badEmail: string | null; subject: string; body: string; /** Declined documents left out because nobody has chosen to ask for them again. */ held: string[] };
-export async function previewUpdates(factFindId: string, applicantId: string, askDeclined = false): Promise<UpdatePreview> {
-  const data = await call({ action: 'update_preview', fact_find_id: factFindId, applicant_id: applicantId, ...(askDeclined ? { ask_declined: true } : {}) });
+export type UpdatePreview = { from: string; replyTo: string | null; to: string | null; badEmail: string | null; subject: string; body: string; /** Rejected documents left out because nobody has chosen to ask for them again. */ held: string[] };
+/** The documents ticked for one applicant: fact find items, and the deal's own documents by id. */
+export type UpdateSelection = { items: string[]; dealDocuments: string[] };
+const selection = (only?: UpdateSelection) => only ? { items: only.items, deal_documents: only.dealDocuments } : {};
+export async function previewUpdates(factFindId: string, applicantId: string, only?: UpdateSelection): Promise<UpdatePreview> {
+  const data = await call({ action: 'update_preview', fact_find_id: factFindId, applicant_id: applicantId, ...selection(only) });
   return { from: String(data.from ?? ''), replyTo: (data.reply_to as string | null) ?? null, to: (data.to as string | null) ?? null, badEmail: (data.bad_email as string | null) ?? null, subject: String(data.subject ?? ''), body: String(data.body ?? ''), held: (data.held as string[] | undefined) ?? [] };
 }
 /** Sends that one email to that one applicant; refused if it is no longer what was previewed. */
-export async function sendUpdates(factFindId: string, applicantId: string, shown: { to: string; body: string }) {
-  const data = await call({ action: 'update_send', fact_find_id: factFindId, applicant_id: applicantId, to: shown.to, body: shown.body });
+export async function sendUpdates(factFindId: string, applicantId: string, shown: { to: string; body: string }, only?: UpdateSelection & { /** The same for every retry of one review. */ attemptId: string }) {
+  const data = await call({ action: 'update_send', fact_find_id: factFindId, applicant_id: applicantId, to: shown.to, body: shown.body, ...selection(only), ...(only ? { attempt_id: only.attemptId } : {}) });
   return { logged: !!data.logged };
 }
