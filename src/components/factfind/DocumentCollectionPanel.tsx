@@ -7,18 +7,17 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { DeclineDialog, DocumentCard, RemoveDialog, type CardSelect } from '@/components/documents/DocumentCard';
-import { DocumentsView, type DealDocuments } from '@/components/documents/DocumentsView';
-import { SHARED } from '@/lib/documentPeople';
+import { DocumentsView, OtherTool, type DealDocuments } from '@/components/documents/DocumentsView';
+import type { NewDealDocument } from '@/lib/documentRequestFlow';
 import { sampleDealDocuments } from '@/lib/factFindSamples';
-import { BROKER_STATUS_LABEL, PORTAL_SECTIONS, statusFromRequest } from '@/lib/brokerDocuments';
+import { BROKER_STATUS_LABEL, statusFromRequest } from '@/lib/brokerDocuments';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
-import { Plus, Upload, CheckCircle2, Trash2, UserPlus, Send, Mail, AlertTriangle } from 'lucide-react';
+import { Upload, CheckCircle2, Trash2, UserPlus, Mail, AlertTriangle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { z } from 'zod';
 import { RequestMirDialog } from './RequestMirDialog';
 import { logAudit } from '@/lib/leadAudit';
-import { TemplateYearDialog, applyYears, yearItems } from './TemplateYearDialog';
 import { isValidEmail } from '@/lib/email';
 import { DocumentSendDialog, type DocumentSend } from './DocumentSendDialog';
 import { outcomeLines, type DocumentCopy } from '@/lib/dealDocumentSend';
@@ -140,8 +139,6 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
   const [applicants, setApplicants] = useState<Applicant[]>([]);
   const [templates, setTemplates] = useState<Template[]>(FALLBACK_TEMPLATES);
   const [isLoading, setIsLoading] = useState(true);
-  /** Who the add tools are for: one applicant, or shared (nobody in particular). */
-  const [activeApplicantId, setActiveApplicantId] = useState<string>(SHARED);
   const [showAddApplicant, setShowAddApplicant] = useState(false);
   const [newApplicantFirstName, setNewApplicantFirstName] = useState('');
   const [newApplicantLastName, setNewApplicantLastName] = useState('');
@@ -150,9 +147,6 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
   const [newApplicantPhone, setNewApplicantPhone] = useState('');
   const [showDuplicates, setShowDuplicates] = useState(false);
   const [isZipping, setIsZipping] = useState(false);
-  const [addingTo, setAddingTo] = useState<{ section: string; applicantId: string | null } | null>(null);
-  const [newDocName, setNewDocName] = useState('');
-  const [newDocDescription, setNewDocDescription] = useState('');
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [savingDocId, setSavingDocId] = useState<string | null>(null);
   const [mirOpen, setMirOpen] = useState(false);
@@ -174,7 +168,6 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
     ]);
     setDocuments([]);
     setRemovedDocuments([]);
-    setActiveApplicantId(PRIMARY_APPLICANT_FALLBACK_ID);
     fetchAll();
   }, [leadId, primaryName, primaryEmail, primaryPhone]);
 
@@ -239,13 +232,12 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
       const made = sampleDealDocuments(leadId);
       if (made.applicants.length) setApplicants(current => [...current, ...made.applicants]);
       setDocuments(made.documents);
-      setActiveApplicantId(PRIMARY_APPLICANT_FALLBACK_ID);
       setIsLoading(false);
       return;
     }
     const [{ data: apps }, { data: docs }, { data: leadRow }] = await Promise.all([
       supabase.from('lead_applicants').select('*').eq('lead_id', leadId).order('display_order'),
-      supabase.from('document_requests').select('*').eq('lead_id', leadId).order('created_at'),
+      supabase.from('document_requests').select('*').eq('lead_id', leadId).order('created_at').order('id'),
       supabase.from('leads').select('broker_id').eq('id', leadId).maybeSingle(),
     ]);
     const brokerId = (leadRow as any)?.broker_id;
@@ -278,9 +270,6 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
       appList = [fallbackApplicant, ...appList];
     }
     setApplicants(appList);
-    if (appList.length > 0) {
-      setActiveApplicantId(current => current === SHARED || appList.some(app => app.id === current) ? current : appList[0].id);
-    }
     // Fetch all uploaded files for these document requests
     // Fact-find checklist items are listed, with their files, in the requested-documents checklist above this panel;
     // only superseded ID files stay here so they remain viewable.
@@ -337,7 +326,6 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
         savedApplicant.phone = savedApplicant.phone || primaryPhone;
       }
       setApplicants(prev => prev.map(app => isPrimaryFallback(app.id) ? savedApplicant : app));
-      setActiveApplicantId(current => isPrimaryFallback(current) ? savedApplicant.id : current);
       return savedApplicant.id;
     }
 
@@ -352,7 +340,6 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
 
     const savedApplicant = data as Applicant;
     setApplicants(prev => prev.map(app => isPrimaryFallback(app.id) ? savedApplicant : app));
-    setActiveApplicantId(current => isPrimaryFallback(current) ? savedApplicant.id : current);
     return savedApplicant.id;
   };
 
@@ -383,9 +370,6 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
       } as any).select().single();
       if (error) { toast.error('Failed: ' + error.message); return; }
       setApplicants(prev => [...prev, data as Applicant]);
-      // auto-load template for this applicant (match by name)
-      const tpl = templates.find(t => t.name === newApplicantType);
-      if (tpl) await loadTemplate(tpl, (data as Applicant).id);
       // Sync to deal card: if this is the second applicant and no co-applicant is linked yet, create the contact and link it.
       if (order === 1 && onCoApplicantAdded && !coApplicantContact) {
         try {
@@ -425,7 +409,6 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
     }
     setApplicants(prev => prev.filter(a => a.id !== id));
     setDocuments(prev => prev.filter(d => d.applicant_id !== id));
-    if (activeApplicantId === id) setActiveApplicantId(SHARED);
     // Sync to deal card: if removing applicant 2, also unlink the co-applicant contact from the lead.
     if (applicant?.display_order === 1 && onCoApplicantRemoved) {
       try { await onCoApplicantRemoved(); } catch (e) { console.warn('Co-applicant unlink failed', e); }
@@ -433,79 +416,18 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
     toast.success('Applicant removed');
   };
 
-  /** A checklist with year-bearing documents: the year is confirmed (and can be changed for this request) before it is added. */
-  const [yearCheck, setYearCheck] = useState<{ template: Template; applicantId: string | null } | null>(null);
-  const chooseTemplate = (template: Template, applicantId: string | null) => {
-    if (yearItems(template.items ?? []).length) setYearCheck({ template, applicantId }); else void loadTemplate(template, applicantId);
-  };
-  const confirmYears = async (years: Record<number, string>) => {
-    if (!yearCheck) return;
-    const { template, applicantId } = yearCheck; const applied = applyYears(template.items, years);
-    setYearCheck(null);
-    await loadTemplate({ ...template, items: applied.items }, applicantId);
-    // The year chosen is saved on the request itself; a change from the template's year is recorded on the deal.
-    if (applied.changes.length) await logAudit(leadId, `📄 Document year changed for this request (${template.name} checklist): ${applied.changes.join('; ')}`, { isPreview: isPreviewMode });
-  };
-  const loadTemplate = async (template: Template, applicantId: string | null) => {
-    const tpl = template.items;
-    if (!tpl || tpl.length === 0) { toast.error('This template has no documents'); return; }
-    const persistedApplicantId = await ensurePersistedApplicantId(applicantId);
-    if (isPrimaryFallback(applicantId) && !persistedApplicantId) return;
-    // Substitute the broker's unique bankstatements.com.au URL into every
-    // Bank Statements description so clients always see the right link.
-    const itemsWithBrokerUrl = tpl.map(t =>
-      t.section === 'Bank Statements' && brokerBankUrl
-        ? { ...t, description: `Use ${brokerBankUrl}` }
-        : t,
-    );
+  /** Saves the documents of a confirmed request, not requested until their email has gone. Returns the way back, for when the rest of the request cannot be saved. */
+  const createDocuments = async (rows: NewDealDocument[]) => {
     if (isPreviewMode) {
-      const items = itemsWithBrokerUrl.map((t, i) => ({
-        id: `prev-${Date.now()}-${i}`, lead_id: leadId, name: t.name, description: t.description || null,
-        status: 'pending', file_path: null, file_name: null, file_size: null, uploaded_at: null,
-        rejection_reason: null, created_at: new Date().toISOString(),
-        applicant_id: persistedApplicantId, section: t.section, requested_at: null,
-      }));
-      setDocuments(prev => [...prev, ...items]);
-    } else {
-      const rows = itemsWithBrokerUrl.map(t => ({
-        lead_id: leadId, name: t.name, description: t.description || null,
-        applicant_id: persistedApplicantId, section: t.section,
-      }));
-      const { error } = await supabase.from('document_requests').insert(rows);
-      if (error) { toast.error('Template failed: ' + error.message); return; }
-      refreshAll();
-      const applicant = applicants.find(a => a.id === persistedApplicantId);
-      await logAudit(leadId, `📄 Loaded "${template.name}" checklist (${tpl.length} doc${tpl.length === 1 ? '' : 's'})${applicant ? ` for ${applicant.name}` : ''}`, { isPreview: isPreviewMode });
+      setDocuments(prev => [...prev, ...rows.map(row => ({ ...row, lead_id: leadId, status: 'pending', file_path: null, file_name: null, file_size: null, uploaded_at: null, rejection_reason: null, created_at: new Date().toISOString(), requested_at: null }))]);
+      return async () => setDocuments(prev => prev.filter(d => !rows.some(row => row.id === d.id)));
     }
-    toast.success(`${template.name} checklist added`);
-  };
-
-  const addDocumentRequest = async () => {
-    if (!newDocName.trim() || !addingTo) return;
-    const applicantId = await ensurePersistedApplicantId(addingTo.applicantId);
-    if (isPrimaryFallback(addingTo.applicantId) && !applicantId) return;
-    const section = addingTo.section;
-    if (isPreviewMode) {
-      setDocuments(prev => [...prev, {
-        id: `prev-${Date.now()}`, lead_id: leadId, name: newDocName.trim(),
-        description: newDocDescription.trim() || null, status: 'pending',
-        file_path: null, file_name: null, file_size: null, uploaded_at: null,
-        rejection_reason: null, created_at: new Date().toISOString(),
-        applicant_id: applicantId, section, requested_at: null,
-      }]);
-    } else {
-      const { error } = await supabase.from('document_requests').insert({
-        lead_id: leadId, name: newDocName.trim(),
-        description: newDocDescription.trim() || null,
-        applicant_id: applicantId, section,
-      });
-      if (error) { toast.error('Failed'); return; }
-      refreshAll();
-      const applicant = applicants.find(a => a.id === applicantId);
-      await logAudit(leadId, `📄 Added document request: "${newDocName.trim()}"${section ? ` (${section})` : ''}${applicant ? ` for ${applicant.name}` : ''}`, { isPreview: isPreviewMode });
-    }
-    toast.success('Document added');
-    setNewDocName(''); setNewDocDescription(''); setAddingTo(null);
+    // The main applicant may not have a saved row on the deal yet.
+    const primaryId = rows.some(row => isPrimaryFallback(row.applicant_id)) ? await ensurePersistedApplicantId(PRIMARY_APPLICANT_FALLBACK_ID) : null;
+    if (rows.some(row => isPrimaryFallback(row.applicant_id)) && !primaryId) throw new Error('The main applicant could not be saved.');
+    const { error } = await supabase.from('document_requests').insert(rows.map(row => ({ ...row, lead_id: leadId, applicant_id: isPrimaryFallback(row.applicant_id) ? primaryId : row.applicant_id })));
+    if (error) throw new Error('The documents could not be saved.');
+    return async () => { await supabase.from('document_requests').delete().in('id', rows.map(row => row.id)); };
   };
 
   /** Takes one request off the client's list and the counts. The row and its files are kept, and nothing is sent. */
@@ -741,14 +663,10 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
   const hiddenIds = new Set(showDuplicates ? [] : duplicateDocs.map(d => d.id));
   const listedDocs = documents.filter(d => !hiddenIds.has(d.id));
 
-  const targetApplicantId = activeApplicantId === SHARED ? null : activeApplicantId;
-
   // A document the client is asked for through the fact-find checklist is counted there, not twice.
   const counted = (d: DocumentRequest) => !askedThroughChecklist(d, !!checklistItemFor(d));
   // Duplicates of a fact-find checklist item are never sent, shown or not: the client is asked for those through the checklist.
   const toSend = requestsToSend(documents, d => !!checklistItemFor(d));
-  // All outstanding docs (never-requested + previously-requested-but-still-pending/rejected). Approved/uploaded are excluded.
-  const allOutstandingDocs = toSend.all;
 
   /** The request waiting for its last check, if any. Nothing is saved or sent while it is only open. */
   const [sending, setSending] = useState<(DocumentSend & { batchId?: string; lender?: string | null }) | null>(null);
@@ -767,10 +685,6 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
     const waiting = docs.filter(d => d.status !== 'rejected'); const sections = [...new Set(waiting.map(d => d.section || 'Other'))];
     return { mode: 'documents', document_names: waiting.map(d => d.name), document_groups: sections.map(section => ({ section, names: waiting.filter(d => (d.section || 'Other') === section).map(d => d.name) })), rejected_documents: docs.filter(d => d.status === 'rejected').map(d => ({ name: d.name, reason: d.rejection_reason || '', section: d.section || 'Other' })) };
   });
-  const openRequest = () => {
-    const copies = requestCopies(allOutstandingDocs);
-    setSending({ title: `Send the document request for ${primaryName}?`, sender: 'send-fact-find', copies, warnings: applicants.filter(a => !copies.some(copy => copy.id === a.id)).map(a => `Nothing is outstanding for ${a.name} in this list, so they will not be emailed.`) });
-  };
   const openMirResend = async (batchId: string, docs: DocumentRequest[]) => {
     if (isPreviewMode) { toast.success('Resent MIR (preview)'); return; }
     setResendingBatchId(batchId);
@@ -839,51 +753,10 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
           </div>}
         </DocumentCard>;
   };
-  const targetName = targetApplicantId ? applicants.find(a => a.id === targetApplicantId)?.name ?? 'this applicant' : 'everyone (shared)';
-  const removable = applicants.find(a => a.id === targetApplicantId && a.display_order !== 0);
-  const tools = (
-    <div className="space-y-5" data-testid="deal-document-tools">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0 space-y-1"><h3 className="text-xl font-semibold">Ask for other documents</h3><p className="text-sm text-muted-foreground">These go through the client’s upload page. They see them only once you send the request.</p></div>
-        {allOutstandingDocs.length > 0 && <Button variant="outline" className="h-11 sm:h-10 gap-2" data-testid="request-documents-send" onClick={() => openRequest()}><Send className="w-4 h-4" />{`Request Documents (${allOutstandingDocs.length})`}</Button>}
-      </div>
-      {allOutstandingDocs.length > 0 && <p className="text-sm text-muted-foreground" data-testid="ready-to-request">{allOutstandingDocs.length} document{allOutstandingDocs.length === 1 ? '' : 's'} ready to request{toSend.again.length > 0 && ` (${toSend.again.length} asked for before and still outstanding)`}</p>}
-      <div className="flex flex-wrap items-center gap-3">
-        <label htmlFor="documents-for" className="text-sm font-medium">Who are they for?</label>
-        <Select value={activeApplicantId} onValueChange={setActiveApplicantId}>
-          <SelectTrigger id="documents-for" className="h-11 sm:h-10 w-full sm:w-72 bg-card"><SelectValue /></SelectTrigger>
-          <SelectContent>{applicants.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}<SelectItem value={SHARED}>Shared — not for one person</SelectItem></SelectContent>
-        </Select>
-      </div>
-      <div className="space-y-2">
-        <p className="text-sm font-medium">Add a whole checklist for {targetName}</p>
-        <div className="flex flex-wrap gap-2">{templates.map(t => <Button key={t.id} variant="outline" size="sm" className="h-11 sm:h-9" onClick={() => chooseTemplate(t, targetApplicantId)}>+ {t.name}</Button>)}
-          {templates.length === 0 && <span className="text-sm text-muted-foreground">No templates yet — add some in Settings → Document Templates.</span>}</div>
-      </div>
-      <div className="space-y-2">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="w-full text-sm font-medium">Or add one document under</span>
-            {PORTAL_SECTIONS.map(section => (
-              <Button key={section} variant="outline" size="sm" className="h-11 sm:h-9 gap-1" onClick={() => {
-                // Bank Statements starts with the broker's saved BankStatements link, or one already used on this deal.
-                const existing = documents.map(d => (d.description || '').match(/(https?:\/\/[^\s]*bankstatements\.com\.au[^\s]*)/i)?.[1]).find(Boolean);
-                setNewDocDescription(section !== 'Bank Statements' ? '' : brokerBankUrl ? `Use ${brokerBankUrl}` : existing ?? '');
-                setAddingTo({ section, applicantId: targetApplicantId });
-              }}><Plus className="w-3 h-3" /> {section}</Button>
-            ))}
-          </div>
-          {addingTo && addingTo.applicantId === targetApplicantId && (
-            <div className="bg-muted/50 rounded-lg p-3 space-y-2">
-              <p className="text-xs font-medium">New document in {addingTo.section}</p>
-              <Input placeholder="Document name" value={newDocName} onChange={e => setNewDocName(e.target.value)} className="h-9 text-sm" autoFocus />
-              <Input placeholder="Instructions for the client (optional)" value={newDocDescription} onChange={e => setNewDocDescription(e.target.value)} className="h-9 text-sm" />
-              <div className="flex gap-2">
-                <Button size="sm" className="h-8 text-xs" onClick={addDocumentRequest} disabled={!newDocName.trim()}>Add</Button>
-                <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => { setAddingTo(null); setNewDocName(''); setNewDocDescription(''); }}>Cancel</Button>
-              </div>
-            </div>
-          )}
-      </div>
+  const removable = applicants.filter(a => a.display_order !== 0);
+  const tools = <>
+    <OtherTool title="Lender requests (MIR)" about="When the bank asks for more after you have lodged. This sends its own email.">
+      <Button variant="outline" size="sm" className="h-11 sm:h-9 gap-1.5" onClick={() => setMirOpen(true)}><AlertTriangle className="w-4 h-4" />Request MIR</Button>
       {(() => {
         const mirDocs = documents.filter(d => d.is_mir && d.mir_batch_id);
         if (mirDocs.length === 0) return null;
@@ -948,10 +821,11 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
           </div>
         );
       })()}
-      <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-        <Button variant="ghost" size="sm" className="h-11 sm:h-9 gap-1.5 text-muted-foreground" onClick={() => setMirOpen(true)}><AlertTriangle className="w-4 h-4" />Request MIR</Button>
-        <Button variant="ghost" size="sm" className="h-11 sm:h-9 gap-1.5 text-muted-foreground" onClick={() => setShowAddApplicant(!showAddApplicant)}><UserPlus className="w-4 h-4" />{applicants.length === 1 ? 'Add second applicant' : 'Add applicant'}</Button>
-        {removable && <Button variant="ghost" size="sm" className="h-11 sm:h-9 gap-1.5 text-muted-foreground" onClick={() => void removeApplicant(removable.id)}><Trash2 className="w-4 h-4" />Remove {removable.name} from this list</Button>}
+    </OtherTool>
+    <OtherTool title="People on this deal" about="Add someone here, then use Request documents to choose what they need to send.">
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" size="sm" className="h-11 sm:h-9 gap-1.5" onClick={() => setShowAddApplicant(!showAddApplicant)}><UserPlus className="w-4 h-4" />{applicants.length === 1 ? 'Add second applicant' : 'Add applicant'}</Button>
+        {removable.map(a => <Button key={a.id} variant="ghost" size="sm" className="h-11 sm:h-9 gap-1.5 text-muted-foreground" onClick={() => void removeApplicant(a.id)}><Trash2 className="w-4 h-4" />Remove {a.name}</Button>)}
       </div>
       {showAddApplicant && (
         <div className="bg-muted/50 rounded-lg p-3 space-y-2">
@@ -975,20 +849,19 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
               </SelectContent>
             </Select>
           </div>
-          <p className="text-[11px] text-muted-foreground">A standard checklist for the selected employment type will be added automatically.</p>
           <div className="flex gap-2">
             <Button size="sm" className="h-8 text-xs" onClick={addApplicant} disabled={!newApplicantFirstName.trim() || !newApplicantLastName.trim() || !newApplicantEmail.trim() || !newApplicantPhone.trim()}>Add Applicant</Button>
             <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => { setShowAddApplicant(false); setNewApplicantFirstName(''); setNewApplicantLastName(''); setNewApplicantEmail(''); setNewApplicantPhone(''); }}>Cancel</Button>
           </div>
         </div>
       )}
-    </div>
-  );
+    </OtherTool>
+  </>;
   const deal: DealDocuments = {
     loading: isLoading, applicants, docs: listedDocs, card: (id, options) => { const doc = documents.find(d => d.id === id); return doc ? documentCard(doc, options) : null; },
     statuses: docs => docs.filter(d => counted(d as DocumentRequest)).map(requestedStatus), removed: removedDocuments.map(d => ({ id: d.id, name: d.name, applicant_id: d.applicant_id, removedAt: d.removed_at, files: filesOf(d) })),
-    needed: toSend.all, copies: ids => requestCopies(toSend.all.filter(d => ids.includes(d.id))), afterSend,
-    ready: { count: toSend.fresh.length, open: () => openRequest() }, download: { count: uploadedFileCount, busy: isZipping, run: () => void downloadAllAsZip() }, aim: id => setActiveApplicantId(id === SHARED || applicants.some(a => a.id === id) ? id : PRIMARY_APPLICANT_FALLBACK_ID === applicants[0]?.id ? PRIMARY_APPLICANT_FALLBACK_ID : applicants[0]?.id ?? SHARED), tools,
+    needed: toSend.all, copies: (ids, unsaved = []) => requestCopies([...toSend.all, ...unsaved.map(row => ({ ...row, status: 'pending', rejection_reason: null }) as DocumentRequest)].filter(d => ids.includes(d.id))), create: createDocuments, afterSend,
+    templates, bankUrl: brokerBankUrl, download: { count: uploadedFileCount, busy: isZipping, run: () => void downloadAllAsZip() }, tools,
     duplicates: duplicateDocs.length > 0 ? <p className="text-sm text-muted-foreground" data-testid="checklist-duplicates">
       {duplicateDocs.length} {duplicateDocs.length === 1 ? 'item here is' : 'items here are'} already on the fact-find checklist above, so {duplicateDocs.length === 1 ? 'it is' : 'they are'} {showDuplicates ? 'shown as well' : 'hidden here and not requested twice'}.{' '}
       <button type="button" className="underline underline-offset-2 text-foreground" onClick={() => setShowDuplicates(v => !v)}>{showDuplicates ? 'Hide' : 'Show'}</button></p> : null,
@@ -1000,6 +873,5 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
       <DocumentSendDialog send={sending} sample={isPreviewMode} onClose={() => setSending(null)} onResult={afterSend} />
       <DeclineDialog name={declining?.name ?? null} onCancel={() => setDeclining(null)} onConfirm={reason => { const doc = declining; setDeclining(null); if (doc) void updateStatus(doc.id, 'rejected', reason); }} />
       <RemoveDialog target={removing ? { name: removing.name, who: applicants.find(a => a.id === removing.applicant_id)?.name, files: filesOf(removing).length } : null} busy={!!busyDoc} onCancel={() => setRemoving(null)} onConfirm={() => { if (removing) void removeDocumentRequest(removing); }} />
-      <TemplateYearDialog open={!!yearCheck} templateName={yearCheck?.template.name ?? ''} clientName={primaryName} items={yearCheck?.template.items ?? []} onCancel={() => setYearCheck(null)} onConfirm={years => void confirmYears(years)} />
   </>;
 }

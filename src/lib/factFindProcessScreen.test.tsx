@@ -11,7 +11,6 @@ const auth = { user: { id: 'u1', email: 'damian@margin.com.au' }, effectiveBroke
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => auth }));
 
 import { NextStepsPanel } from '@/components/standalone-fact-find/FactFindNextSteps';
-import { TemplateYearDialog } from '@/components/factfind/TemplateYearDialog';
 import { FactFindRemindersSettings, REMINDERS_BANNER, REMINDERS_BANNER_ON, automationPoints } from '@/components/FactFindRemindersSettings';
 import { defaultReminders } from '@/lib/factFindRemindersApi';
 import type { FactFindRow } from '@/lib/factFindBroker';
@@ -56,18 +55,6 @@ describe('Next steps panel on a completed fact find', () => {
     render(<NextStepsPanel find={find()} sample onOpen={vi.fn()} onChanged={vi.fn()} onSampleChange={onSampleChange} />);
     fireEvent.click(screen.getByTestId('next-step-tick-review'));
     expect(onSampleChange).toHaveBeenCalledWith(expect.objectContaining({ review: expect.objectContaining({ by_name: 'Sample Broker' }) })); expect(rpc).not.toHaveBeenCalled();
-  });
-});
-
-describe('year check when a checklist is added to a deal', () => {
-  it('shows each year-bearing document, lets the year be changed and previews exactly what the client sees', () => {
-    const onConfirm = vi.fn();
-    render(<TemplateYearDialog open templateName="PAYG" clientName="Dana Dummy" items={[{ section: 'Income', name: 'Most recent payslip' }, { section: 'Income', name: '2025 income statement' }]} onCancel={vi.fn()} onConfirm={onConfirm} />);
-    expect(screen.getByText('Check the year — PAYG checklist for Dana Dummy')).toBeTruthy();
-    expect(screen.getByTestId('template-year-preview-1').textContent).toBe('Client sees: 2025 income statement'); expect(screen.queryByTestId('template-year-0')).toBeNull();
-    fireEvent.change(screen.getByLabelText('Income statement'), { target: { value: '2026' } });
-    expect(screen.getByTestId('template-year-preview-1').textContent).toBe('Client sees: 2026 income statement');
-    fireEvent.click(screen.getByTestId('template-year-confirm')); expect(onConfirm).toHaveBeenCalledWith({ 1: '2026' });
   });
 });
 

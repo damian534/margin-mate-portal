@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ClipboardList, Download, Send } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ChevronRight, ClipboardList, Download, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { SplitProgress } from '@/components/DealProgress';
@@ -15,14 +15,21 @@ import { applicantUploads } from '@/lib/factFindBroker';
 import { supersededId } from '../../../supabase/functions/_shared/factFindDocuments';
 import { DocumentGroup, DocumentSection, RemovedRequests, Tick, type CardSelect, type RemovedRow } from './DocumentCard';
 import { ReRequestDialog } from './ReRequestDialog';
+import { RequestFlow } from './RequestFlow';
+import { draftEmail, draftRequest, draftSelections, type ChecklistItem, type NewDealDocument, type Picks, type RequestDraft } from '@/lib/documentRequestFlow';
+import { selectionFrom, type ProposedDocuments } from '@/lib/factFindAssistant';
+import { sampleComposer, type Selections } from '@/lib/factFindRequest';
+import { prepareConnectEmail } from '@/lib/connectEmailApi';
 
 type DealDoc = { id: string; name: string; description: string | null; section: string | null; status: string; applicant_id: string | null; rejection_reason: string | null; requested_at: string | null };
 /** The deal's own documents, as its panel hands them to this layout. The panel still owns every save, send and dialog. */
 export type DealDocuments = {
   loading: boolean; applicants: DealPersonRow[]; docs: DealDoc[]; card: (id: string, options?: { select?: CardSelect; group?: string }) => ReactNode; /** Where each counted one stands. */ statuses: (docs: DealDoc[]) => BrokerStatus[]; removed: (RemovedRow & { applicant_id: string | null })[];
-  /** Rejected or not uploaded yet, and the client can be asked for them. */ needed: NeededDealDocument[]; copies: (ids: string[]) => DocumentCopy[]; afterSend: (copies: DocumentCopy[], results: Record<string, SendState>, sentNow: DocumentCopy[]) => Promise<void>;
-  /** Added but never sent to the client. */ ready: { count: number; open: () => void }; download: { count: number; busy: boolean; run: () => void }; /** Points the add tools at a person, or at shared. */ aim: (id: string) => void; tools: ReactNode; duplicates: ReactNode;
+  /** Rejected or not uploaded yet, and the client can be asked for them. */ needed: NeededDealDocument[]; copies: (ids: string[], unsaved?: NewDealDocument[]) => DocumentCopy[]; /** Saves new documents to the list, not requested yet; the way back takes them off again. */ create: (rows: NewDealDocument[]) => Promise<() => Promise<void>>; afterSend: (copies: DocumentCopy[], results: Record<string, SendState>, sentNow: DocumentCopy[]) => Promise<void>;
+  download: { count: number; busy: boolean; run: () => void }; /** The brokerage's checklists from Settings. */ templates: { id: string; name: string; items: ChecklistItem[] }[]; bankUrl: string; /** The tools that are not document requests. */ tools: ReactNode; duplicates: ReactNode;
 };
+/** One labelled tool under Other tools. */
+export const OtherTool = ({ title, about, children }: { title: string; about?: string; children: ReactNode }) => <section aria-label={title} data-testid="other-tool" className="space-y-2 py-4 first:pt-3 last:pb-1"><div><h4 className="text-sm font-semibold">{title}</h4>{about && <p className="text-[13px] leading-5 text-muted-foreground">{about}</p>}</div>{children}</section>;
 
 /** Approved out of everything asked for, as a small ring that becomes a tick. */
 function Ring({ checked, total, done }: { checked: number; total: number; done: boolean }) {
@@ -33,12 +40,14 @@ function Ring({ checked, total, done }: { checked: number; total: number; done: 
 
 /**
  * The broker's Documents tab: names at the top, one Outstanding list split by person into Rejected and Still to upload, then each
- * person's Approved, Rejected, Still to upload and Awaiting check sections. Both lists (fact find and deal) sit under their person. Ticking documents
- * and “Request selected” is the one way to ask again: one review, one confirm, one email per person.
+ * person's Approved, Rejected, Still to upload and Awaiting check sections. Both lists (fact find and deal) sit under their person. “Request documents”
+ * is the one way to ask for something new and “Request selected” to ask again; both end in one review, one confirm, one email per person.
+ * Everything that is not a document request waits, closed, under Other tools.
  */
-export function DocumentsView({ find, sample, overall, deal, onRequest, request, notice, history, extra, onChanged, onSample }: {
+export function DocumentsView({ find, sample, overall, deal, canRequest = true, signal, onSaveRequest, onRequested, savedList, notice, history, extra, onChanged, onSample }: {
   find: FactFindRow | null; sample: boolean; /** The deal's Documents measure; null when shown without one. */ overall: DocumentsMeasure | null; deal?: DealDocuments;
-  /** Opens the manual Request documents window. */ onRequest?: () => void; /** What has been requested and emailed, with its actions. */ request?: ReactNode; notice?: ReactNode; history?: ReactNode; extra?: ReactNode; onChanged?: () => void | Promise<void>; onSample?: Sample;
+  /** False while the lists could not be read, so nothing is asked for twice. */ canRequest?: boolean; /** Opens Request documents from elsewhere each time `n` changes, ticked from `proposal` when given. */ signal?: { n: number; proposal?: ProposedDocuments[] | null };
+  /** Saves the ticks to the fact find's list, added to whatever is saved there by then. Emails nobody. */ onSaveRequest?: (build: (latest: FactFindRow) => Selections) => Promise<void>; /** A confirmed request was saved: read everything again. */ onRequested?: () => void | Promise<void>; /** The saved list and its editor, for Other tools. */ savedList?: ReactNode; notice?: ReactNode; history?: ReactNode; extra?: ReactNode; onChanged?: () => void | Promise<void>; onSample?: Sample;
 }) {
   const [picked, setPicked] = useState('all'); const [asking, setAsking] = useState<NeededDocument[] | null>(null); /** Ticks changed by hand; everything else follows startsTicked. */ const [ticks, setTicks] = useState<Record<string, boolean>>({});
   const people = useMemo(() => documentPeople(find?.fact_find_applicants ?? [], deal?.applicants ?? []), [find, deal?.applicants]);
@@ -48,8 +57,6 @@ export function DocumentsView({ find, sample, overall, deal, onRequest, request,
   const statuses = (person: DocumentPerson) => [...(person.applicant ? applicantStatuses(person.applicant, find?.doc_purpose) : []), ...(deal?.statuses(mine(person.key)) ?? [])];
   const sharedStatuses = deal?.statuses(shared) ?? []; const everything = [...people.flatMap(statuses), ...sharedStatuses];
   const showing = people.filter(person => view === 'all' || view === person.key); const showShared = hasShared && (view === 'all' || view === SHARED);
-  const aimed = view === SHARED ? SHARED : people.find(person => person.key === view)?.dealId;
-  useEffect(() => { if (aimed) deal?.aim(aimed); }, [aimed]); // eslint-disable-line react-hooks/exhaustive-deps
   const first = (name: string) => name.trim().split(/\s+/)[0]; const main = people.find(person => person.primary) ?? people[0];
 
   const needed = neededDocuments(people, find?.doc_purpose, deal?.needed ?? []); const inView = needed.filter(doc => view === 'all' || doc.owner === view);
@@ -62,7 +69,26 @@ export function DocumentsView({ find, sample, overall, deal, onRequest, request,
   const sectionsOf = (list: DealDoc[]) => Object.fromEntries(DOCUMENT_SECTIONS.map(([section]) => [section, portalGroups(list.filter(doc => sectionOf(statusFromRequest(doc)) === section)).map(group => ({ title: group.title, nodes: group.items.map(doc => deal!.card(doc.id, { group: group.title, select: select(needed.find(one => one.source === 'deal' && one.id === doc.id)) })) }))])) as DealSections;
   const dealOnly = (list: DealDoc[]) => { const by = sectionsOf(list); return <div className="space-y-4">{DOCUMENT_SECTIONS.map(([section]) => { const count = by[section].reduce((sum, group) => sum + group.nodes.length, 0); return section === 'not_needed' && !count ? null : <DocumentSection key={section} section={section} count={count}>{by[section].map(group => <DocumentGroup key={group.title} plain title={group.title}>{group.nodes}</DocumentGroup>)}</DocumentSection>; })}</div>; };
   const head = (name: string, role: string, list: BrokerStatus[]) => { const progress = checkedProgress(list); return <div className="flex flex-wrap items-baseline justify-between gap-x-4 border-b border-border pb-1.5"><h3 className="text-lg font-semibold break-words">{name}{role && <span className="pl-2 font-sans text-xs font-normal tracking-normal text-muted-foreground">{role}</span>}</h3><p className="text-[13px] text-muted-foreground" data-testid="person-progress">{progress.label}{progress.toCheck > 0 && ` · ${progress.toCheck} awaiting check`}</p></div>; };
-  const primaryRequest = onRequest ?? (deal?.ready.count ? deal.ready.open : undefined);
+  const unsent = needed.filter(doc => doc.status === 'not_sent');
+
+  // Request documents: what is ticked lives here only, until the review is confirmed.
+  const [flow, setFlow] = useState(false); const [flowPerson, setFlowPerson] = useState(''); const [picks, setPicks] = useState<Picks>({}); const [draft, setDraft] = useState<RequestDraft | null>(null);
+  const flowDocs = (owner: string) => mine(owner); const ready = canRequest && !deal?.loading && (people.length > 0 || !!deal);
+  const startRequest = (person?: string, proposal?: ProposedDocuments[] | null) => {
+    setPicks(proposal && find ? Object.fromEntries(people.flatMap(one => { if (!one.applicant) return []; const chosen = selectionFrom(one.applicant, find.doc_purpose, proposal); const saved = new Set((one.applicant.doc_request?.custom ?? []).map(doc => doc.key)); const extras = chosen.custom.filter(doc => !saved.has(doc.key)).map(doc => ({ key: doc.key, name: doc.name, note: doc.note ?? '', section: doc.section ?? 'Additional' })); return [[one.key, { items: chosen.items.filter(key => !extras.some(extra => extra.key === key)), extras, years: {} }]]; })) : {});
+    setFlowPerson(person ?? (view !== 'all' ? view : main?.key ?? SHARED)); setDraft(null); setFlow(true);
+  };
+  const signalled = useRef(0);
+  useEffect(() => { if (!signal?.n || signal.n === signalled.current || !ready) return; signalled.current = signal.n; startRequest(undefined, signal.proposal); }, [signal?.n, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  const closeRequest = () => { setFlow(false); setDraft(null); setPicks({}); };
+  const review = draft ? { onBack: () => { setDraft(null); setFlow(true); },
+    preview: async (group: RequestDraft['groups'][number]) => { const sender = sample ? { ...sampleComposer(find!), from: 'Sample Broker <notifications@margin.com.au>', replyTo: null } : await prepareConnectEmail({ factFindId: find!.id }); return draftEmail(draft, group, sender, sender.recipients?.find(person => person.applicantId === group.person.applicant!.id)); },
+    save: async (going: string[]) => {
+      // A shared document goes with the main applicant's email, so it is saved only when that email is going.
+      const rows = draft.rows.filter(row => draft.groups.some(group => going.includes(group.person.key) && group.documents.some(doc => doc.id === row.id))); const undo = rows.length ? await deal!.create(rows) : null;
+      const build = (latest: FactFindRow) => draftSelections(latest, documentPeople(latest.fact_find_applicants, deal?.applicants ?? []), draft.picks, flowDocs, going);
+      try { if (find && Object.keys(build(find)).length) await onSaveRequest!(build); } catch (error) { await undo?.(); throw error; }
+    } } : null;
   const owners = [...people.map(person => ({ key: person.key, name: person.name, note: '', statuses: statuses(person) })), ...(hasShared ? [{ key: SHARED, name: 'Shared', note: main ? `emailed to ${first(main.name)}` : '', statuses: sharedStatuses }] : [])];
   const going = requestGroups(people, selected);
   return <div className="docs-calm space-y-5" data-testid="documents-view">
@@ -71,7 +97,7 @@ export function DocumentsView({ find, sample, overall, deal, onRequest, request,
         <div className="min-w-0 flex-1 basis-60" data-testid="deal-documents-summary">{overall ? <SplitProgress only="documents" find={find} documents={overall} className="max-w-sm" /> : <h3 className="text-lg font-semibold">Documents</h3>}</div>
         <div className="flex flex-wrap gap-2">
           {deal && <Button variant="ghost" size="sm" className="h-10 sm:h-9 gap-2 text-muted-foreground" disabled={deal.download.busy || !deal.download.count} onClick={deal.download.run} title="Download every uploaded document as a ZIP"><Download className="h-4 w-4" />{deal.download.busy ? 'Preparing…' : `Download all (${deal.download.count})`}</Button>}
-          {primaryRequest && <Button size="sm" variant={selected.length ? 'outline' : 'default'} className="h-10 sm:h-9 gap-2 px-4" data-testid="header-request" onClick={primaryRequest}><ClipboardList className="h-4 w-4" />Request documents</Button>}
+          {canRequest && <Button disabled={!ready} size="sm" variant={selected.length ? 'outline' : 'default'} className="h-10 sm:h-9 gap-2 px-4" data-testid="header-request" onClick={() => startRequest()}><ClipboardList className="h-4 w-4" />Request documents</Button>}
         </div>
       </div>
       {(people.length > 0 || hasShared) && <div role="group" aria-label="Whose documents to show" className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-testid="people-tabs">{tabs.map(tab => <button key={tab.key} type="button" aria-pressed={view === tab.key} data-testid="person-tab" onClick={() => setPicked(tab.key)}
@@ -79,7 +105,7 @@ export function DocumentsView({ find, sample, overall, deal, onRequest, request,
         <Ring checked={tab.progress.checked} total={tab.progress.total} done={tab.progress.done} /><span><span className="block text-[13px] font-semibold leading-4">{tab.label}</span><span className="block text-[11px] leading-4 opacity-70">{tab.progress.label}</span></span></button>)}</div>}
     </header>
     {notice}
-    {!!onRequest && !!deal?.ready.count && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/70 px-4 py-2.5" data-testid="ready-banner"><p className="text-sm">{deal.ready.count} document{deal.ready.count === 1 ? ' is' : 's are'} on the list but not sent to the client yet.</p><Button variant="outline" size="sm" className="h-10 sm:h-9 gap-2 bg-card" onClick={deal.ready.open}><Send className="h-4 w-4" />Review and send</Button></div>}
+    {unsent.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/70 px-4 py-2.5" data-testid="ready-banner"><p className="text-sm">{unsent.length} document{unsent.length === 1 ? ' is' : 's are'} on the list but not sent to the client yet.</p><Button variant="outline" size="sm" className="h-10 sm:h-9 gap-2 bg-card" onClick={() => setAsking(unsent)}><Send className="h-4 w-4" />Review and send</Button></div>}
 
     <div key={view} className="docs-in space-y-8">
       {view === 'all' && everything.length > 0 && <section aria-label="Outstanding for everyone" data-testid="outstanding-overview" data-count={needed.length} className="docs-card rounded-xl border border-border bg-card">
@@ -99,16 +125,20 @@ export function DocumentsView({ find, sample, overall, deal, onRequest, request,
       {showing.map(person => { const old = person.applicant && supersededId(person.applicant.doc_id_type, applicantUploads(person.applicant));
         return <section key={person.key} aria-label={`${person.name}’s documents`} data-testid="deal-documents-applicant" data-person={person.name} className="space-y-3">
           {head(person.name, people.length > 1 ? person.primary ? 'Primary applicant' : 'Co-applicant' : '', statuses(person))}
-          {person.applicant && find ? <BrokerDocuments find={find} applicant={person.applicant} deal={sectionsOf(mine(person.key))} select={factFindSelect(person.key)} dealRemoved={removedOf(person.key)} onChanged={onChanged} onSample={onSample} />
+          {person.applicant && find ? <BrokerDocuments find={find} applicant={person.applicant} deal={sectionsOf(mine(person.key))} select={factFindSelect(person.key)} dealRemoved={removedOf(person.key)} onRequestMore={canRequest ? () => startRequest(person.key) : undefined} onChanged={onChanged} onSample={onSample} />
             : <div className="space-y-4">{mine(person.key).length > 0 ? dealOnly(mine(person.key)) : !deal?.loading && <p className="text-sm text-muted-foreground">Nothing requested yet.</p>}<RemovedRequests sample={sample} rows={removedOf(person.key)} /></div>}
           {old && <p className="text-xs text-muted-foreground" data-testid="superseded-id">Superseded ID: {old.label} — {old.files} file{old.files === 1 ? '' : 's'} kept, not counted</p>}
         </section>; })}
       {showShared && <section aria-label="Shared documents" data-testid="shared-documents" className="space-y-3">{head('Shared', 'Not for one person in particular', sharedStatuses)}{dealOnly(shared)}<RemovedRequests sample={sample} rows={removedOf(SHARED)} /></section>}
     </div>
-    {(request || deal || history || extra) && <div className="space-y-5 border-t border-border pt-6">{deal?.duplicates}{request}{deal && <section className="docs-card rounded-xl border border-border bg-card p-4 sm:p-5">{deal.tools}</section>}{extra}{history}</div>}
+    {(savedList || deal || history || extra) && <details className="group rounded-xl border border-border bg-card" data-testid="other-tools"><summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 [&::-webkit-details-marker]:hidden"><ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden /><span className="min-w-0"><span className="block text-sm font-semibold">Other tools</span><span className="block text-[13px] leading-5 text-muted-foreground">Lender requests (MIR), people on this deal, automatic reminders, the saved list and history</span></span></summary>
+      <div className="divide-y divide-border border-t border-border px-4 pb-3">{deal?.tools}{extra && <OtherTool title="Automatic reminders">{extra}</OtherTool>}{savedList && <OtherTool title="What’s already requested" about="See who was emailed, change a year, or take something off the list. This never emails anyone.">{savedList}{deal?.duplicates}</OtherTool>}{!savedList && deal?.duplicates && <div className="py-4">{deal.duplicates}</div>}{history && <OtherTool title="History">{history}</OtherTool>}</div></details>}
     {selected.length > 0 && <div role="region" aria-label="Documents selected to request" data-testid="selection-bar" data-count={selected.length} className="docs-in sticky bottom-3 z-20 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-border bg-card px-4 py-2.5 shadow-lg">
       <Button size="sm" className="h-11 sm:h-9 gap-2 px-4" data-testid="request-selected" onClick={() => setAsking(selected)}><Send className="h-4 w-4" />Request selected ({selected.length})</Button><Button variant="ghost" size="sm" className="h-11 sm:h-9 text-muted-foreground" onClick={() => tick(open, false)}>Clear</Button>
       <p className="min-w-0 text-[13px] leading-5"><span className="font-semibold">{going.map(group => `${first(group.person.name)} ${group.documents.length}`).join(' · ')}</span><span className="text-muted-foreground"> — {going.length === 1 ? 'one email' : 'one email each'}, after you review</span></p></div>}
     <ReRequestDialog open={!!asking} groups={requestGroups(people, asking ?? [])} find={find} sample={sample} copies={ids => deal?.copies(ids) ?? []} onClose={() => setAsking(null)} onSent={() => setTicks({})} onDealSent={deal?.afterSend} onDone={onChanged} onSample={onSample} />
+    <RequestFlow open={flow} person={flowPerson} find={find} people={people} docs={flowDocs} shared={!!deal} templates={deal?.templates ?? []} picks={picks} onPicks={setPicks} onPerson={setFlowPerson} onClose={closeRequest}
+      onReview={() => { setDraft(draftRequest({ find, people, picks, docs: flowDocs, bankUrl: deal?.bankUrl })); setFlow(false); }} />
+    <ReRequestDialog open={!!draft} draft={review} groups={draft?.groups ?? []} find={find} sample={sample} copies={ids => deal?.copies(ids, draft?.rows) ?? []} onClose={closeRequest} onDealSent={deal?.afterSend} onDone={onRequested ?? onChanged} onSample={onSample} />
   </div>;
 }

@@ -1,20 +1,16 @@
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { ListPlus, Loader2, Plus, Send, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ListPlus, Loader2, Send, X } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DOCUMENT_REQUEST_SUBJECT, documentRequestBody } from '../../../supabase/functions/_shared/connectEmail';
 import { documentUpdates, hasUpdates, selectUpdates, updatesSummary } from '../../../supabase/functions/_shared/documentUpdates';
-import { CUSTOM_NAME_MAX, CUSTOM_NOTE_MAX, FACT_FIND_CHANGED, REQUEST_SECTIONS, hasRequest } from '../../../supabase/functions/_shared/factFindDocuments';
+import { FACT_FIND_CHANGED } from '../../../supabase/functions/_shared/factFindDocuments';
 import { firstNameOf } from '../../../supabase/functions/_shared/documentRecipients';
 import { EmailPreview } from '@/components/ConnectEmailComposer';
 import { ConnectEmailError, previewUpdates, sendUpdates, type UpdatePreview } from '@/lib/connectEmailApi';
-import { addExtraDocument, applyRequest, sampleComposer, startingSelection } from '@/lib/factFindRequest';
+import { sampleComposer } from '@/lib/factFindRequest';
 import type { FactFindApplicantRow, FactFindRow } from '@/lib/factFindBroker';
-import { saveRequest } from './FactFindRequest';
 import { toast } from 'sonner';
 
 export type Sample = (change: (find: FactFindRow) => FactFindRow) => void;
@@ -33,28 +29,11 @@ export function sampleUpdatePreview(find: FactFindRow, applicant: FactFindApplic
 }
 /** Sample mode: marks everything waiting (or just the entries an email carried) as emailed, on screen only. */
 export const sampleUpdatesSent = (latest: FactFindRow, applicantId: string, carried?: string[]) => { const person = latest.fact_find_applicants.find(row => row.id === applicantId)!; return patch(latest, applicantId, Object.fromEntries(Object.entries(person.doc_updates ?? {}).map(([key, entry]) => [key, carried && !carried.includes(key) ? entry : { ...entry, sent_at: entry.sent_at ?? new Date().toISOString() }]))); };
-/** Adds one document to one applicant's request and saves it straight away. Everyone else's request is left alone. */
-async function addDocument(find: FactFindRow, applicant: FactFindApplicantRow, entry: { name: string; section: string; note: string }, onSample?: Sample) {
-  let current = applicant;
-  if (!onSample) {
-    // Read again first, so an item a colleague has just added is never dropped.
-    const { data, error } = await supabase.from('fact_find_applicants').select('doc_request,doc_mode,signed_at').eq('id', applicant.id).maybeSingle();
-    if (error || !data) throw new Error('Could not save this document. Please try again.');
-    current = { ...applicant, ...(data as unknown as Partial<FactFindApplicantRow>) };
-  }
-  // Someone with no request yet gets only this document: the usual starting ticks are a suggestion, not a request.
-  const base = hasRequest(current.doc_request) || (current.signed_at && current.doc_mode !== 'manual') ? startingSelection(current, find.doc_purpose) : { items: [], custom: [] };
-  const result = addExtraDocument([current], { [current.id]: base }, entry, find.doc_purpose);
-  if (!('selections' in result)) throw new Error(result.problem);
-  if (onSample) onSample(latest => applyRequest(latest, result.selections, 'Sample Broker').find);
-  else await saveRequest({ ...find, fact_find_applicants: find.fact_find_applicants.map(person => person.id === current.id ? current : person) }, result.selections);
-}
-
 /**
- * One applicant's own panel actions: what they have not been told yet, “Request more documents” and “Send updates to …”.
- * Saving and reviewing only add to the pending list; the one email goes from the send window, to this applicant alone.
+ * One applicant's own panel actions: what they have not been told yet, and “Send updates to …”.
+ * “Request more documents” opens the one Request documents flow on this person. The one update email goes from the send window, to this applicant alone.
  */
-export function ApplicantUpdates({ find, applicant, adding, onAdding, onChanged, onSample }: { find: FactFindRow; applicant: FactFindApplicantRow; /** The section the “Request more documents” window is open on, or null. */ adding: string | null; onAdding: (section: string | null) => void; onChanged?: () => void | Promise<void>; onSample?: Sample }) {
+export function ApplicantUpdates({ find, applicant, onRequestMore, onChanged, onSample }: { find: FactFindRow; applicant: FactFindApplicantRow; /** Opens Request documents on this person. */ onRequestMore?: () => void; onChanged?: () => void | Promise<void>; onSample?: Sample }) {
   const [sending, setSending] = useState(false); const [busy, setBusy] = useState('');
   const updates = documentUpdates(applicant, find.doc_purpose); const pending = updates.lines.filter(line => line.pending); const first = firstNameOf(applicant.name);
   const refresh = async () => { await onChanged?.(); window.dispatchEvent(new Event(FACT_FIND_CHANGED)); };
@@ -63,42 +42,14 @@ export function ApplicantUpdates({ find, applicant, adding, onAdding, onChanged,
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">{pending.length > 0 && <p className="text-sm font-semibold">Updates for {applicant.name}</p>}<p className="text-xs text-muted-foreground" role="status" data-testid="updates-summary">{updatesSummary(updates)}</p></div>
       <div className="flex flex-wrap gap-2">
-        <Button variant="ghost" size="sm" className="h-10 sm:h-8 gap-1.5 text-[13px]" aria-label={`Request more documents from ${applicant.name}`} data-testid="request-more" onClick={() => onAdding('Additional')}><ListPlus className="h-4 w-4" />Request more documents</Button>
+        {onRequestMore && <Button variant="ghost" size="sm" className="h-10 sm:h-8 gap-1.5 text-[13px]" aria-label={`Request more documents from ${applicant.name}`} data-testid="request-more" onClick={onRequestMore}><ListPlus className="h-4 w-4" />Request more documents</Button>}
         {hasUpdates(updates) && <Button variant="outline" size="sm" className="h-auto min-h-10 sm:min-h-8 gap-1.5 whitespace-normal bg-card text-[13px]" data-testid="send-updates" onClick={() => setSending(true)}><Send className="h-4 w-4 shrink-0" />Send updates to {applicant.name}</Button>}
       </div>
     </div>
     {pending.length > 0 && <ul className="space-y-1 text-sm" data-testid="pending-updates">{pending.map(line => <li key={line.key} className="flex items-center gap-2"><span className="min-w-0 break-words">• {line.label}</span>
       {line.kind === 'reupload' && <Button type="button" variant="ghost" size="icon" className="h-9 w-9 shrink-0 text-muted-foreground" disabled={!!busy} aria-label={`Don’t ask for ${line.name} again yet`} title="Take off this list — it stays rejected" onClick={() => void ask(line.key, false)}><X className="h-4 w-4" /></Button>}</li>)}</ul>}
-    <RequestMore find={find} applicant={applicant} section={adding} first={first} held={updates.held} summary={updatesSummary(updates)} busy={busy} onAsk={key => void ask(key, true)} onClose={() => onAdding(null)} onSaved={refresh} onSample={onSample} onSend={() => { onAdding(null); setSending(true); }} />
     <SendUpdates open={sending} find={find} applicant={applicant} onClose={() => setSending(false)} onSent={refresh} onSample={onSample} />
   </div>;
-}
-
-function RequestMore({ find, applicant, section, first, held, summary, busy, onAsk, onClose, onSaved, onSend, onSample }: { find: FactFindRow; applicant: FactFindApplicantRow; section: string | null; first: string; held: { key: string; name: string; reason: string }[]; summary: string; busy: string; onAsk: (key: string) => void; onClose: () => void; onSaved: () => Promise<void>; onSend: () => void; onSample?: Sample }) {
-  const [name, setName] = useState(''); const [note, setNote] = useState(''); const [under, setUnder] = useState('Additional'); const [problem, setProblem] = useState(''); const [saving, setSaving] = useState(false); const [done, setDone] = useState('');
-  useEffect(() => { if (section) { setName(''); setNote(''); setUnder(section); setProblem(''); setDone(''); } }, [section]);
-  const add = async () => {
-    if (saving) return; setSaving(true); setProblem(''); setDone('');
-    try { await addDocument(find, applicant, { name, section: under, note }, onSample); setDone(`Saved to ${applicant.name}’s list. Not emailed yet.`); setName(''); setNote(''); await onSaved(); }
-    catch (e) { setProblem((e as Error).message); } finally { setSaving(false); }
-  };
-  const enter = (event: KeyboardEvent) => { if (event.key === 'Enter') { event.preventDefault(); void add(); } };
-  // Everything added is already saved, so the only thing that can be lost is a name typed but not added: say so once.
-  const close = () => { if (saving) return; if (name.trim() && !problem) { setProblem(`“${name.trim()}” has not been added yet. Press Add document to save it, or close again to leave it out.`); return; } onClose(); };
-  return <Dialog open={!!section} onOpenChange={next => { if (!next) close(); }}><DialogContent className="ff-paper sm:max-w-lg max-h-[92dvh] overflow-y-auto" data-testid="request-more-dialog">
-    <DialogHeader><DialogTitle>Request more documents from {applicant.name}</DialogTitle><DialogDescription>Each one is saved as soon as you add it, for {applicant.name} only. Nothing is emailed until you send {first}’s updates.</DialogDescription></DialogHeader>
-    <div className="space-y-3">
-      <div className="space-y-1"><Label htmlFor="more-name">Document name</Label><Input id="more-name" className="h-11 sm:h-10 bg-card" maxLength={CUSTOM_NAME_MAX} value={name} aria-invalid={!!problem} onChange={event => { setName(event.target.value); setProblem(''); setDone(''); }} onKeyDown={enter} /></div>
-      <div className="space-y-1"><Label htmlFor="more-note">Note for {first} (optional)</Label><Input id="more-note" className="h-11 sm:h-10 bg-card" maxLength={CUSTOM_NOTE_MAX} value={note} onChange={event => setNote(event.target.value)} onKeyDown={enter} /></div>
-      <div className="space-y-1"><Label htmlFor="more-section">Section</Label><Select value={under} onValueChange={setUnder}><SelectTrigger id="more-section" className="h-11 sm:h-10 bg-card"><SelectValue /></SelectTrigger><SelectContent>{REQUEST_SECTIONS.map(title => <SelectItem key={title} value={title}>{title}</SelectItem>)}</SelectContent></Select></div>
-      {problem && <p role="alert" className="text-sm font-medium text-destructive">{problem}</p>}
-      <Button className="h-11 sm:h-10 gap-2" disabled={saving} data-testid="save-document" onClick={() => void add()}>{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}Add document</Button>
-      {done && <p role="status" className="text-sm text-success" data-testid="more-saved">{done}</p>}
-    </div>
-    {held.length > 0 && <div className="space-y-2 border-t border-border pt-4" data-testid="declined-to-ask"><p className="text-sm font-semibold">Rejected — ask {first} to send again?</p>
-      <ul className="space-y-2">{held.map(item => <li key={item.key} className="flex flex-wrap items-center justify-between gap-2 text-sm"><span className="min-w-0 flex-1 break-words">{item.name}{item.reason && <span className="block text-muted-foreground">{item.reason}</span>}</span><Button variant="outline" className="h-11 sm:h-9" disabled={!!busy} aria-label={`Ask ${first} to re-upload ${item.name}`} onClick={() => onAsk(item.key)}>Ask to re-upload</Button></li>)}</ul></div>}
-    <DialogFooter className="gap-2 sm:items-center"><span className="text-sm text-muted-foreground sm:mr-auto">{summary}</span><Button variant="ghost" className="h-11 sm:h-10" onClick={close}>Done</Button>{summary && <Button variant="outline" className="h-11 sm:h-10" disabled={saving || !!name.trim()} onClick={onSend}>Review email</Button>}</DialogFooter>
-  </DialogContent></Dialog>;
 }
 
 const Row = ({ label, children }: { label: string; children: ReactNode }) => <><dt className="text-muted-foreground">{label}</dt><dd className="min-w-0 break-words">{children}</dd></>;

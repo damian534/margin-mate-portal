@@ -5,7 +5,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { factFindCall } from '@/lib/factFindApi';
 import { applicantDocuments, type DocLine, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
 import { DOCUMENT_SECTIONS, applyDocRemoval, applyDocReview, canReview, removalName, removedRequests, requestedOn, sectionOf, statusFromState, type DocumentSectionKey, type ReviewState } from '@/lib/brokerDocuments';
-import { FACT_FIND_CHANGED, REQUEST_SECTIONS, awaitingRequest, groupedChecklist, isBankStatementItem, purposeLabel, requestKey } from '../../../supabase/functions/_shared/factFindDocuments';
+import { FACT_FIND_CHANGED, awaitingRequest, groupedChecklist, isBankStatementItem, purposeLabel, requestKey } from '../../../supabase/functions/_shared/factFindDocuments';
 import { applicantStatuses } from '@/lib/dealProgress';
 import { DeclineDialog, DocumentCard, DocumentGroup, DocumentProgress, DocumentSection, RemoveDialog, RemovedRequests, type CardSelect, type RemovedRow } from '@/components/documents/DocumentCard';
 import { BankStatementsChip, IdIndicator } from './FactFindWaitingOn';
@@ -19,13 +19,13 @@ export type DealSections = Record<DocumentSectionKey, { title: string; nodes: Re
  * The broker's view of what one applicant sees on their document page: same groups, order, titles and instructions,
  * with each item's status, files and Approve / Reject / Remove. Nothing here ever emails or messages the client.
  */
-export function BrokerDocuments({ find, applicant, onChanged, onSample, deal, select, dealRemoved = [] }: { /** In the Documents tab: the same person's documents from the deal's own list, placed in the same sections and order. Left out, the whole list with its own heading and progress. */ deal?: DealSections; /** Ticks one checklist item for the next request. */ select?: (item: string) => CardSelect | undefined; dealRemoved?: RemovedRow[]; find: FactFindRow; applicant: FactFindApplicantRow; onChanged?: () => void | Promise<void>; /** Sample mode: applies the change on screen instead of saving it. */ onSample?: (change: (find: FactFindRow) => FactFindRow) => void }) {
-  const [busy, setBusy] = useState(''); const [declining, setDeclining] = useState<DocLine | null>(null); const [removing, setRemoving] = useState<DocLine | null>(null); const [adding, setAdding] = useState<string | null>(null);
+export function BrokerDocuments({ find, applicant, onChanged, onSample, deal, select, dealRemoved = [], onRequestMore }: { /** Opens Request documents on this person. */ onRequestMore?: () => void; /** In the Documents tab: the same person's documents from the deal's own list, placed in the same sections and order. Left out, the whole list with its own heading and progress. */ deal?: DealSections; /** Ticks one checklist item for the next request. */ select?: (item: string) => CardSelect | undefined; dealRemoved?: RemovedRow[]; find: FactFindRow; applicant: FactFindApplicantRow; onChanged?: () => void | Promise<void>; /** Sample mode: applies the change on screen instead of saving it. */ onSample?: (change: (find: FactFindRow) => FactFindRow) => void }) {
+  const [busy, setBusy] = useState(''); const [declining, setDeclining] = useState<DocLine | null>(null); const [removing, setRemoving] = useState<DocLine | null>(null);
   const documents = applicantDocuments(applicant, find.doc_purpose); const sample = !!onSample;
   const removed = <RemovedRequests sample={sample} rows={[...removedRequests(applicant).map((row, i) => ({ id: row.id ?? String(i), name: row.name ?? 'Document', removedAt: row.removed_at, files: row.document_request_files })), ...dealRemoved]} />;
   const heading = <div><p className="text-sm font-semibold break-words" data-testid="broker-view-label">What {applicant.name} sees — broker view</p><p className="text-xs text-muted-foreground">The same list, order and instructions as their document page.</p></div>;
   const first = firstNameOf(applicant.name); const waiting = new Map(documentUpdates(applicant, find.doc_purpose).lines.map(line => [line.key, line]));
-  const updates = <ApplicantUpdates find={find} applicant={applicant} adding={adding} onAdding={setAdding} onChanged={onChanged} onSample={onSample} />;
+  const updates = <ApplicantUpdates find={find} applicant={applicant} onRequestMore={onRequestMore} onChanged={onChanged} onSample={onSample} />;
   const none = <p className="text-sm text-muted-foreground" data-testid="awaiting-request">No documents requested yet. Staff can manually select and request documents now, before this applicant completes their fact find.</p>;
   const dealCount = deal ? Object.values(deal).flat().length : 0; const hasDeal = dealCount > 0;
   if (!documents && !hasDeal) return <div className="space-y-3" data-testid="waiting-on">{!deal && heading}{none}{updates}{removed}</div>;
@@ -60,7 +60,7 @@ export function BrokerDocuments({ find, applicant, onChanged, onSample, deal, se
         {(['checked', 'flagged', 'waived'].includes(line.state) || (line.state === 'received' && line.external && !line.files.length)) && <Button size="sm" variant="ghost" className={quiet} disabled={!!busy} aria-label={`Undo ${line.item.name}`} onClick={() => mark(line, 'clear', 'Undone.')}><Undo2 className="h-4 w-4" />Undo</Button>}
         {bank && (line.state === 'needed' || line.state === 'requested') && <Button size="sm" variant="ghost" className={quiet} disabled={!!busy} title="Statements arrived through the BankStatements link" onClick={() => mark(line, 'received', 'Marked received.')}><Inbox className="h-4 w-4" />Mark received</Button>}
         {(line.state === 'needed' || line.state === 'requested') && <Button size="sm" variant="ghost" className={quiet} disabled={!!busy} title="Not needed, but keep it on the list" onClick={() => mark(line, 'waived', 'Waived.')}><Ban className="h-4 w-4" />Waive</Button>}
-        {review && <Button size="sm" variant="ghost" className={quiet} disabled={!!busy} aria-label={`Need something extra for ${line.item.name}`} onClick={() => setAdding((REQUEST_SECTIONS as readonly string[]).includes(line.item.section) ? line.item.section : 'Additional')}><FilePlus2 className="h-4 w-4" />Need something extra</Button>}
+        {review && onRequestMore && <Button size="sm" variant="ghost" className={quiet} disabled={!!busy} aria-label={`Need something extra for ${line.item.name}`} onClick={onRequestMore}><FilePlus2 className="h-4 w-4" />Need something extra</Button>}
       </>} />; };
   const grouped = (list: DocLine[]) => groupedChecklist(list.map(line => line.item)).map(group => ({ title: group.title, lines: group.items.map(item => lines.find(line => line.item.key === item.key)!) }));
   const info = <span className="flex flex-wrap items-center gap-2 empty:hidden">{documents && <IdIndicator received={documents.idReceived} />}{find.doc_purpose && <span className="text-xs text-muted-foreground">{purposeLabel(find.doc_purpose)}</span>}</span>;

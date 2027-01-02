@@ -7,7 +7,6 @@ import { factFindPack } from '../../supabase/functions/_shared/factFindPack';
 import { JOURNEY_LABEL, NEXT_STEP_KEYS, auditTrail, dealFactFindState, holdEntryText, reminderLogText, stateText, type FactFindApplicantRow, type FactFindRow } from './factFindBroker';
 import { NEXT_STEPS, TICK_NOTE, applyTick, currentStep, tickBlocked, untickBlocked } from './factFindNextSteps';
 import { applyRequest, normalise, requestOptions, requestedLabels, startingSelection, yearsOf } from './factFindRequest';
-import { applyYears, yearItems } from '@/components/factfind/TemplateYearDialog';
 
 const read = (path: string) => readFileSync(path, 'utf8');
 const wage = { jobs: [{ type: 'full_time' }] };
@@ -115,13 +114,6 @@ describe('document year', () => {
     expect(edited).toEqual({ name: '2026 income statement', section: 'Income', description: 'myGov', label: 'income statement', year: '2026' }); expect(yearParts(edited)).toEqual({ label: 'income statement', year: '2026' });
     // Clearing the year leaves just the name; adding one to a plain item works too.
     expect(withYear(edited, 'income statement', '').name).toBe('income statement'); expect(withYear({ name: 'Most recent year tax return' }, 'Tax return', '2026').name).toBe('2026 Tax return');
-  });
-  it('adding a checklist to a deal can change the year for that request only, and says what changed', () => {
-    const items = [{ section: 'Income', name: 'Most recent payslip' }, { section: 'Income', name: '2025 income statement' }];
-    expect(yearItems(items)).toEqual([{ index: 1, label: 'income statement', year: '2025' }]);
-    const applied = applyYears(items, { 1: '2026' });
-    expect(applied.items.map(item => item.name)).toEqual(['Most recent payslip', '2026 income statement']); expect(applied.changes).toEqual(['income statement: 2025 → 2026']);
-    expect(applyYears(items, { 1: '2025' }).changes).toEqual([]); expect(items[1].name).toBe('2025 income statement');
   });
   it('the fact-find checklist items that belong to a year start from 2025 for the income statement and none for the rest', () => {
     expect(YEAR_KEYS).toEqual(['income_statement', 'tax_returns', 'noa', 'company_tax_returns', 'bas']); expect(yearFor('income_statement')).toBe('2025'); expect(yearFor('bas')).toBe('');

@@ -16,24 +16,6 @@ beforeEach(() => { mocks.rpc.mockResolvedValue({ data: { changed: true }, error:
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe('one applicant’s own document actions', () => {
-  it('“Request more documents” saves straight away, for that applicant only, and emails nobody', async () => {
-    const reload = show(); fireEvent.click(within(screen.getByTestId(B)).getByTestId('request-more')); const dialog = await screen.findByTestId('request-more-dialog');
-    expect(dialog.textContent).toContain('Request more documents from Gia Review (Sample)');
-    fireEvent.change(within(dialog).getByLabelText('Document name'), { target: { value: 'TEST gift letter' } }); fireEvent.click(within(dialog).getByTestId('save-document'));
-    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledTimes(1)); const [name, sent] = mocks.rpc.mock.calls[0];
-    expect(name).toBe('fact_find_request_documents'); expect(sent._requests).toHaveLength(1); expect(sent._requests[0]).toMatchObject({ applicant_id: B, items: ['medicare', expect.stringMatching(/^custom_/)], custom: [{ name: 'TEST gift letter', section: 'Additional' }] });
-    expect((await within(dialog).findByTestId('more-saved')).textContent).toContain('Not emailed yet'); await waitFor(() => expect(reload).toHaveBeenCalled()); expect(mocks.invoke).not.toHaveBeenCalled();
-  });
-  it('someone with no request yet is asked for that one document, not the suggested ID as well', async () => {
-    const find = sampleFactFinds()[5]; show(find); fireEvent.click(within(screen.getByTestId(B)).getByTestId('request-more')); const dialog = await screen.findByTestId('request-more-dialog');
-    fireEvent.change(within(dialog).getByLabelText('Document name'), { target: { value: 'TEST letter' } }); fireEvent.click(within(dialog).getByTestId('save-document'));
-    await waitFor(() => expect(mocks.rpc).toHaveBeenCalled()); expect(mocks.rpc.mock.calls[0][1]._requests[0].items).toEqual([expect.stringMatching(/^custom_/)]);
-  });
-  it('a name typed but not added is pointed out before the window closes', async () => {
-    show(); fireEvent.click(within(screen.getByTestId(B)).getByTestId('request-more')); const dialog = await screen.findByTestId('request-more-dialog');
-    fireEvent.change(within(dialog).getByLabelText('Document name'), { target: { value: 'TEST letter' } }); fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
-    expect(within(dialog).getByRole('alert').textContent).toContain('has not been added yet'); expect(mocks.rpc).not.toHaveBeenCalled();
-  });
   it('rejecting only records the reason: the client is not asked again or emailed until a request is confirmed', async () => {
     show(); fireEvent.click(within(within(screen.getByTestId(A)).getByTestId('broker-doc-passport')).getByRole('button', { name: 'Reject' })); const dialog = await screen.findByTestId('decline-dialog');
     fireEvent.change(within(dialog).getByLabelText('Reason the client will see'), { target: { value: 'Blurry' } }); fireEvent.click(within(dialog).getByRole('button', { name: 'Reject document' }));

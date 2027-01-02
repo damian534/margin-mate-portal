@@ -15,27 +15,29 @@ import { toast } from 'sonner';
 
 type Email = { id: string; name: string; to: string | null; person: DocumentPerson; documents: NeededDocument[]; /** Written by the fact find sender; it carries the deal's own documents too when both are ticked. */ factFind?: { preview: UpdatePreview; only: UpdateSelection }; /** Only the deal's own documents are ticked, so its own request email goes. */ deal?: DocumentPreview; /** The deal list's record of its documents in this email. */ copy?: DocumentCopy; problem?: string };
 type Results = Record<string, SendState>;
+/** Documents chosen in Request documents that are not saved anywhere yet: how to word their email, and how to save them once confirmed. */
+export type ReviewDraft = { preview: (group: RequestGroup) => Promise<UpdatePreview>; /** Runs once, after Send is pressed and before the first email, for these people only. */ save: (people: string[]) => Promise<void>; onBack: () => void };
 
 /**
- * “Request selected”: the ticked documents by person, and each person's exact email, in one review with one confirm. One email per
+ * The one review before any document request: “Request selected” and “Request documents” both end here. The documents by person, and each person's exact email, in one review with one confirm. One email per
  * person, always. It only calls the two existing senders. Opening, previewing and cancelling save and send nothing.
  */
-export function ReRequestDialog({ open, groups, find, sample, copies, onClose, onSent, onDealSent, onDone, onSample }: {
-  open: boolean; groups: RequestGroup[]; find: FactFindRow | null; sample: boolean; /** The deal list's own email copies for these document ids, one per person. */ copies: (ids: string[]) => DocumentCopy[];
+export function ReRequestDialog({ open, groups, draft, find, sample, copies, onClose, onSent, onDealSent, onDone, onSample }: {
+  open: boolean; groups: RequestGroup[]; draft?: ReviewDraft | null; find: FactFindRow | null; sample: boolean; /** The deal list's own email copies for these document ids, one per person. */ copies: (ids: string[]) => DocumentCopy[];
   onClose: () => void; /** Everyone was emailed. */ onSent?: () => void; onDealSent?: (copies: DocumentCopy[], results: Results, sentNow: DocumentCopy[]) => Promise<void>; onDone?: () => Promise<void> | void; onSample?: Sample;
 }) {
   const [emails, setEmails] = useState<Email[] | null>(null); const [active, setActive] = useState<string | null>(null); const [results, setResults] = useState<Results>({}); const [busy, setBusy] = useState(false);
-  const attempt = useRef(''); const marked = useRef(new Set<string>()); const listed = useRef<RequestGroup[]>([]); if (open && !emails) listed.current = groups;
+  const attempt = useRef(''); const marked = useRef(new Set<string>()); const [saved, setSaved] = useState(false); const [problem, setProblem] = useState(''); const listed = useRef<RequestGroup[]>([]); if (open && !emails) listed.current = groups;
   useEffect(() => {
     if (!open) { setEmails(null); return; }
-    let live = true; attempt.current = crypto.randomUUID(); marked.current = new Set(); setResults({}); setBusy(false);
+    let live = true; attempt.current = crypto.randomUUID(); marked.current = new Set(); setSaved(false); setProblem(''); setResults({}); setBusy(false);
     const write = async ({ person, documents }: RequestGroup): Promise<Email> => {
       const items = documents.filter(doc => doc.source === 'fact_find').map(doc => doc.id); const own = documents.filter(doc => doc.source === 'deal'); const ids = own.map(doc => doc.id); const base = { id: person.key, name: person.name, person, documents, to: null };
       try {
         const copy = ids.length ? copies(ids)[0] : undefined; if (ids.length && copy?.docIds.length !== ids.length) throw new Error('One of these documents has just changed. Close this window and check the list again.');
         if (items.length && find) {
           const only = { items, dealDocuments: ids };
-          const preview = sample ? sampleUpdatePreview(find, person.applicant!, { items, pageItems: own.map(doc => doc.status === 'rejected' ? sentBackLabel(doc.name, doc.reason) : doc.name) }) : await previewUpdates(find.id, person.applicant!.id, only);
+          const preview = draft ? await draft.preview({ person, documents }) : sample ? sampleUpdatePreview(find, person.applicant!, { items, pageItems: own.map(doc => doc.status === 'rejected' ? sentBackLabel(doc.name, doc.reason) : doc.name) }) : await previewUpdates(find.id, person.applicant!.id, only);
           return { ...base, to: preview.to, factFind: { preview, only }, copy };
         }
         if (!copy?.email) return { ...base, copy };
@@ -63,8 +65,12 @@ export function ReRequestDialog({ open, groups, find, sample, copies, onClose, o
   };
   const go = async () => {
     if (busy || !waiting.length) return;
-    setBusy(true);
+    setBusy(true); setProblem('');
     try {
+      if (draft && !saved) {
+        try { await draft.save(waiting.map(email => email.id)); setSaved(true); }
+        catch (error) { setProblem(`${(error as Error).message} Nobody was emailed.`); return; }
+      }
       const next: Results = { ...results }; const sentNow: Email[] = [];
       for (const email of waiting) {
         try { const logged = await sendOne(email); next[email.id] = { status: 'sent', logged }; sentNow.push(email); }
@@ -76,15 +82,15 @@ export function ReRequestDialog({ open, groups, find, sample, copies, onClose, o
       if (tried.length) await onDealSent?.(tried.map(copyOf), Object.fromEntries(tried.map(email => [email.copy!.id, next[email.id]])), sentNow.filter(email => email.copy).map(copyOf));
       await onDone?.();
       const names = (list: Email[]) => list.map(email => email.name).join(' and '); const failed = going.filter(email => next[email.id]?.status !== 'sent'); const sent = going.filter(email => next[email.id]?.status === 'sent');
-      if (failed.length) toast.error(`Not sent to ${names(failed)}`, { description: `${sent.length ? `Sent to ${names(sent)}. ` : 'Nobody was emailed. '}Retry sends only what is left.`, duration: 15_000 });
+      if (failed.length) toast.error(`Not sent to ${names(failed)}`, { description: `${sent.length ? `Sent to ${names(sent)}. ` : 'Nobody was emailed. '}${draft ? 'Their documents are on the list, marked not sent yet. ' : ''}Retry sends only what is left.`, duration: 15_000 });
       else { toast.success(sample ? `Sample mode — no email was sent to ${names(sent)}` : `Requested: one email each to ${names(sent)}`); onSent?.(); onClose(); }
     } finally { setBusy(false); }
   };
   return <Dialog open={open} onOpenChange={next => { if (!next && !busy) onClose(); }}><DialogContent className="ff-paper w-[calc(100vw-1rem)] sm:max-w-3xl max-h-[92dvh] overflow-y-auto p-5 sm:p-6" data-testid="re-request-dialog"><div className="docs-calm space-y-4">
-    <DialogHeader className="text-left"><DialogTitle className="text-xl">Request {total} document{total === 1 ? '' : 's'}</DialogTitle><DialogDescription className="text-sm">Check the list and each email. Nothing is sent until you press Send.</DialogDescription></DialogHeader>
+    <DialogHeader className="text-left"><DialogTitle className="text-xl">{draft ? 'Review before sending' : `Request ${total} document${total === 1 ? '' : 's'}`}</DialogTitle><DialogDescription className="text-sm">{draft ? 'Not sent yet. Nothing is saved or emailed until you press Send.' : 'Check the list and each email. Nothing is sent until you press Send.'}</DialogDescription></DialogHeader>
     {sample && <p className="rounded-lg bg-muted px-4 py-3 text-sm font-medium">Sample mode — no email will be sent</p>}
-    <ul className="grid gap-3 sm:grid-cols-2" data-testid="re-request-list">{listed.current.map(({ person, documents }) => <li key={person.key} className="min-w-0 rounded-xl border border-border px-4 py-3" data-person={person.name}><p className="text-sm font-semibold">{person.name}</p>
-      <ul className="space-y-1.5 pt-1.5">{documents.map(doc => <li key={doc.key} className="text-[13px] leading-5" data-testid="re-request-item" data-status={doc.status}><span className="font-medium">{doc.name}</span><span className="text-muted-foreground"> · {NEEDED_LABEL[doc.status]}{doc.owner === SHARED && ' · shared'}</span>{doc.reason && <span className="block text-xs text-muted-foreground">{doc.reason}</span>}</li>)}</ul></li>)}</ul>
+    <ul className={`grid gap-3 ${listed.current.length > 1 ? 'sm:grid-cols-2' : ''}`} data-testid="re-request-list">{listed.current.map(({ person, documents }) => <li key={person.key} className="min-w-0 rounded-xl border border-border px-4 py-3" data-person={person.name}><p className="text-sm font-semibold">{person.name}</p>
+      <ul className="space-y-1.5 pt-1.5">{documents.map(doc => <li key={doc.key} className="text-[13px] leading-5" data-testid="re-request-item" data-status={doc.status}><span className="font-medium">{doc.name}</span>{draft ? <span className="ml-1.5 inline-block rounded-full border border-dashed border-border px-2 text-[11px] font-semibold leading-[18px] text-muted-foreground" data-testid="draft-state">{results[person.key]?.status === 'sent' ? 'Sent' : 'Not sent yet'}</span> : <span className="text-muted-foreground"> · {NEEDED_LABEL[doc.status]}</span>}{doc.owner === SHARED && <span className="text-muted-foreground"> · shared</span>}{doc.reason && <span className="block text-xs text-muted-foreground">{doc.reason}</span>}</li>)}</ul></li>)}</ul>
     {!emails ? <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Preparing the emails…</p> : <div className="space-y-4 border-t border-border pt-4">
       <h3 className="text-base font-semibold">{going.length === 1 ? 'One email' : `${going.length} emails, one per person`}</h3>
       <RecipientList people={going.map(email => ({ id: email.id, name: email.name, email: email.to!, detail: `${email.documents.length} document${email.documents.length === 1 ? '' : 's'}` }))} results={results} />
@@ -93,7 +99,8 @@ export function ReRequestDialog({ open, groups, find, sample, copies, onClose, o
       {current && <div className="space-y-2" data-testid="re-request-preview"><p className="text-sm break-words"><span className="text-muted-foreground">To </span>{current.to}<br /><span className="text-muted-foreground">Subject </span>{current.factFind?.preview.subject ?? current.deal?.subject}</p>
         {current.factFind ? <EmailPreview body={current.factFind.preview.body} kind="document_request" label={`Email to ${current.name}`} /> : <iframe title={`Email to ${current.name}`} sandbox="" srcDoc={current.deal!.html} className="h-80 w-full rounded-lg border border-border bg-card" />}</div>}
     </div>}
-    <DialogFooter className="gap-2"><Button variant="ghost" className="h-12 sm:h-11" disabled={busy} onClick={onClose}>{started ? 'Close' : 'Cancel'}</Button>
+    {problem && <p role="alert" className="text-sm font-medium text-destructive">{problem}</p>}
+    <DialogFooter className="gap-2">{draft && !saved && <Button variant="outline" className="h-12 sm:mr-auto sm:h-11" disabled={busy} data-testid="review-back" onClick={draft.onBack}>Back</Button>}<Button variant="ghost" className="h-12 sm:h-11" disabled={busy} onClick={onClose}>{started || saved ? 'Close' : 'Cancel'}</Button>
       <Button className="h-12 sm:h-11 gap-2 px-6" disabled={busy || !waiting.length} data-testid="re-request-send" onClick={() => void go()}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}{busy ? 'Sending…' : started ? 'Retry what’s left' : waiting.length === 1 ? 'Send 1 email' : `Send ${waiting.length} emails`}</Button></DialogFooter>
   </div></DialogContent></Dialog>;
 }
