@@ -25,6 +25,8 @@ const Body = z.object({
   recipients: z.array(z.object({ applicant_id: z.string().uuid(), to: z.string().max(254), body: z.string().max(10_000) }).strict()).max(12).optional(),
   // “Request selected”: only these fact find items and deal documents, in one email to this applicant.
   items: z.array(z.string().max(80)).max(80).optional(), deal_documents: z.array(z.string().uuid()).max(80).optional(),
+  // Resend link, or Send what’s outstanding: the same selection, worded for that.
+  purpose: z.enum(['link', 'outstanding']).optional(),
   not_emailing: z.array(z.string().uuid()).max(12).optional(),
 }).strict();
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });

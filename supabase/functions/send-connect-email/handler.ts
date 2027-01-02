@@ -3,8 +3,8 @@
 // and only after Resend accepts the message record it.
 import { ASSISTANT_REFUSED, isAssistantEmail } from '../_shared/assistantAccount.ts';
 import { type DealDocument, type Recipient, sameAddress } from '../_shared/documentRecipients.ts';
-import { carriedEntries, hasUpdates, selectUpdates, plainLine, sentBackLabel, updatesSummary, type DocumentUpdates } from '../_shared/documentUpdates.ts';
-import { DOCUMENTS, DOCUMENT_REQUEST_SUBJECT, FIRST_NAME, cleanSubject, documentRequestBody, emailProblems, hasLinkToken, isKind, renderEmailHtml, renderEmailText, sameEmail, senderFor, type ConnectEmailKind } from '../_shared/connectEmail.ts';
+import { carriedEntries, fixLabel, hasUpdates, selectUpdates, plainLine, sentBackLabel, updatesSummary, type DocumentUpdates } from '../_shared/documentUpdates.ts';
+import { DOCUMENTS, DOCUMENT_REQUEST_SUBJECT, FIRST_NAME, OUTSTANDING_PURPOSES, OUTSTANDING_SUBJECT, outstandingBody, cleanSubject, documentRequestBody, emailProblems, hasLinkToken, isKind, renderEmailHtml, renderEmailText, sameEmail, senderFor, type ConnectEmailKind } from '../_shared/connectEmail.ts';
 
 export const ALLOWED_ROLES = ['broker', 'broker_staff', 'super_admin'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -162,7 +162,7 @@ async function sendToEach(input: Record<string, unknown>, { attemptId, everyone,
 /**
  * "Send updates to [Name]": one email to one applicant with everything they still owe. With `items`, it is “Request selected”:
  * only the documents staff ticked, the deal's own (`deal_documents`) included, still as one email. The address, wording and list
- * are built here from saved records. The page sends back what it showed only so a send is refused when that is no longer what would go.
+ * are built here from saved records. With `purpose` as well (Resend link, Send what’s outstanding) it must be everything they owe on their fact find list. The page sends back what it showed only so a send is refused when that is no longer what would go.
  */
 async function updateOne(input: Record<string, unknown>, world: World): Promise<Reply> {
   const { context, caller, sender } = world; const preview = input.action === 'update_preview'; const selecting = Array.isArray(input.items);
@@ -172,7 +172,12 @@ async function updateOne(input: Record<string, unknown>, world: World): Promise<
   const updates = selecting ? selectUpdates(all, (input.items as unknown[]).map(text)) : all;
   if (!updates || dealDocs.length !== ids.size) return reply(409, { error: `One of these documents is no longer waiting on ${person.name}. Close this window and check the list again. Nothing was sent.`, sent: false, changed: true });
   if (selecting && !updates.lines.length && !dealDocs.length) return reply(400, { error: 'Choose at least one document. Nothing was sent.', sent: false });
-  const subject = DOCUMENT_REQUEST_SUBJECT; const body = documentRequestBody({ firstName: person.firstName, items: [...updates.lines.map(line => line.label), ...dealDocs.map(doc => doc.status === 'rejected' ? sentBackLabel(doc.name, doc.rejection_reason) : plainLine(doc.name))], brokerName: caller.name });
+  const purpose = selecting ? OUTSTANDING_PURPOSES.find(one => one === input.purpose) : undefined; const owed = (person.updatesAskingDeclined ?? all).lines.length;
+  if (purpose && updates.lines.length !== owed) return reply(409, { error: `${person.name}’s list has just changed. Close this window and open it again. Nothing was sent.`, sent: false, changed: true });
+  const back = dealDocs.filter(doc => doc.status === 'rejected').map(doc => sentBackLabel(doc.name, doc.rejection_reason)); const fresh = dealDocs.filter(doc => doc.status !== 'rejected').map(doc => plainLine(doc.name)); const lines = (kind: string) => updates.lines.filter(line => line.kind === kind).map(line => line.label);
+  const subject = purpose ? OUTSTANDING_SUBJECT[purpose] : DOCUMENT_REQUEST_SUBJECT;
+  const body = purpose ? outstandingBody({ purpose, firstName: person.firstName, fix: [...lines('reupload'), ...back].map(fixLabel), waiting: [...lines('outstanding'), ...fresh], brokerName: caller.name })
+    : documentRequestBody({ firstName: person.firstName, items: [...updates.lines.map(line => line.label), ...dealDocs.map(doc => doc.status === 'rejected' ? sentBackLabel(doc.name, doc.rejection_reason) : plainLine(doc.name))], brokerName: caller.name });
   if (preview) return reply(200, { ok: true, from: sender.from, reply_to: sender.replyTo, applicant_id: person.applicantId, name: person.name, to: person.email, bad_email: person.badEmail, subject, body, summary: updatesSummary(updates), held: updates.held.map(item => item.name), link_active: !!person.link.expiresAt, last_emailed_at: person.lastEmailedAt });
   if (!selecting && !hasUpdates(updates)) return reply(409, { error: `There is nothing new to send to ${person.name}. It may have just been sent — check the history.`, sent: false });
   if (!person.email) return reply(400, { error: `${person.name} has no valid email address. Nothing was sent.`, sent: false });

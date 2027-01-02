@@ -66,7 +66,7 @@ export function ClientDocumentsTab({ deals, documents, onOpenDeal }: Props) {
                         <Download className="w-3.5 h-3.5" /> View
                       </Button>
                     ) : (
-                      <span className="text-[11px] text-muted-foreground capitalize shrink-0">{d.status?.replace(/_/g, ' ') || 'pending'}</span>
+                      <span className="text-[11px] text-muted-foreground capitalize shrink-0">{d.status === 'waived' ? 'not needed' : d.status?.replace(/_/g, ' ') || 'pending'}</span>
                     )}
                   </div>
                 ))}

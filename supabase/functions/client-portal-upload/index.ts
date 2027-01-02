@@ -69,6 +69,7 @@ serve(async (req) => {
       .eq("id", documentId)
       .eq("lead_id", tokenData.lead_id)
       .is("removed_at", null)
+      .neq("status", "waived")
       .single();
 
     if (!docData) {

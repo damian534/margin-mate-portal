@@ -20,7 +20,7 @@ export function factFindPercent(find: FactFindRow) {
 /** Every requested item on one applicant's checklist. Optional items and removed requests are not on it, and a file sent before anything was requested is not a request. */
 export const applicantStatuses = (applicant: FactFindApplicantRow, purpose?: string | null): BrokerStatus[] => (awaitingRequest({ mode: applicant.doc_mode, request: applicant.doc_request }) ? [] : applicantDocuments(applicant, purpose)?.lines ?? []).filter(line => !line.item.optional).map(line => statusFromState(line.state));
 /** A document requested on the deal itself; one not sent to the client yet is not a request. */
-export const requestedStatus = (doc: { status: string; requested_at?: string | null }): BrokerStatus => doc.requested_at ? statusFromRequest(doc) : 'not_sent';
+export const requestedStatus = (doc: { status: string; requested_at?: string | null }): BrokerStatus => doc.requested_at || doc.status === 'waived' ? statusFromRequest(doc) : 'not_sent';
 /** The deal's Documents measure: its fact-find checklist and its own requested documents together. */
 export const dealDocuments = (find: FactFindRow | null | undefined, dealStatuses: BrokerStatus[] = []) => brokerSummary([...(find?.fact_find_applicants ?? []).flatMap(applicant => applicantStatuses(applicant, find!.doc_purpose)), ...dealStatuses]);
 export type DocumentsMeasure = ReturnType<typeof brokerSummary>;
@@ -38,7 +38,7 @@ export function documentsDisplay(docs: DocumentsMeasure) {
 }
 export const reuploadLabel = (docs: DocumentsMeasure) => `${docs.reupload} need${docs.reupload === 1 ? 's' : ''} re-upload`;
 export const documentsLabel = (docs: DocumentsMeasure) => docs.total ? `${docs.checked + docs.toCheck} of ${docs.total} uploaded, ${docs.checked} checked` : docs.waived ? 'None needed — all waived' : 'Not requested';
-export const DOCUMENTS_MEANING = 'The share of requested documents uploaded. Green is Checked OK, amber is uploaded and awaiting a check. Documents are complete only when every one is Checked OK. Needing re-upload does not count as uploaded; waived and removed documents are left out.';
+export const DOCUMENTS_MEANING = 'The share of requested documents uploaded. Green is Checked OK, amber is uploaded and awaiting a check. Documents are complete only when every one is Checked OK. Needing re-upload does not count as uploaded; documents marked not needed and removed ones are left out.';
 /** Browser event: a document requested on a deal changed, so every measure of it is read again. */
 export const DEAL_DOCUMENTS_CHANGED = 'deal-documents-changed';
 /** Reads one deal's own requested documents and says where each stands, leaving out any asked for through the fact-find checklist and lender requests, which have their own MIR tab. */

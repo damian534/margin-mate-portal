@@ -69,3 +69,5 @@
 - [ ] Commissions follow-ups — waiting on Damian: confirm the insurance run-off rule for older months; mark Dec 2026 complete once the remaining runs are imported; decide whether Aldo/John or staff get a book.
 
 - [x] Shared full deal file (21 Dec 2026): New Lead and Onboarding name/Open use one full layout; dedicated Documents review reuses the manual request pop-up and saved checklist, paired applicants and custom items. Existing files/tools retained under Documents; Revenue remains absent. Sample browser checks passed with external calls blocked; 113 focused tests passed, full suite 953 passed with the same 22 canvas/jsdom startup errors. Nothing sent, no client changed, not published.
+- [x] Documents follow-ups stage 3 (2 Jan 2027): outstanding summary for the assistant and to copy, Send what's outstanding / Resend link / Copy link per person, Not needed with a reason and Restore. Draft only, sample and dummy records; no email sent.
+- [ ] Documents follow-ups items 4 (smart check) and 6 (lender pack): waiting on Damian to start them.

@@ -6,14 +6,15 @@ import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { DeclineDialog, DocumentCard, RemoveDialog, type CardSelect } from '@/components/documents/DocumentCard';
+import { DeclineDialog, DocumentCard, NotNeededDialog, RemoveDialog, type CardSelect } from '@/components/documents/DocumentCard';
 import { DocumentsView, OtherTool, type DealDocuments } from '@/components/documents/DocumentsView';
 import type { NewDealDocument } from '@/lib/documentRequestFlow';
 import { sampleDealDocuments } from '@/lib/factFindSamples';
-import { statusFromRequest } from '@/lib/brokerDocuments';
+import { canWaive, statusFromRequest, waiverEntry, type Waiver } from '@/lib/brokerDocuments';
+import { dealUploadLink, setDocumentNeeded } from '@/lib/documentNeeded';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
-import { Upload, CheckCircle2, Trash2, UserPlus } from 'lucide-react';
+import { Ban, Upload, CheckCircle2, Trash2, UserPlus } from 'lucide-react';
 import { z } from 'zod';
 import { RequestMirDialog } from './RequestMirDialog';
 import { MirRequests } from '@/components/documents/MirRequests';
@@ -25,7 +26,7 @@ import { logAudit } from '@/lib/leadAudit';
 import { isValidEmail } from '@/lib/email';
 import { DocumentSendDialog, type DocumentSend } from './DocumentSendDialog';
 import { outcomeLines, type DocumentCopy } from '@/lib/dealDocumentSend';
-import { askedThroughChecklist, isBankStatementRequest, requestChecklistItem, requestUntouched, requestsToSend } from '../../../supabase/functions/_shared/factFindDocuments';
+import { FACT_FIND_CHANGED, askedThroughChecklist, isBankStatementRequest, requestChecklistItem, requestUntouched, requestsToSend } from '../../../supabase/functions/_shared/factFindDocuments';
 import { BankStatementsChip } from '@/components/standalone-fact-find/FactFindWaitingOn';
 
 interface DocumentRequest {
@@ -47,6 +48,8 @@ interface DocumentRequest {
   fact_find_applicant_id?: string | null;
   superseded_at?: string | null;
   removed_at?: string | null;
+  /** Set while it is not needed, with the status it goes back to. */
+  waiver?: unknown;
   is_mir?: boolean;
   mir_batch_id?: string | null;
   mir_requested_at?: string | null;
@@ -140,6 +143,7 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
   const [removedDocuments, setRemovedDocuments] = useState<DocumentRequest[]>([]);
   const [declining, setDeclining] = useState<DocumentRequest | null>(null);
   const [removing, setRemoving] = useState<DocumentRequest | null>(null);
+  const [waiving, setWaiving] = useState<DocumentRequest | null>(null);
   const [busyDoc, setBusyDoc] = useState('');
   const [editingDoc, setEditingDoc] = useState('');
   const [applicants, setApplicants] = useState<Applicant[]>([]);
@@ -465,6 +469,20 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
     } finally { setBusyDoc(''); }
   };
 
+  /** Marks one document as not needed, or needed again. The database records who and why; nothing is ever sent. */
+  const setNeeded = async (doc: DocumentRequest, needed: boolean, reason = '') => {
+    const done = needed ? 'Back on their list. Nothing was sent.' : 'Marked as not needed. Nothing was sent to the client.';
+    if (isPreviewMode) {
+      setDocuments(prev => prev.map(d => d.id !== doc.id ? d : needed ? { ...d, status: (d.waiver as { from?: string } | null)?.from ?? 'pending', waiver: null } : { ...d, status: 'waived', waiver: { at: new Date().toISOString(), by_name: 'Sample Broker', reason, from: d.status } }));
+      onSampleHistory.current?.(waiverEntry(ownerOf(doc)?.name ?? primaryName, doc.name, needed, reason, 'Sample Broker')); setWaiving(null); toast.success(`${done} Sample — nothing saved.`); return;
+    }
+    setBusyDoc(doc.id);
+    try { await setDocumentNeeded({ requestId: doc.id }, needed, reason); setWaiving(null); toast.success(done); window.dispatchEvent(new Event(FACT_FIND_CHANGED)); await refreshAll(); }
+    catch (e) { toast.error((e as Error).message); } finally { setBusyDoc(''); }
+  };
+  /** Sample mode: how the screen showing the fact find's history is told about a change made on this list. */
+  const onSampleHistory = useRef<((entry: ReturnType<typeof waiverEntry>) => void) | null>(null);
+
   const handleFileUpload = async (docId: string, files: FileList | File[]) => {
     const list = Array.from(files);
     if (list.length === 0) return;
@@ -763,10 +781,12 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
           </>}
           note={marked ? <p className="text-xs text-muted-foreground">{doc.file_name} — no file is held in Connect.</p> : undefined}
           onDeleteFile={doc.files?.length ? file => void deleteUploadedFile(doc.id, file as DocumentRequestFile) : undefined}
-          onApprove={provided && status !== 'checked' ? () => void updateStatus(doc.id, 'approved') : undefined}
-          onDecline={provided && status !== 'reupload' ? () => setDeclining(doc) : undefined}
+          waiver={doc.waiver as Waiver | null} onRestore={status === 'waived' ? () => void setNeeded(doc, true) : undefined}
+          onApprove={provided && status !== 'checked' && status !== 'waived' ? () => void updateStatus(doc.id, 'approved') : undefined}
+          onDecline={provided && status !== 'reupload' && status !== 'waived' ? () => setDeclining(doc) : undefined}
           onRemove={() => setRemoving(doc)}
-          more={<>
+          more={status === 'waived' ? undefined : <>
+            {!doc.is_mir && canWaive(status) && <Button variant="ghost" size="sm" className={quiet} disabled={!!busyDoc} onClick={() => setWaiving(doc)}><Ban className="w-4 h-4" />Not needed</Button>}
             {doc.status !== 'approved' && <>
               <Button variant="ghost" size="sm" className={quiet} onClick={() => fileInputRefs.current[doc.id]?.click()}><Upload className="w-4 h-4" />{provided ? 'Add file' : 'Upload'}</Button>
               {!provided && <Button variant="ghost" size="sm" className={quiet} disabled={!!busyDoc} title="You already have it another way" onClick={() => void updateStatus(doc.id, 'approved')}><CheckCircle2 className="w-4 h-4" />Mark provided</Button>}
@@ -774,7 +794,7 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
             {doc.status === 'approved' && !doc.file_path && <Button variant="ghost" size="sm" className={quiet} disabled={!!busyDoc} onClick={() => void updateStatus(doc.id, 'pending')}>Undo</Button>}
             <Button variant="ghost" size="sm" className={quiet} aria-expanded={editingDoc === doc.id} onClick={() => setEditingDoc(current => current === doc.id ? '' : doc.id)}>{editingDoc === doc.id ? 'Done' : 'Edit wording'}</Button>
           </>}>
-          {doc.status !== 'approved' && <input type="file" multiple className="hidden" aria-label={`Upload ${doc.name}`} ref={el => { fileInputRefs.current[doc.id] = el; }}
+          {doc.status !== 'approved' && doc.status !== 'waived' && <input type="file" multiple className="hidden" aria-label={`Upload ${doc.name}`} ref={el => { fileInputRefs.current[doc.id] = el; }}
             onChange={e => { const fs = e.target.files; if (fs && fs.length > 0) void handleFileUpload(doc.id, fs); e.target.value = ''; }} />}
           {editingDoc === doc.id && <div className="mt-2 grid gap-2 rounded-lg bg-muted/50 p-3">
             <Input value={doc.name} onChange={e => updateDocumentName(doc.id, e.target.value)} onBlur={() => saveDocumentName(doc.id)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} disabled={savingDocId === doc.id} aria-label="Document name" />
@@ -824,6 +844,7 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
   const deal: DealDocuments = {
     loading: isLoading, applicants, docs: listedDocs, card: (id, options) => { const doc = documents.find(d => d.id === id); return doc ? documentCard(doc, options) : null; },
     statuses: docs => docs.filter(d => counted(d as DocumentRequest)).map(requestedStatus), removed: removedDocuments.filter(d => !d.is_mir).map(d => ({ ...removedRow(d), applicant_id: d.applicant_id })),
+    onSampleHistory, uploadLink: id => dealUploadLink(leadId, isPrimaryFallback(id) ? null : id, isPreviewMode), mir: documents.filter(d => d.is_mir).map(d => ({ name: d.name, status: d.status, applicant_id: d.applicant_id, rejection_reason: d.rejection_reason, lender: mirRequests.find(row => row.id === d.mir_batch_id)?.lender ?? null, due: mirRequests.find(row => row.id === d.mir_batch_id)?.due_date ?? null })),
     needed: toSend.all, copies: (ids, unsaved = []) => requestCopies([...toSend.all, ...unsaved.map(row => ({ ...row, status: 'pending', rejection_reason: null }) as DocumentRequest)].filter(d => ids.includes(d.id))), create: createDocuments, afterSend,
     templates, bankUrl: brokerBankUrl, download: { count: uploadedFileCount, busy: isZipping, run: () => void downloadAllAsZip() }, tools,
     duplicates: duplicateDocs.length > 0 ? <p className="text-sm text-muted-foreground" data-testid="checklist-duplicates">
@@ -839,6 +860,7 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
         onSample={made => { setMirRequests(rows => [...rows, made.request]); setDocuments(rows => [...rows, ...made.documents.map(doc => ({ ...doc, lead_id: leadId, description: null, file_path: null, file_name: null, file_size: null, uploaded_at: null, rejection_reason: null, created_at: made.request.requested_at }))]); }} />
       <DocumentSendDialog send={sending} sample={isPreviewMode} onClose={() => setSending(null)} onResult={afterSend} />
       <DeclineDialog name={declining?.name ?? null} onCancel={() => setDeclining(null)} onConfirm={reason => { const doc = declining; setDeclining(null); if (doc) void updateStatus(doc.id, 'rejected', reason); }} />
+      <NotNeededDialog target={waiving ? { name: waiving.name, who: ownerOf(waiving)?.name } : null} busy={!!busyDoc} onCancel={() => setWaiving(null)} onConfirm={reason => { if (waiving) void setNeeded(waiving, false, reason); }} />
       <RemoveDialog target={removing ? { name: removing.name, who: ownerOf(removing)?.name, files: filesOf(removing).length } : null} busy={!!busyDoc} onCancel={() => setRemoving(null)} onConfirm={() => { if (removing) void removeDocumentRequest(removing); }} />
   </>;
 }

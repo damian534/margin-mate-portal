@@ -46,6 +46,20 @@ export function FactFindDocuments({ demo, token, door, answers, signed, onBack, 
   const apply = (next: DocState) => { latest.current = next; setDocs(next); if (demo) onDemoChange(next); };
   const run = async (key: string, work: () => Promise<void>) => { setBusy(key); setError(''); try { await work(); } catch (e) { setError((e as Error).message); setErrorAt(key); } finally { setBusy(''); } };
 
+  // The broker may take something off the list, or check it, while this page is open: read it again quietly, never over an upload.
+  const working = useRef(false); working.current = !!busy;
+  useEffect(() => {
+    if (demo) return; let live = true;
+    const refresh = async () => {
+      if (document.visibilityState !== 'visible' || working.current) return; const before = latest.current;
+      const next = (await factFindCall(door ? { action: 'portal_load', portal_token: door.portalToken, applicant: door.applicant } : { action: 'load', token }).catch(() => null))?.documents as DocState | null | undefined;
+      if (live && next && !working.current && latest.current === before && JSON.stringify(next) !== JSON.stringify(before)) { latest.current = next; setDocs(next); }
+    };
+    const every = window.setInterval(() => void refresh(), 30_000); const back = () => void refresh();
+    window.addEventListener('focus', back); document.addEventListener('visibilitychange', back);
+    return () => { live = false; window.clearInterval(every); window.removeEventListener('focus', back); document.removeEventListener('visibilitychange', back); };
+  }, [demo, token, door?.portalToken, door?.applicant]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const link = door && { portal_token: door.portalToken, applicant: door.applicant };
   /** The client sent statements through the secure link, so there is nothing to upload here. */
   const done = (item: DocItem) => run(item.key, async () => {
@@ -88,11 +102,12 @@ export function FactFindDocuments({ demo, token, door, answers, signed, onBack, 
   // The test preview always follows the broker-request flow, as every new fact find does: nothing is asked for until a (sample) broker request.
   const mode = demo ? 'manual' : docs.mode;
   // One list: what the fact find asked for and what the deal asked for, whichever email or link brought them here.
-  const items = [...(docs.items ?? checklistFor({ purpose: docs.purpose, idType: docs.id_type, answers, mode, request: docs.request, uploads: docs.uploads }) ?? []), ...(docs.deal_items ?? [])];
+  const waived = Object.fromEntries((docs.waived ?? []).map(key => [key, true]));
+  // Something the broker no longer needs simply isn't on the list: no message, no gap in the count.
+  const items = [...(docs.items ?? checklistFor({ purpose: docs.purpose, idType: docs.id_type, answers, mode, request: docs.request, uploads: docs.uploads }) ?? []), ...(docs.deal_items ?? [])].filter(item => !(item.key in waived));
   // Completed under the broker-request flow with nothing requested yet: the client is told it is complete, and nothing is asked for.
   const review = awaitingRequest({ mode, request: docs.request }) && !docs.deal_items?.length;
   const idItems = items.filter(i => i.group === 'id' && !i.placeholder); const chooseId = items.some(i => i.placeholder);
-  const waived = Object.fromEntries((docs.waived ?? []).map(key => [key, true]));
   // This applicant's own list, counted the way their broker sees it: uploaded and checked apart, waived items left out.
   const measure = (list: DocItem[]) => brokerSummary(list.filter(i => !i.optional).map(i => statusFromState(itemState(i.key, docs.uploads, { waived }))));
   const counts = measure(items); const sentBack = (item: DocItem) => docs.uploads.some(u => u.item === item.key && u.status === 'rejected');

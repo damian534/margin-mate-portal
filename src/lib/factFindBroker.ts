@@ -22,7 +22,7 @@ export type FactFindApplicantRow = {
 };
 export type StageMove = { at: string; by?: string | null; by_name?: string | null; from: string; to: string; /** Made by the system when the last applicant signed (or when existing signed records were first placed). */ auto?: boolean; reason?: string; /** Set when the deal was also moved on the Onboarding board. */ deal_from?: string | null; deal_to?: string | null };
 /** One confirmed document request or change to it, as the database function records it. */
-export type RequestEntry = { at: string; by?: string | null; by_name?: string | null; first?: boolean; /** One document taken off the list; files already sent are kept. */ removal?: boolean; files_kept?: number; /** Requested while the fact find was not completed: no stage or deal move. */ before_completion?: boolean; applicants?: { applicant: string; added?: string[]; removed?: string[]; /** Year or period changes on items already requested, e.g. "Income statement: 2025 → 2026". */ years?: string[] }[]; stage_from?: string | null; stage_to?: string | null; deal_from?: string | null; deal_to?: string | null };
+export type RequestEntry = { at: string; by?: string | null; by_name?: string | null; first?: boolean; /** One document taken off the list; files already sent are kept. */ removal?: boolean; /** One document marked as not needed, or needed again, with the reason given. */ waiver?: 'waived' | 'restored'; reason?: string; files_kept?: number; /** Requested while the fact find was not completed: no stage or deal move. */ before_completion?: boolean; applicants?: { applicant: string; /** What a waiver was about. */ documents?: string[]; added?: string[]; removed?: string[]; /** Year or period changes on items already requested, e.g. "Income statement: 2025 → 2026". */ years?: string[] }[]; stage_from?: string | null; stage_to?: string | null; deal_from?: string | null; deal_to?: string | null };
 /** One email a broker sent from Connect, as the database records it. Never the message or the link itself. */
 export type EmailEntry = { at: string; by?: string | null; by_name?: string | null; kind?: string; to?: string; subject?: string; resend_id?: string; link_included?: boolean; link_id?: string | null; /** Automatic document reminders only: the day in the sequence and how many items were still outstanding. */ day?: number; outstanding?: number };
 /** One internal "Next steps" tick: who and when. */
@@ -53,7 +53,7 @@ export function applicantDocuments(applicant: FactFindApplicantRow, purpose?: st
   if (!items) return null;
   const lines: DocLine[] = items.map(item => {
     const upload = uploads.find(u => u.item === item.key);
-    return { item, state: item.placeholder ? (requested ? 'requested' : 'needed') : itemState(item.key, uploads, { waived: applicant.doc_waived, requested }), files: (upload?.files ?? []) as FactFindFileRow[], reason: upload?.rejection_reason, external: !!upload?.external };
+    return { item, state: item.placeholder && !(item.key in (applicant.doc_waived ?? {})) ? (requested ? 'requested' : 'needed') : itemState(item.key, uploads, { waived: applicant.doc_waived, requested }), files: (upload?.files ?? []) as FactFindFileRow[], reason: upload?.rejection_reason, external: !!upload?.external };
   });
   // Optional items (asked only if they apply) are never waited on.
   return { ...documentProgress(items, uploads, applicant.doc_waived), lines, waiting: lines.filter(line => !line.item.optional && stateWaiting(line.state)) };
@@ -72,7 +72,7 @@ export function linkState(links: FactFindLinkRow[] | undefined, now = Date.now()
 }
 
 /** The deal's own requests that have been sent to the client: never fact-find checklist rows, removed ones or ones not sent yet. */
-export const ownDealDocuments = (find: FactFindRow) => (find.leads?.document_requests ?? []).filter(doc => !!doc.requested_at && !doc.removed_at && !doc.fact_find_item && !doc.fact_find_applicant_id);
+export const ownDealDocuments = (find: FactFindRow) => (find.leads?.document_requests ?? []).filter(doc => !!doc.requested_at && !doc.removed_at && doc.status !== 'waived' && !doc.fact_find_item && !doc.fact_find_applicant_id);
 /** Of those, the ones really asked for on the deal: a duplicate of a checklist item is asked for through the checklist (shared rule). */
 export function activeDealDocuments(find: FactFindRow, leadApplicants: LeadApplicantRow[] = []) {
   const duplicate = checklistDuplicates([find], leadApplicants);
@@ -166,6 +166,7 @@ export type AuditEvent = { at: string; text: string; kind: 'created' | 'link' | 
 const list = (names?: string[]) => (names ?? []).join(', ');
 /** One line for a confirmed request or a change to it: who, what was added or removed, and any stage or deal move it caused. */
 export function requestEntryText(entry: RequestEntry, many = true) {
+  if (entry.waiver) return `${entry.waiver === 'restored' ? 'Needed again' : 'Marked as not needed'}: ${(entry.applicants ?? []).map(person => `${list(person.documents)}${many ? ` — ${person.applicant}` : ''}`).join(' · ')}${entry.reason ? ` · Reason: ${entry.reason}` : ''}${entry.by_name ? ` — by ${entry.by_name}` : ''}`;
   const parts = (entry.applicants ?? []).map(person => { const changes = [person.added?.length ? `added ${list(person.added)}` : '', person.removed?.length ? `removed ${list(person.removed)}` : '', person.years?.length ? `year changed — ${list(person.years)}` : ''].filter(Boolean).join('; ') || 'nothing beyond what is already in'; return many ? `${person.applicant}: ${changes}` : changes; });
   return `${entry.removal ? 'Document request removed' : entry.first ? 'Documents requested' : 'Document request changed'}${parts.length ? ` — ${parts.join(' · ')}` : ''}${entry.by_name ? ` — by ${entry.by_name}` : ''}${entry.stage_to && isJourneyStage(entry.stage_to) ? ` · stage: ${isJourneyStage(entry.stage_from) ? JOURNEY_LABEL[entry.stage_from] : entry.stage_from ?? '—'} → ${JOURNEY_LABEL[entry.stage_to]}` : ''}${entry.deal_to ? ` · deal moved on the Onboarding board: ${entry.deal_from ?? '—'} → ${entry.deal_to}` : ''}${entry.before_completion ? ' · fact find not completed yet, so its stage and the deal were left as they are' : ''}${entry.files_kept ? ` · ${entry.files_kept} uploaded file${entry.files_kept === 1 ? '' : 's'} kept on record` : ''}`;
 }
@@ -208,7 +209,7 @@ export function auditTrail(find: FactFindRow): AuditEvent[] {
       if (request.reviewed_at && (request.status === 'approved' || request.status === 'rejected')) events.push({ at: request.reviewed_at, kind: 'review', text: `${request.status === 'approved' ? 'Checked OK' : 'Flagged'}: ${name}${request.status === 'rejected' && request.rejection_reason ? ` — ${request.rejection_reason}` : ''}${who}` });
     }
     const items = documentCatalogue(applicant.doc_id_type, applicant.answers, applicant.doc_request);
-    for (const [key, entry] of Object.entries(applicant.doc_waived ?? {})) { const at = (entry as { at?: string } | null)?.at; if (at) events.push({ at, kind: 'review', text: `Waived: ${items.find(item => item.key === key)?.name ?? key}${who}` }); }
+    for (const [key, entry] of Object.entries(applicant.doc_waived ?? {})) { const { at, reason } = (entry ?? {}) as { at?: string; reason?: string }; /* One with a reason is in the request history already. */ if (at && !reason) events.push({ at, kind: 'review', text: `Waived: ${items.find(item => item.key === key)?.name ?? key}${who}` }); }
   }
   return events.sort((a, b) => b.at.localeCompare(a.at));
 }

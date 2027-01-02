@@ -6,7 +6,7 @@ import { portalSection } from '../../supabase/functions/_shared/personDocuments'
 import { type DocLine, type FactFindApplicantRow, type FactFindFileRow, type FactFindRequestRow, type FactFindRow } from './factFindBroker';
 
 export type BrokerStatus = 'not_sent' | 'not_uploaded' | 'awaiting_check' | 'checked' | 'reupload' | 'waived';
-export const BROKER_STATUS_LABEL: Record<BrokerStatus, string> = { not_sent: 'Not sent to client yet', not_uploaded: 'Not uploaded', awaiting_check: 'Uploaded — awaiting check', checked: 'Approved', reupload: 'Rejected', waived: 'Waived' };
+export const BROKER_STATUS_LABEL: Record<BrokerStatus, string> = { not_sent: 'Not sent to client yet', not_uploaded: 'Not uploaded', awaiting_check: 'Uploaded — awaiting check', checked: 'Approved', reupload: 'Rejected', waived: 'Not needed' };
 const FROM_STATE: Record<DocStateKey, BrokerStatus> = { needed: 'not_uploaded', requested: 'not_uploaded', received: 'awaiting_check', checked: 'checked', flagged: 'reupload', waived: 'waived' };
 export const statusFromState = (state: DocStateKey) => FROM_STATE[state];
 /** Where a document sits under its person: approved, rejected, still to upload, awaiting our check, or not needed. */
@@ -15,6 +15,7 @@ export const DOCUMENT_SECTIONS: [DocumentSectionKey, string][] = [['approved', '
 export const sectionOf = (status: BrokerStatus): DocumentSectionKey => status === 'reupload' ? 'rejected' : status === 'checked' ? 'approved' : status === 'waived' ? 'not_needed' : status === 'awaiting_check' ? 'awaiting_check' : 'still_to_upload';
 /** The same words for a deal document request, from its saved status. */
 export function statusFromRequest(doc: { status: string; requested_at?: string | null }): BrokerStatus {
+  if (doc.status === 'waived') return 'waived';
   if (doc.status === 'approved') return 'checked';
   if (doc.status === 'rejected') return 'reupload';
   if (doc.status === 'uploaded') return 'awaiting_check';
@@ -85,6 +86,22 @@ export function applyDocRemoval(find: FactFindRow, applicantId: string, item: Do
   });
   return { ...next, request_history: [...(find.request_history ?? []), { at, by_name: byName, removal: true, files_kept: kept, applicants: [{ applicant: who, removed: [HISTORY_NAME[key] ?? item.name] }] }] };
 }
+/** Who marked a document as not needed, when and why. Saved on the fact find item, or on the deal document itself. */
+export type Waiver = { at: string; by_name?: string | null; reason?: string | null };
+/** Anything not approved can be marked as not needed; an approved document keeps its own Remove. */
+export const canWaive = (status: BrokerStatus) => status === 'not_sent' || status === 'not_uploaded' || status === 'awaiting_check' || status === 'reupload';
+/** Sample mode only: mirrors document_set_needed for a fact find item. Photo ID goes and comes back as one. Files are never touched. */
+export function applyDocWaiver(find: FactFindRow, applicantId: string, item: DocItem, needed: boolean, reason: string, byName: string, at = new Date().toISOString()): FactFindRow {
+  const key = requestKey(item); let who = '';
+  const next = patchApplicant(find, applicantId, applicant => {
+    who = applicant.name; const approved = (applicant.document_requests ?? []).filter(row => row.status === 'approved' && !row.removed_at && !row.superseded_at).map(row => row.fact_find_item);
+    const keys = (key === PHOTO_ID ? [PHOTO_ID, 'licence_front', 'licence_back', 'passport'] : [key]).filter(entry => needed || !approved.includes(entry));
+    const waived = { ...(applicant.doc_waived ?? {}) } as Record<string, unknown>; for (const entry of keys) { if (needed) delete waived[entry]; else waived[entry] = { at, by_name: byName, reason }; }
+    return { ...applicant, doc_waived: waived };
+  });
+  return { ...next, request_history: [...(find.request_history ?? []), waiverEntry(who, HISTORY_NAME[key] ?? item.name, needed, reason, byName, at)] };
+}
+export const waiverEntry = (applicant: string, document: string, needed: boolean, reason: string, byName: string, at = new Date().toISOString()) => ({ at, by_name: byName, waiver: needed ? 'restored' as const : 'waived' as const, ...(needed ? {} : { reason }), applicants: [{ applicant, documents: [document] }] });
 /** What the client's own page reads for this applicant, built the way the fact-find function builds it. */
 export function clientDocState(find: FactFindRow, applicant: FactFindApplicantRow) {
   return { purpose: find.doc_purpose ?? null, id_type: applicant.doc_id_type ?? null, mode: isManualMode(applicant.doc_mode) ? 'manual' : applicant.doc_mode ?? null, request: applicant.doc_request ?? null, waived: Object.keys(applicant.doc_waived ?? {}),

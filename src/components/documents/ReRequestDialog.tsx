@@ -10,6 +10,7 @@ import { DocumentSendError, previewDocumentEmail, sendDocumentEmail, type Docume
 import { NEEDED_LABEL, type DocumentPerson, type NeededDocument, type RequestGroup } from '@/lib/documentPeople';
 import type { FactFindRow } from '@/lib/factFindBroker';
 import { isAsked, sentBackLabel } from '../../../supabase/functions/_shared/documentUpdates';
+import { OUTSTANDING_SUBJECT, type OutstandingPurpose } from '../../../supabase/functions/_shared/connectEmail';
 import { buildDocumentsEmailHtml, documentsSubject } from '../../../supabase/functions/_shared/dealDocumentEmail';
 import { toast } from 'sonner';
 
@@ -22,8 +23,8 @@ export type ReviewDraft = { preview: (group: RequestGroup) => Promise<UpdatePrev
  * The one review before any document request: “Request selected” and “Request documents” both end here. The documents by person, and each person's exact email, in one review with one confirm. One email per
  * person, always. It only calls the two existing senders. Opening, previewing and cancelling save and send nothing.
  */
-export function ReRequestDialog({ open, groups, draft, find, sample, copies, onClose, onSent, onDealSent, onDone, onSample }: {
-  open: boolean; groups: RequestGroup[]; draft?: ReviewDraft | null; find: FactFindRow | null; sample: boolean; /** The deal list's own email copies for these document ids, one per person. */ copies: (ids: string[]) => DocumentCopy[];
+export function ReRequestDialog({ open, groups, purpose, draft, find, sample, copies, onClose, onSent, onDealSent, onDone, onSample }: {
+  open: boolean; groups: RequestGroup[]; /** One person’s whole outstanding list: their link again, or what they still owe. */ purpose?: OutstandingPurpose; draft?: ReviewDraft | null; find: FactFindRow | null; sample: boolean; /** The deal list's own email copies for these document ids, one per person. */ copies: (ids: string[]) => DocumentCopy[];
   onClose: () => void; /** Everyone was emailed. */ onSent?: () => void; onDealSent?: (copies: DocumentCopy[], results: Results, sentNow: DocumentCopy[]) => Promise<void>; onDone?: () => Promise<void> | void; onSample?: Sample;
 }) {
   const [emails, setEmails] = useState<Email[] | null>(null); const [active, setActive] = useState<string | null>(null); const [results, setResults] = useState<Results>({}); const [busy, setBusy] = useState(false);
@@ -36,8 +37,8 @@ export function ReRequestDialog({ open, groups, draft, find, sample, copies, onC
       try {
         const copy = ids.length ? copies(ids)[0] : undefined; if (ids.length && copy?.docIds.length !== ids.length) throw new Error('One of these documents has just changed. Close this window and check the list again.');
         if (person.applicant && find) {
-          const only = { items, dealDocuments: ids };
-          const preview = draft ? await draft.preview({ person, documents }) : sample ? sampleUpdatePreview(find, person.applicant!, { items, dealItems: own.map(doc => doc.status === 'rejected' ? sentBackLabel(doc.name, doc.reason) : doc.name) }) : await previewUpdates(find.id, person.applicant!.id, only);
+          const only = { items, dealDocuments: ids, ...(purpose ? { purpose } : {}) }; const sentBack = own.filter(doc => doc.status === 'rejected').map(doc => sentBackLabel(doc.name, doc.reason));
+          const preview = draft ? await draft.preview({ person, documents }) : sample ? sampleUpdatePreview(find, person.applicant!, { items, dealItems: own.map(doc => doc.status === 'rejected' ? sentBackLabel(doc.name, doc.reason) : doc.name), dealBack: sentBack, purpose }) : await previewUpdates(find.id, person.applicant!.id, only);
           return { ...base, to: preview.to, factFind: { preview, only }, copy };
         }
         if (!copy?.email) return { ...base, copy };
@@ -57,7 +58,7 @@ export function ReRequestDialog({ open, groups, draft, find, sample, copies, onC
       const applicant = email.person.applicant!; const { preview, only } = email.factFind;
       // Recorded as asked-again only now, at confirm, and once: a retry must stay the same email.
       for (const doc of email.documents) { if (doc.source !== 'fact_find' || doc.status !== 'rejected' || marked.current.has(doc.key)) continue; if (!isAsked(applicant.doc_updates?.[doc.id])) await askReupload(applicant, doc.id, true, onSample); marked.current.add(doc.key); }
-      if (onSample) { onSample(latest => sampleUpdatesSent(latest, applicant.id, email.documents.flatMap(doc => doc.covers))); return true; }
+      if (onSample) { onSample(latest => { const next = sampleUpdatesSent(latest, applicant.id, email.documents.flatMap(doc => doc.covers)); return purpose ? { ...next, email_history: [...(next.email_history ?? []), { at: new Date().toISOString(), by_name: 'Sample Broker', kind: 'document_request', to: email.to!, subject: OUTSTANDING_SUBJECT[purpose], link_included: true }] } : next; }); return true; }
       return (await sendUpdates(find!.id, applicant.id, { to: email.to!, body: preview.body }, { ...only, attemptId: attempt.current })).logged;
     }
     if (!sample) await sendDocumentEmail('send-fact-find', email.copy!, attempt.current);
@@ -83,11 +84,11 @@ export function ReRequestDialog({ open, groups, draft, find, sample, copies, onC
       await onDone?.();
       const names = (list: Email[]) => list.map(email => email.name).join(' and '); const failed = going.filter(email => next[email.id]?.status !== 'sent'); const sent = going.filter(email => next[email.id]?.status === 'sent');
       if (failed.length) toast.error(`Not sent to ${names(failed)}`, { description: `${sent.length ? `Sent to ${names(sent)}. ` : 'Nobody was emailed. '}${draft ? 'Their documents are on the list, marked not sent yet. ' : ''}Retry sends only what is left.`, duration: 15_000 });
-      else { toast.success(sample ? `Sample mode — no email was sent to ${names(sent)}` : `Requested: one email each to ${names(sent)}`); onSent?.(); onClose(); }
+      else { toast.success(sample ? `Sample mode — no email was sent to ${names(sent)}` : purpose === 'link' ? `Link sent to ${names(sent)}` : purpose ? `What’s outstanding sent to ${names(sent)}` : `Requested: one email each to ${names(sent)}`); onSent?.(); onClose(); }
     } finally { setBusy(false); }
   };
   return <Dialog open={open} onOpenChange={next => { if (!next && !busy) onClose(); }}><DialogContent className="ff-paper w-[calc(100vw-1rem)] sm:max-w-3xl max-h-[92dvh] overflow-y-auto p-5 sm:p-6" data-testid="re-request-dialog"><div className="docs-calm space-y-4">
-    <DialogHeader className="text-left"><DialogTitle className="text-xl">{draft ? 'Review before sending' : `Request ${total} document${total === 1 ? '' : 's'}`}</DialogTitle><DialogDescription className="text-sm">{draft ? 'Not sent yet. Nothing is saved or emailed until you press Send.' : 'Check the list and each email. Nothing is sent until you press Send.'}</DialogDescription></DialogHeader>
+    <DialogHeader className="text-left"><DialogTitle className="text-xl">{purpose ? purpose === 'link' ? `Resend ${listed.current[0]?.person.name}’s link` : `Send ${listed.current[0]?.person.name} what’s outstanding` : draft ? 'Review before sending' : `Request ${total} document${total === 1 ? '' : 's'}`}</DialogTitle><DialogDescription className="text-sm">{draft ? 'Not sent yet. Nothing is saved or emailed until you press Send.' : purpose ? 'One email, with their own upload link and everything they still owe. Nothing is saved or sent until you press Send.' : 'Check the list and each email. Nothing is sent until you press Send.'}</DialogDescription></DialogHeader>
     {sample && <p className="rounded-lg bg-muted px-4 py-3 text-sm font-medium">Sample mode — no email will be sent</p>}
     <ul className={`grid gap-3 ${listed.current.length > 1 ? 'sm:grid-cols-2' : ''}`} data-testid="re-request-list">{listed.current.map(({ person, documents }) => <li key={person.key} className="min-w-0 rounded-xl border border-border px-4 py-3" data-person={person.name}><p className="text-sm font-semibold">{person.name}</p>
       <ul className="space-y-1.5 pt-1.5">{documents.map(doc => <li key={doc.key} className="text-[13px] leading-5" data-testid="re-request-item" data-status={doc.status}><span className="font-medium">{doc.name}</span>{draft ? <span className="ml-1.5 inline-block rounded-full border border-dashed border-border px-2 text-[11px] font-semibold leading-[18px] text-muted-foreground" data-testid="draft-state">{results[person.key]?.status === 'sent' ? 'Sent' : 'Not sent yet'}</span> : <span className="text-muted-foreground"> · {NEEDED_LABEL[doc.status]}</span>}{doc.reason && <span className="block text-xs text-muted-foreground">{doc.reason}</span>}</li>)}</ul></li>)}</ul>

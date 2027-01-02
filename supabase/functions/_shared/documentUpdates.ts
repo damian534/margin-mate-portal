@@ -15,6 +15,8 @@ export type DocumentUpdates = { /** Every bullet, in checklist order. */ lines: 
 export const PHOTO_ID_LABEL = 'Photo ID — driver licence (front and back) or passport';
 /** How a document that was sent back reads in an email. */
 export const sentBackLabel = (name: string, reason?: string | null) => `${plainLine(name)} — needs re-upload${plainLine(reason) ? `: ${plainLine(reason)}` : ''}`;
+/** The same sent-back line in the kinder words of a “what’s outstanding” email, where a heading already says it needs a better copy. */
+export const fixLabel = (label: string) => label.replace(/ — needs re-upload(: )?/, (_all, reason) => reason ? ' — what to fix: ' : ' — please send a clearer, complete copy');
 /** One line, and never a placeholder the email would fill in. */
 export const plainLine = (text?: string | null) => (text ?? '').replace(/\{\{|\}\}/g, '').replace(/\s+/g, ' ').trim();
 /** How an extra document reads in an email: its section, unless that is Additional, and its note. */

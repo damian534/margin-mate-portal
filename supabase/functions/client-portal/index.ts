@@ -84,6 +84,7 @@ serve(async (req) => {
         .eq("lead_id", tokenData.lead_id)
         .not("requested_at", "is", null)
         .is("removed_at", null)
+        .neq("status", "waived")
         .order("created_at", { ascending: true });
       const [{ data: allDocuments, error: documentsError }, { data: dealPeople, error: peopleError }] = await Promise.all([
         docsQuery,

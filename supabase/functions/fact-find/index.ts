@@ -98,7 +98,7 @@ async function openPortal(db: Db, token: string, dealApplicantId: string) {
 // deno-lint-ignore no-explicit-any
 async function dealDocumentsOf(db: Db, applicant: any, dealId: string) {
   const [docs, deal, isDuplicate] = await Promise.all([
-    db.from('document_requests').select('id,name,description,section,status,rejection_reason,file_name,applicant_id,is_mir,fact_find_item,requested_at,document_request_files(id,file_name,uploaded_at)').eq('lead_id', dealId).is('fact_find_applicant_id', null).is('removed_at', null).not('requested_at', 'is', null).order('created_at').order('id'),
+    db.from('document_requests').select('id,name,description,section,status,rejection_reason,file_name,applicant_id,is_mir,fact_find_item,requested_at,document_request_files(id,file_name,uploaded_at)').eq('lead_id', dealId).is('fact_find_applicant_id', null).is('removed_at', null).neq('status', 'waived').not('requested_at', 'is', null).order('created_at').order('id'),
     db.from('lead_applicants').select('id,name,email,display_order').eq('lead_id', dealId), loadChecklistDuplicates(db, [dealId]),
   ]);
   if (docs.error || deal.error) throw new Error('Your documents could not be loaded. Please try again.');

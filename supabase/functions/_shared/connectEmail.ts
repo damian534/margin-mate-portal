@@ -95,6 +95,18 @@ export function documentRequestBody(input: { firstName?: string | null; items: s
   return [`Hi ${first(input.firstName)},`, '', 'To keep your application moving, could you please upload the following documents:', '',
     ...input.items.map(item => `• ${item}`), '', SECURE_LINK, '', 'If you have any questions, just reply to this email.', '', signOff(input.brokerName)].join('\n');
 }
+/** Staff pressed one of these on a person: send their link again, or tell them everything they still owe. */
+export const OUTSTANDING_PURPOSES = ['link', 'outstanding'] as const;
+export type OutstandingPurpose = typeof OUTSTANDING_PURPOSES[number];
+export const OUTSTANDING_SUBJECT: Record<OutstandingPurpose, string> = { link: 'Your secure upload link — Margin Connect', outstanding: 'What we still need from you — Margin Connect' };
+/** One person's whole outstanding list and their own link: what needs a better copy (with what to fix), then what is still to come. */
+export function outstandingBody(input: { purpose: OutstandingPurpose; firstName?: string | null; fix: string[]; waiting: string[]; brokerName?: string | null }) {
+  const group = (title: string, items: string[]) => items.length ? [title, ...items.map(item => `• ${item}`), ''] : [];
+  const list = [...group(input.fix.length === 1 ? 'This one needs a better copy:' : 'These need a better copy:', input.fix), ...group('Still to upload:', input.waiting)];
+  const opening = input.purpose === 'link' ? ['Here is your secure upload link again. It is just for you, and it opens your own document list.', '', SECURE_LINK, '', 'When you have a moment, this is everything we still need from you.', '', ...list]
+    : ['Here is a quick update on your documents. This is everything we still need from you.', '', ...list, 'You can add them all in one place, using your own secure link:', '', SECURE_LINK, ''];
+  return [`Hi ${first(input.firstName)},`, '', ...opening, 'If anything is unclear, or you have already sent something another way, just reply to this email and we will help.', '', signOff(input.brokerName)].join('\n');
+}
 /** The shared message for a joint deal: the usual wording with each applicant's name and documents left to fill in. */
 export const jointRequestBody = (brokerName?: string | null) => documentRequestBody({ firstName: FIRST_NAME, items: [DOCUMENTS], brokerName });
 /** One applicant's own message. A bullet holding the documents token becomes one bullet per document. */

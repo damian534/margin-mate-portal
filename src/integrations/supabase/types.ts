@@ -10,7 +10,7 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.1"
+    PostgrestVersion: "16.7"
   }
   public: {
     Tables: {
@@ -1246,6 +1246,7 @@ export type Database = {
           superseded_at: string | null
           updated_at: string
           uploaded_at: string | null
+          waiver: Json | null
         }
         ComputedFields: never
         Insert: {
@@ -1274,6 +1275,7 @@ export type Database = {
           superseded_at?: string | null
           updated_at?: string
           uploaded_at?: string | null
+          waiver?: Json | null
         }
         Update: {
           applicant_id?: string | null
@@ -1301,6 +1303,7 @@ export type Database = {
           superseded_at?: string | null
           updated_at?: string
           uploaded_at?: string | null
+          waiver?: Json | null
         }
         Relationships: [
           {
@@ -5062,6 +5065,16 @@ export type Database = {
       decline_lead_referral: {
         Args: { _referral_id: string }
         Returns: undefined
+      }
+      document_set_needed: {
+        Args: {
+          _applicant_id?: string
+          _key?: string
+          _needed: boolean
+          _reason?: string
+          _request_id?: string
+        }
+        Returns: Json
       }
       enroll_inactive_leads: {
         Args: Record<PropertyKey, never>

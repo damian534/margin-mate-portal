@@ -1,6 +1,6 @@
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
-import type { ConnectEmailKind } from '../../supabase/functions/_shared/connectEmail';
+import type { ConnectEmailKind, OutstandingPurpose } from '../../supabase/functions/_shared/connectEmail';
 
 export type ConnectEmailTarget = { leadId?: string; factFindId?: string };
 /** What the server knows about this client and sender; the browser never supplies any of it. */
@@ -42,8 +42,8 @@ export async function sendJointRequest(to: ConnectEmailTarget, email: { subject:
 /** One applicant's update email exactly as the server would send it now. */
 export type UpdatePreview = { from: string; replyTo: string | null; to: string | null; badEmail: string | null; subject: string; body: string; /** Rejected documents left out because nobody has chosen to ask for them again. */ held: string[] };
 /** The documents ticked for one applicant: fact find items, and the deal's own documents by id. */
-export type UpdateSelection = { items: string[]; dealDocuments: string[] };
-const selection = (only?: UpdateSelection) => only ? { items: only.items, deal_documents: only.dealDocuments } : {};
+export type UpdateSelection = { items: string[]; dealDocuments: string[]; /** Resend link, or Send what’s outstanding. Left out for an ordinary request. */ purpose?: OutstandingPurpose };
+const selection = (only?: UpdateSelection) => only ? { items: only.items, deal_documents: only.dealDocuments, ...(only.purpose ? { purpose: only.purpose } : {}) } : {};
 export async function previewUpdates(factFindId: string, applicantId: string, only?: UpdateSelection): Promise<UpdatePreview> {
   const data = await call({ action: 'update_preview', fact_find_id: factFindId, applicant_id: applicantId, ...selection(only) });
   return { from: String(data.from ?? ''), replyTo: (data.reply_to as string | null) ?? null, to: (data.to as string | null) ?? null, badEmail: (data.bad_email as string | null) ?? null, subject: String(data.subject ?? ''), body: String(data.body ?? ''), held: (data.held as string[] | undefined) ?? [] };

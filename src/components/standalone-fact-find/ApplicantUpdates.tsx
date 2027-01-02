@@ -3,8 +3,8 @@ import { ListPlus, Loader2, Send, X } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { DOCUMENT_REQUEST_SUBJECT, documentRequestBody } from '../../../supabase/functions/_shared/connectEmail';
-import { documentUpdates, hasUpdates, selectUpdates, updatesSummary } from '../../../supabase/functions/_shared/documentUpdates';
+import { DOCUMENT_REQUEST_SUBJECT, OUTSTANDING_SUBJECT, documentRequestBody, outstandingBody, type OutstandingPurpose } from '../../../supabase/functions/_shared/connectEmail';
+import { documentUpdates, fixLabel, hasUpdates, selectUpdates, updatesSummary } from '../../../supabase/functions/_shared/documentUpdates';
 import { FACT_FIND_CHANGED } from '../../../supabase/functions/_shared/factFindDocuments';
 import { firstNameOf } from '../../../supabase/functions/_shared/documentRecipients';
 import { EmailPreview } from '@/components/ConnectEmailComposer';
@@ -23,9 +23,10 @@ export async function askReupload(applicant: FactFindApplicantRow, item: string,
   if (error) throw new Error(error.code === '42501' ? 'You don’t have access to change documents on this fact find.' : error.code === '22023' ? error.message : 'Could not update the pending list. Please try again.');
 }
 /** Sample mode: the email as it would read, built on screen by the same rules as the server. */
-export function sampleUpdatePreview(find: FactFindRow, applicant: FactFindApplicantRow, only?: { items: string[]; dealItems: string[] }): UpdatePreview {
+export function sampleUpdatePreview(find: FactFindRow, applicant: FactFindApplicantRow, only?: { items: string[]; dealItems: string[]; /** Of those, the ones sent back. */ dealBack?: string[]; purpose?: OutstandingPurpose }): UpdatePreview {
   const details = sampleComposer(find); const person = details.recipients.find(row => row.applicantId === applicant.id); const all = documentUpdates(applicant, find.doc_purpose, !!only); const updates = only ? selectUpdates(all, only.items) ?? all : all;
-  return { from: 'Sample Broker <notifications@margin.com.au>', replyTo: null, to: person?.email ?? 'sample.client@example.com', badEmail: null, subject: DOCUMENT_REQUEST_SUBJECT, held: updates.held.map(item => item.name), body: documentRequestBody({ firstName: person?.firstName, items: [...updates.lines.map(line => line.label), ...(only?.dealItems ?? [])], brokerName: details.brokerName }) };
+  const lines = (kind: string) => updates.lines.filter(line => line.kind === kind).map(line => line.label); const back = only?.dealBack ?? [];
+  return { from: 'Sample Broker <notifications@margin.com.au>', replyTo: null, to: person?.email ?? 'sample.client@example.com', badEmail: null, subject: only?.purpose ? OUTSTANDING_SUBJECT[only.purpose] : DOCUMENT_REQUEST_SUBJECT, held: updates.held.map(item => item.name), body: only?.purpose ? outstandingBody({ purpose: only.purpose, firstName: person?.firstName, fix: [...lines('reupload'), ...back].map(fixLabel), waiting: [...lines('outstanding'), ...only.dealItems.filter(item => !back.includes(item))], brokerName: details.brokerName }) : documentRequestBody({ firstName: person?.firstName, items: [...updates.lines.map(line => line.label), ...(only?.dealItems ?? [])], brokerName: details.brokerName }) };
 }
 /** Sample mode: marks everything waiting (or just the entries an email carried) as emailed, on screen only. */
 export const sampleUpdatesSent = (latest: FactFindRow, applicantId: string, carried?: string[]) => { const person = latest.fact_find_applicants.find(row => row.id === applicantId)!; return patch(latest, applicantId, Object.fromEntries(Object.entries(person.doc_updates ?? {}).map(([key, entry]) => [key, carried && !carried.includes(key) ? entry : { ...entry, sent_at: entry.sent_at ?? new Date().toISOString() }]))); };

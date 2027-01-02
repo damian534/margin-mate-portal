@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronRight, ClipboardList, Download, Send } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import { ChevronRight, ClipboardList, Copy, Download, Link2, Mail, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { SplitProgress } from '@/components/DealProgress';
@@ -18,6 +18,13 @@ import { ReRequestDialog } from './ReRequestDialog';
 import { RequestFlow } from './RequestFlow';
 import { draftEmail, draftRequest, draftSelections, type ChecklistItem, type NewDealDocument, type Picks, type RequestDraft } from '@/lib/documentRequestFlow';
 import { selectionFrom, type ProposedDocuments } from '@/lib/factFindAssistant';
+import { outstandingSummary, summaryText, type MirDocument } from '@/lib/outstandingSummary';
+import { personalUploadLink } from '@/lib/documentNeeded';
+import { logAudit } from '@/lib/leadAudit';
+import type { waiverEntry } from '@/lib/brokerDocuments';
+import type { OutstandingPurpose } from '../../../supabase/functions/_shared/connectEmail';
+import { Input } from '@/components/ui/input';
+import { toast } from 'sonner';
 import { sampleComposer, type Selections } from '@/lib/factFindRequest';
 import { prepareConnectEmail } from '@/lib/connectEmailApi';
 
@@ -25,6 +32,7 @@ type DealDoc = { id: string; name: string; description: string | null; section: 
 /** The deal's own documents, as its panel hands them to this layout. The panel still owns every save, send and dialog. */
 export type DealDocuments = {
   loading: boolean; applicants: DealPersonRow[]; docs: DealDoc[]; card: (id: string, options?: { select?: CardSelect; group?: string }) => ReactNode; /** Where each counted one stands. */ statuses: (docs: DealDoc[]) => BrokerStatus[]; removed: (RemovedRow & { applicant_id: string | null })[];
+  /** The lender's documents, for the outstanding summary only. */ mir?: MirDocument[]; /** The deal's own upload page, for someone with no place on the fact find. */ uploadLink?: (applicantId: string) => Promise<string>; /** Sample mode: hands a change made on the deal's list to the history shown here. */ onSampleHistory?: MutableRefObject<((entry: ReturnType<typeof waiverEntry>) => void) | null>;
   /** Rejected or not uploaded yet, and the client can be asked for them. */ needed: NeededDealDocument[]; copies: (ids: string[], unsaved?: NewDealDocument[]) => DocumentCopy[]; /** Saves new documents to the list, not requested yet; the way back takes them off again. */ create: (rows: NewDealDocument[]) => Promise<() => Promise<void>>; afterSend: (copies: DocumentCopy[], results: Record<string, SendState>, sentNow: DocumentCopy[]) => Promise<void>;
   download: { count: number; busy: boolean; run: () => void }; /** The brokerage's checklists from Settings. */ templates: { id: string; name: string; items: ChecklistItem[] }[]; bankUrl: string; /** The tools that are not document requests. */ tools: ReactNode; duplicates: ReactNode;
 };
@@ -68,6 +76,27 @@ export function DocumentsView({ find, sample, overall, deal, canRequest = true, 
   const sectionsOf = (list: DealDoc[]) => Object.fromEntries(DOCUMENT_SECTIONS.map(([section]) => [section, portalGroups(list.filter(doc => sectionOf(statusFromRequest(doc)) === section)).map(group => ({ title: group.title, nodes: group.items.map(doc => deal!.card(doc.id, { group: group.title, select: select(needed.find(one => one.source === 'deal' && one.id === doc.id)) })) }))])) as DealSections;
   const dealOnly = (list: DealDoc[]) => { const by = sectionsOf(list); return <div className="space-y-4">{DOCUMENT_SECTIONS.map(([section]) => { const count = by[section].reduce((sum, group) => sum + group.nodes.length, 0); return section === 'not_needed' && !count ? null : <DocumentSection key={section} section={section} count={count}>{by[section].map(group => <DocumentGroup key={group.title} plain title={group.title}>{group.nodes}</DocumentGroup>)}</DocumentSection>; })}</div>; };
   const head = (name: string, role: string, list: BrokerStatus[]) => { const progress = checkedProgress(list); return <div className="flex flex-wrap items-baseline justify-between gap-x-4 border-b border-border pb-1.5"><h3 className="text-lg font-semibold break-words">{name}{role && <span className="pl-2 font-sans text-xs font-normal tracking-normal text-muted-foreground">{role}</span>}</h3><p className="text-[13px] text-muted-foreground" data-testid="person-progress">{progress.label}{progress.toCheck > 0 && ` · ${progress.toCheck} awaiting check`}</p></div>; };
+  // Everything still outstanding for the whole deal, whoever is picked above: read by the assistant from this page, and copied as words.
+  const summary = outstandingSummary({ dealId: find?.deal_id, people, needed, statuses, mir: deal?.mir, ownerOf: id => documentOwner(people, id) });
+  const copySummary = async () => { const text = summaryText(summary); try { await navigator.clipboard.writeText(text); toast.success('Outstanding summary copied'); } catch { setManual({ key: 'summary', text }); } };
+  /** Shown to copy by hand when the browser will not. */ const [manual, setManual] = useState<{ key: string; text: string } | null>(null); const [linking, setLinking] = useState('');
+  const [whole, setWhole] = useState<{ purpose: OutstandingPurpose; docs: NeededDocument[] } | null>(null);
+  const copyLink = async (person: DocumentPerson) => {
+    setLinking(person.key); setManual(null);
+    try {
+      const url = person.applicant ? await personalUploadLink(person.applicant.id, sample ? person.primary ? 'jordan' : 'riley' : undefined) : await deal!.uploadLink!(person.dealId!);
+      let copied = true; try { await navigator.clipboard.writeText(url); } catch { copied = false; setManual({ key: person.key, text: url }); }
+      toast.success(copied ? `${first(person.name)}’s upload link copied` : `${first(person.name)}’s upload link is ready to copy`, { description: 'It opens only their own documents. Nothing was sent.' });
+      if (!sample && find) { await logAudit(find.deal_id, `📄 Upload link for ${person.name} ${copied ? 'copied' : 'made'} to share by hand. Nothing was sent by Connect.`); void onChanged?.(); }
+    } catch (error) { toast.error((error as Error).message); } finally { setLinking(''); }
+  };
+  const reach = (person: DocumentPerson) => { const owed = needed.filter(doc => doc.owner === person.key && doc.requestable); const none = !owed.length; const quiet = 'h-10 sm:h-8 gap-1.5 px-2.5 text-[13px]'; const why = none ? `${first(person.name)} has nothing outstanding` : undefined;
+    return <div className="space-y-2" data-testid="person-actions"><div className="flex flex-wrap gap-1.5">
+      <Button type="button" variant="outline" size="sm" className={quiet} disabled={none} title={why} aria-label={`Send ${person.name} what’s outstanding`} onClick={() => setWhole({ purpose: 'outstanding', docs: owed })}><Mail className="h-3.5 w-3.5" />Send what’s outstanding</Button>
+      <Button type="button" variant="ghost" size="sm" className={quiet} disabled={none} title={why} aria-label={`Resend ${person.name}’s link`} onClick={() => setWhole({ purpose: 'link', docs: owed })}><Send className="h-3.5 w-3.5" />Resend link</Button>
+      {(person.applicant || (deal?.uploadLink && person.dealId)) && <Button type="button" variant="ghost" size="sm" className={quiet} disabled={!!linking} aria-label={`Copy ${person.name}’s link`} onClick={() => void copyLink(person)}><Link2 className="h-3.5 w-3.5" />{linking === person.key ? 'Copying…' : 'Copy link'}</Button>}</div>
+      {manual?.key === person.key && <Input readOnly aria-label={`${person.name}’s upload link`} value={manual.text} onFocus={event => event.target.select()} />}</div>; };
+  const sampleHistory = deal?.onSampleHistory; if (sampleHistory) sampleHistory.current = entry => onSample?.(current => ({ ...current, request_history: [...(current.request_history ?? []), entry] }));
   const unsent = needed.filter(doc => doc.status === 'not_sent');
 
   // Request documents: what is ticked lives here only, until the review is confirmed.
@@ -102,13 +131,14 @@ export function DocumentsView({ find, sample, overall, deal, canRequest = true, 
         className={`flex min-h-10 shrink-0 items-center gap-2 rounded-lg border px-3 py-1 text-left transition-colors ${view === tab.key ? 'border-foreground bg-foreground text-background' : 'border-border bg-card hover:bg-muted'}`}>
         <Ring checked={tab.progress.checked} total={tab.progress.total} done={tab.progress.done} /><span><span className="block text-[13px] font-semibold leading-4">{tab.label}</span><span className="block text-[11px] leading-4 opacity-70">{tab.progress.label}</span></span></button>)}</div>}
     </header>
+    {people.length > 0 && !deal?.loading && canRequest && <script type="application/json" data-testid="outstanding-data">{JSON.stringify(summary)}</script>}
     {notice}
     {unsent.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/70 px-4 py-2.5" data-testid="ready-banner"><p className="text-sm">{unsent.length} document{unsent.length === 1 ? ' is' : 's are'} on the list but not sent to the client yet.</p><Button variant="outline" size="sm" className="h-10 sm:h-9 gap-2 bg-card" onClick={() => setAsking(unsent)}><Send className="h-4 w-4" />Review and send</Button></div>}
 
     <div key={view} className="docs-in space-y-8">
       {view === 'all' && everything.length > 0 && <section aria-label="Outstanding for everyone" data-testid="outstanding-overview" data-count={needed.length} className="docs-card rounded-xl border border-border bg-card">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-2.5"><h3 className="text-base font-semibold">Outstanding <span className="font-sans text-[13px] font-normal tracking-normal text-muted-foreground">{needed.length ? `${needed.length} document${needed.length === 1 ? '' : 's'} needed from clients` : 'Nothing needed from clients'}</span></h3>
-          {open.length > 0 && <button type="button" className="min-h-8 text-[13px] font-medium text-primary underline-offset-4 hover:underline" onClick={() => tick(open, selected.length < open.length)}>{selected.length < open.length ? `Select all ${open.length}` : 'Clear all'}</button>}</div>
+          <div className="flex flex-wrap items-center gap-x-4"><button type="button" data-testid="copy-summary" className="inline-flex min-h-8 items-center gap-1.5 text-[13px] font-medium text-primary underline-offset-4 hover:underline" onClick={() => void copySummary()}><Copy className="h-3.5 w-3.5" />Copy outstanding summary</button>{open.length > 0 && <button type="button" className="min-h-8 text-[13px] font-medium text-primary underline-offset-4 hover:underline" onClick={() => tick(open, selected.length < open.length)}>{selected.length < open.length ? `Select all ${open.length}` : 'Clear all'}</button>}</div>{manual?.key === 'summary' && <textarea readOnly rows={8} aria-label="Outstanding summary" className="w-full rounded-md border border-border bg-card p-2 text-xs" value={manual.text} onFocus={event => event.target.select()} />}</div>
         <ul className="grid md:grid-cols-2">{people.map(owner => { const list = needed.filter(doc => doc.owner === owner.key); const check = checkedProgress(statuses(owner)).toCheck; const groups = neededGroups(list);
           return <li key={owner.key} className="min-w-0 border-b border-border px-4 py-2.5 last:border-b-0 md:odd:border-r md:last:odd:col-span-2 md:last:odd:border-r-0" data-testid="outstanding-person" data-person={owner.name} data-count={list.length}>
             <h4 className="text-[13px] font-semibold leading-5">{owner.name}<span className="font-normal text-muted-foreground"> {list.length ? `needs ${list.length}` : 'needs nothing'}{check > 0 && ` · ${check} for us to check`}</span></h4>
@@ -123,6 +153,7 @@ export function DocumentsView({ find, sample, overall, deal, canRequest = true, 
       {showing.map(person => { const old = person.applicant && supersededId(person.applicant.doc_id_type, applicantUploads(person.applicant));
         return <section key={person.key} aria-label={`${person.name}’s documents`} data-testid="deal-documents-applicant" data-person={person.name} className="space-y-3">
           {head(person.name, people.length > 1 ? person.primary ? 'Primary applicant' : 'Co-applicant' : '', statuses(person))}
+          {reach(person)}
           {person.applicant && find ? <BrokerDocuments find={find} applicant={person.applicant} deal={sectionsOf(mine(person.key))} select={factFindSelect(person.key)} dealRemoved={removedOf(person.key)} onRequestMore={canRequest ? () => startRequest(person.key) : undefined} onChanged={onChanged} onSample={onSample} />
             : <div className="space-y-4">{mine(person.key).length > 0 ? dealOnly(mine(person.key)) : !deal?.loading && <p className="text-sm text-muted-foreground">Nothing requested yet.</p>}<RemovedRequests sample={sample} rows={removedOf(person.key)} /></div>}
           {old && <p className="text-xs text-muted-foreground" data-testid="superseded-id">Superseded ID: {old.label} — {old.files} file{old.files === 1 ? '' : 's'} kept, not counted</p>}
@@ -134,6 +165,7 @@ export function DocumentsView({ find, sample, overall, deal, canRequest = true, 
       <Button size="sm" className="h-11 sm:h-9 gap-2 px-4" data-testid="request-selected" onClick={() => setAsking(selected)}><Send className="h-4 w-4" />Request selected ({selected.length})</Button><Button variant="ghost" size="sm" className="h-11 sm:h-9 text-muted-foreground" onClick={() => tick(open, false)}>Clear</Button>
       <p className="min-w-0 text-[13px] leading-5"><span className="font-semibold">{going.map(group => `${first(group.person.name)} ${group.documents.length}`).join(' · ')}</span><span className="text-muted-foreground"> — {going.length === 1 ? 'one email' : 'one email each'}, after you review</span></p></div>}
     <ReRequestDialog open={!!asking} groups={requestGroups(people, asking ?? [])} find={find} sample={sample} copies={ids => deal?.copies(ids) ?? []} onClose={() => setAsking(null)} onSent={() => setTicks({})} onDealSent={deal?.afterSend} onDone={onChanged} onSample={onSample} />
+    <ReRequestDialog open={!!whole} purpose={whole?.purpose} groups={requestGroups(people, whole?.docs ?? [])} find={find} sample={sample} copies={ids => deal?.copies(ids) ?? []} onClose={() => setWhole(null)} onSent={() => setTicks({})} onDealSent={deal?.afterSend} onDone={onChanged} onSample={onSample} />
     <RequestFlow open={flow} person={flowPerson} find={find} people={people} docs={flowDocs} templates={deal?.templates ?? []} picks={picks} onPicks={setPicks} onPerson={setFlowPerson} onClose={closeRequest}
       onReview={() => { setDraft(draftRequest({ find, people, picks, docs: flowDocs, bankUrl: deal?.bankUrl })); setFlow(false); }} />
     <ReRequestDialog open={!!draft} draft={review} groups={draft?.groups ?? []} find={find} sample={sample} copies={ids => deal?.copies(ids, draft?.rows) ?? []} onClose={closeRequest} onDealSent={deal?.afterSend} onDone={onRequested ?? onChanged} onSample={onSample} />

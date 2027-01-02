@@ -60,7 +60,7 @@ export function EmploymentIdTab({ leadId, isPreviewMode }: Props) {
         const rows = ((data as any[]) || []).filter(d =>
           ID_KEYWORDS.some(k => String(d.name || '').toLowerCase().includes(k)),
         );
-        setIdDocs(rows as DocRow[]);
+        setIdDocs((rows as DocRow[]).filter(row => row.status !== 'waived'));
       });
     return () => { cancelled = true; };
   }, [leadId, isPreviewMode]);
