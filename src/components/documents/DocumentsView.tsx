@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
-import { ChevronRight, ClipboardList, Copy, Download, Link2, Mail, Send } from 'lucide-react';
+import { ChevronRight, ClipboardList, Copy, Download, FolderCheck, Link2, Mail, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { SplitProgress } from '@/components/DealProgress';
@@ -16,6 +16,8 @@ import { supersededId } from '../../../supabase/functions/_shared/factFindDocume
 import { DocumentGroup, DocumentSection, RemovedRequests, Tick, type CardSelect, type RemovedRow } from './DocumentCard';
 import { ReRequestDialog } from './ReRequestDialog';
 import { RequestFlow } from './RequestFlow';
+import { LenderPack } from './LenderPack';
+import { packDocuments, type PackRow } from '@/lib/lenderPack';
 import { draftEmail, draftRequest, draftSelections, type ChecklistItem, type NewDealDocument, type Picks, type RequestDraft } from '@/lib/documentRequestFlow';
 import { selectionFrom, type ProposedDocuments } from '@/lib/factFindAssistant';
 import { outstandingSummary, summaryText, type MirDocument } from '@/lib/outstandingSummary';
@@ -34,6 +36,7 @@ export type DealDocuments = {
   loading: boolean; applicants: DealPersonRow[]; docs: DealDoc[]; card: (id: string, options?: { select?: CardSelect; group?: string }) => ReactNode; /** Where each counted one stands. */ statuses: (docs: DealDoc[]) => BrokerStatus[]; removed: (RemovedRow & { applicant_id: string | null })[];
   /** The lender's documents, for the outstanding summary only. */ mir?: MirDocument[]; /** The deal's own upload page, for someone with no place on the fact find. */ uploadLink?: (applicantId: string) => Promise<string>; /** Sample mode: hands a change made on the deal's list to the history shown here. */ onSampleHistory?: MutableRefObject<((entry: ReturnType<typeof waiverEntry>) => void) | null>;
   /** Rejected or not uploaded yet, and the client can be asked for them. */ needed: NeededDealDocument[]; copies: (ids: string[], unsaved?: NewDealDocument[]) => DocumentCopy[]; /** Saves new documents to the list, not requested yet; the way back takes them off again. */ create: (rows: NewDealDocument[]) => Promise<() => Promise<void>>; afterSend: (copies: DocumentCopy[], results: Record<string, SendState>, sentNow: DocumentCopy[]) => Promise<void>;
+  /** The lender pack: the deal's own and the lender's documents with their files, and its window, which the MIR tab opens too. */ pack?: { leadId: string; open: boolean; setOpen: (open: boolean) => void; rows: PackRow[]; /** The list could not be read in full. */ unread: boolean; refresh: () => Promise<void> };
   download: { count: number; busy: boolean; run: () => void }; /** The brokerage's checklists from Settings. */ templates: { id: string; name: string; items: ChecklistItem[] }[]; bankUrl: string; /** The tools that are not document requests. */ tools: ReactNode; duplicates: ReactNode;
 };
 /** One labelled tool under Other tools. */
@@ -124,6 +127,7 @@ export function DocumentsView({ find, sample, overall, deal, canRequest = true, 
         <div className="min-w-0 flex-1 basis-60" data-testid="deal-documents-summary">{overall ? <SplitProgress only="documents" find={find} documents={overall} className="max-w-sm" /> : <h3 className="text-lg font-semibold">Documents</h3>}</div>
         <div className="flex flex-wrap gap-2">
           {deal && <Button variant="ghost" size="sm" className="h-10 sm:h-9 gap-2 text-muted-foreground" disabled={deal.download.busy || !deal.download.count} onClick={deal.download.run} title="Download every uploaded document as a ZIP, any sent for an MIR included"><Download className="h-4 w-4" />{deal.download.busy ? 'Preparing…' : `Download all (${deal.download.count})`}</Button>}
+          {deal?.pack && <Button variant="outline" size="sm" className="h-10 sm:h-9 gap-2" data-testid="lender-pack-button" title="Approved documents only, named and in order for the lender. You check the list first." onClick={() => deal.pack!.setOpen(true)}><FolderCheck className="h-4 w-4" />Lender pack</Button>}
           {canRequest && <Button disabled={!ready} size="sm" variant={selected.length ? 'outline' : 'default'} className="h-10 sm:h-9 gap-2 px-4" data-testid="header-request" onClick={() => startRequest()}><ClipboardList className="h-4 w-4" />Request documents</Button>}
         </div>
       </div>
@@ -164,6 +168,7 @@ export function DocumentsView({ find, sample, overall, deal, canRequest = true, 
     {selected.length > 0 && <div role="region" aria-label="Documents selected to request" data-testid="selection-bar" data-count={selected.length} className="docs-in sticky bottom-3 z-20 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-border bg-card px-4 py-2.5 shadow-lg">
       <Button size="sm" className="h-11 sm:h-9 gap-2 px-4" data-testid="request-selected" onClick={() => setAsking(selected)}><Send className="h-4 w-4" />Request selected ({selected.length})</Button><Button variant="ghost" size="sm" className="h-11 sm:h-9 text-muted-foreground" onClick={() => tick(open, false)}>Clear</Button>
       <p className="min-w-0 text-[13px] leading-5"><span className="font-semibold">{going.map(group => `${first(group.person.name)} ${group.documents.length}`).join(' · ')}</span><span className="text-muted-foreground"> — {going.length === 1 ? 'one email' : 'one email each'}, after you review</span></p></div>}
+    {deal?.pack && <LenderPack open={deal.pack.open} onClose={() => deal.pack!.setOpen(false)} leadId={deal.pack.leadId} sample={sample} people={people} documents={packDocuments({ find, people, rows: deal.pack.rows, needed: deal.needed.map(doc => doc.id) })} loading={deal.loading} unread={!canRequest || deal.pack.unread} onRefresh={async () => { await Promise.all([deal.pack!.refresh(), onChanged?.()]); }} />}
     <ReRequestDialog open={!!asking} groups={requestGroups(people, asking ?? [])} find={find} sample={sample} copies={ids => deal?.copies(ids) ?? []} onClose={() => setAsking(null)} onSent={() => setTicks({})} onDealSent={deal?.afterSend} onDone={onChanged} onSample={onSample} />
     <ReRequestDialog open={!!whole} purpose={whole?.purpose} groups={requestGroups(people, whole?.docs ?? [])} find={find} sample={sample} copies={ids => deal?.copies(ids) ?? []} onClose={() => setWhole(null)} onSent={() => setTicks({})} onDealSent={deal?.afterSend} onDone={onChanged} onSample={onSample} />
     <RequestFlow open={flow} person={flowPerson} find={find} people={people} docs={flowDocs} templates={deal?.templates ?? []} picks={picks} onPicks={setPicks} onPerson={setFlowPerson} onClose={closeRequest}

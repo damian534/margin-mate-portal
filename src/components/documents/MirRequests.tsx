@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Landmark, Loader2, Mail } from 'lucide-react';
+import { FolderCheck, Landmark, Loader2, Mail } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { sortMir, type MirBatch, type MirSort, type MirStatus } from '@/lib/mirRequests';
 import { dueState, type DueState } from '../../../supabase/functions/_shared/mirDue';
@@ -17,7 +17,8 @@ const Fact = ({ label, children }: { label: string; children: ReactNode }) => <d
  * The deal's MIR tab: what the lender has asked for since lodgement, one card per request. It only lays out what the
  * documents panel already holds; asking, resending and reviewing are the same actions as before.
  */
-export function MirRequests<T extends { id: string }>({ batches, loading, sample, removed, card, onRequest, onResend, resending, onDueDate, onReminder }: {
+export function MirRequests<T extends { id: string }>({ batches, loading, sample, removed, card, onRequest, onResend, resending, onDueDate, onReminder, onLenderPack }: {
+  /** Opens the lender pack for the whole deal. */ onLenderPack?: () => void;
   batches: MirBatch<T>[]; loading: boolean; sample: boolean; removed: RemovedRow[]; /** One document's own row, with its files and review buttons. */ card: (doc: T) => ReactNode;
   /** Saves a request's due date. False when it could not be saved. */ onDueDate: (id: string, due: string | null) => Promise<boolean>; /** Shows the reminder a due date sends. */ onReminder: (batch: MirBatch<T>) => void;
   onRequest: () => void; onResend: (id: string, docs: T[]) => void; /** The request being prepared for a resend. */ resending: string | null;
@@ -26,7 +27,8 @@ export function MirRequests<T extends { id: string }>({ batches, loading, sample
   return <div className="docs-calm docs-in space-y-5" data-testid="mir-tab">
     <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-border pb-3 pt-2">
       <div className="min-w-0 flex-1 basis-72"><h3 className="text-lg font-semibold">Lender requests (MIR)</h3><p className="text-[13px] leading-5 text-muted-foreground">What the lender has asked for since you lodged. These stay separate from the client’s Documents list.</p></div>
-      <Button size="sm" className="h-11 gap-2 px-4 sm:h-9" data-testid="request-mir" onClick={onRequest}><Landmark className="h-4 w-4" />Request MIR</Button>
+      <div className="flex flex-wrap gap-2">{onLenderPack && <Button size="sm" variant="outline" className="h-11 gap-2 sm:h-9" data-testid="mir-lender-pack-button" title="Every approved document on this deal, lender requests included. You check the list first." onClick={onLenderPack}><FolderCheck className="h-4 w-4" />Lender pack</Button>}
+      <Button size="sm" className="h-11 gap-2 px-4 sm:h-9" data-testid="request-mir" onClick={onRequest}><Landmark className="h-4 w-4" />Request MIR</Button></div>
     </header>
     {sample && batches.length > 0 && <p className="rounded-xl bg-muted/70 px-4 py-2.5 text-[13px] leading-5" data-testid="mir-sample">Sample requests, made up so you can try the due dates and sorting. Changes here are not saved and nothing is sent.</p>}
     {dated && batches.length > 1 && <div role="group" aria-label="Sort lender requests" className="flex flex-wrap items-center gap-1.5"><span className="text-[13px] text-muted-foreground">Sort by</span>{([['due', 'Soonest due'], ['newest', 'Newest request']] as const).map(([key, label]) => <Button key={key} size="sm" variant={sort === key ? 'default' : 'outline'} className="h-10 text-[13px] sm:h-8" aria-pressed={sort === key} onClick={() => setSort(key)}>{label}</Button>)}</div>}

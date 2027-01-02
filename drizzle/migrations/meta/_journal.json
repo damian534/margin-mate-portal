@@ -484,6 +484,13 @@
       "when": 1798866175660,
       "tag": "0068_document_file_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1798869749811,
+      "tag": "0069_documents_rejected_copies",
+      "breakpoints": true
     }
   ]
 }

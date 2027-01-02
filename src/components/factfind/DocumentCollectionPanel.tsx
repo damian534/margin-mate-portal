@@ -48,6 +48,8 @@ interface DocumentRequest {
   requested_at: string | null;
   fact_find_applicant_id?: string | null;
   superseded_at?: string | null;
+  /** Files up to here were rejected, then replaced. */
+  rejected_copies_before?: string | null;
   removed_at?: string | null;
   /** Set while it is not needed, with the status it goes back to. */
   waiver?: unknown;
@@ -159,7 +161,7 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
   const [newApplicantEmail, setNewApplicantEmail] = useState('');
   const [newApplicantPhone, setNewApplicantPhone] = useState('');
   const [showDuplicates, setShowDuplicates] = useState(false);
-  const [isZipping, setIsZipping] = useState(false);
+  const [isZipping, setIsZipping] = useState(false); const [packOpen, setPackOpen] = useState(false); /** The last read failed, so these lists may be missing something. */ const [unread, setUnread] = useState(false);
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [savingDocId, setSavingDocId] = useState<string | null>(null);
   const [mirOpen, setMirOpen] = useState(false); const [mirRequests, setMirRequests] = useState<MirRequestRow[]>([]);
@@ -250,12 +252,13 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
       setIsLoading(false);
       return;
     }
-    const [{ data: apps }, { data: docs }, { data: leadRow }, { data: mirRows }] = await Promise.all([
+    let missed = false; const [{ data: apps, error: appsError }, { data: docs, error: docsError }, { data: leadRow }, { data: mirRows, error: mirError }] = await Promise.all([
       supabase.from('lead_applicants').select('*').eq('lead_id', leadId).order('display_order'),
       supabase.from('document_requests').select('*').eq('lead_id', leadId).order('created_at').order('id'),
       supabase.from('leads').select('broker_id').eq('id', leadId).maybeSingle(),
       supabase.from('mir_requests').select('id, lender, message, requested_at, due_date').eq('lead_id', leadId).order('requested_at', { ascending: false }).order('id').limit(1000),
     ]);
+    if (appsError || docsError || mirError) missed = true;
     if (mirRows) setMirRequests(mirRows);
     const brokerId = (leadRow as any)?.broker_id;
     if (brokerId) {
@@ -295,11 +298,12 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
     const docIds = docList.map(d => d.id);
     let filesByDoc: Record<string, DocumentRequestFile[]> = {};
     if (docIds.length > 0) {
-      const { data: files } = await (supabase as any)
+      const { data: files, error: filesError } = await (supabase as any)
         .from('document_request_files')
         .select('id, document_request_id, file_path, file_name, file_size, uploaded_at, checks')
         .in('document_request_id', docIds)
         .order('uploaded_at', { ascending: true });
+      if (filesError) missed = true;
       for (const f of (files || []) as DocumentRequestFile[]) {
         (filesByDoc[f.document_request_id] ||= []).push(f);
       }
@@ -308,7 +312,7 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
     setDocuments(withFiles.filter(d => !d.removed_at && !onChecklist(d)));
     setChecklistDocuments(withFiles.filter(d => !d.removed_at && onChecklist(d)));
     setRemovedDocuments(withFiles.filter(d => d.removed_at && !d.fact_find_applicant_id));
-    setIsLoading(false);
+    setUnread(missed); setIsLoading(false);
   };
 
   /** After a change here: reload this list, and every progress figure for the deal. */
@@ -493,7 +497,7 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
     const asked = documents.find(d => d.id === docId); const found = await Promise.all(list.map(file => scanFile(file, { name: asked?.name ?? '', hint: asked?.description })));
     if (isPreviewMode) {
       setDocuments(prev => prev.map(d => d.id === docId ? {
-        ...d, status: 'uploaded',
+        ...d, status: 'uploaded', rejected_copies_before: d.status === 'rejected' ? d.reviewed_at ?? new Date().toISOString() : d.rejected_copies_before,
         file_name: list[list.length - 1].name,
         file_size: list[list.length - 1].size,
         uploaded_at: new Date().toISOString(),
@@ -852,6 +856,8 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
     statuses: docs => docs.filter(d => counted(d as DocumentRequest)).map(requestedStatus), removed: removedDocuments.filter(d => !d.is_mir).map(d => ({ ...removedRow(d), applicant_id: d.applicant_id })),
     onSampleHistory, uploadLink: id => dealUploadLink(leadId, isPrimaryFallback(id) ? null : id, isPreviewMode), mir: documents.filter(d => d.is_mir).map(d => ({ name: d.name, status: d.status, applicant_id: d.applicant_id, rejection_reason: d.rejection_reason, lender: mirRequests.find(row => row.id === d.mir_batch_id)?.lender ?? null, due: mirRequests.find(row => row.id === d.mir_batch_id)?.due_date ?? null })),
     needed: toSend.all, copies: (ids, unsaved = []) => requestCopies([...toSend.all, ...unsaved.map(row => ({ ...row, status: 'pending', rejection_reason: null }) as DocumentRequest)].filter(d => ids.includes(d.id))), create: createDocuments, afterSend,
+    pack: { leadId, open: packOpen, setOpen: setPackOpen, unread, refresh: fetchAll, rows: [...listedDocs, ...documents.filter(d => d.is_mir)].filter(d => !d.superseded_at).map(d => { const request = mirRequests.find(row => row.id === d.mir_batch_id);
+      return { id: d.id, name: d.name, description: d.description, section: d.section, status: d.status, requested_at: d.requested_at, applicant_id: d.applicant_id, rejection_reason: d.rejection_reason, waiver: d.waiver as Waiver | null, rejected_copies_before: d.rejected_copies_before, files: filesOf(d), mir: d.is_mir ? { lender: request?.lender?.trim() || null, requestedAt: d.mir_requested_at || d.requested_at, due: request?.due_date?.slice(0, 10) ?? null } : null }; }) },
     templates, bankUrl: brokerBankUrl, download: { count: uploadedFileCount, busy: isZipping, run: () => void downloadAllAsZip() }, tools,
     duplicates: duplicateDocs.length > 0 ? <p className="text-sm text-muted-foreground" data-testid="checklist-duplicates">
       {duplicateDocs.length} {duplicateDocs.length === 1 ? 'item here is' : 'items here are'} already on the fact-find checklist above, so {duplicateDocs.length === 1 ? 'it is' : 'they are'} {showDuplicates ? 'shown as well' : 'hidden here and not requested twice'}.{' '}
@@ -861,7 +867,7 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
   return <>
     <div hidden={view === 'mir'}>{children ? children(deal) : <DocumentsView find={null} sample={isPreviewMode} overall={null} deal={deal} />}</div>
     <div hidden={view !== 'mir'}><MirRequests loading={isLoading} sample={isPreviewMode} batches={mirBatches(documents.filter(d => d.is_mir), mirRequests)} removed={removedDocuments.filter(d => d.is_mir).map(d => ({ ...removedRow(d), who: ownerOf(d)?.name }))}
-      card={doc => documentCard(doc, { who: ownerOf(doc)?.name })} onRequest={() => setMirOpen(true)} onResend={(id, docs) => void openMirResend(id, docs)} resending={resendingBatchId} onDueDate={saveDueDate} onReminder={batch => void previewReminder(batch)} /><MirReminderPreview preview={reminder} onClose={() => setReminder(null)} /></div>
+      card={doc => documentCard(doc, { who: ownerOf(doc)?.name })} onRequest={() => setMirOpen(true)} onResend={(id, docs) => void openMirResend(id, docs)} resending={resendingBatchId} onLenderPack={() => setPackOpen(true)} onDueDate={saveDueDate} onReminder={batch => void previewReminder(batch)} /><MirReminderPreview preview={reminder} onClose={() => setReminder(null)} /></div>
       <RequestMirDialog open={mirOpen} onOpenChange={setMirOpen} leadId={leadId} applicants={applicants} isPreviewMode={isPreviewMode} onSent={() => { if (!isPreviewMode) void refreshAll(); }}
         onSample={made => { setMirRequests(rows => [...rows, made.request]); setDocuments(rows => [...rows, ...made.documents.map(doc => ({ ...doc, lead_id: leadId, description: null, file_path: null, file_name: null, file_size: null, uploaded_at: null, rejection_reason: null, created_at: made.request.requested_at }))]); }} />
       <DocumentSendDialog send={sending} sample={isPreviewMode} onClose={() => setSending(null)} onResult={afterSend} />

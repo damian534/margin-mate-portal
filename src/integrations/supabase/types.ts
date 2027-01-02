@@ -10,7 +10,7 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.1"
+    PostgrestVersion: "16.7"
   }
   public: {
     Tables: {
@@ -1238,6 +1238,7 @@ export type Database = {
           mir_batch_id: string | null
           mir_requested_at: string | null
           name: string
+          rejected_copies_before: string | null
           rejection_reason: string | null
           removed_at: string | null
           removed_by: string | null
@@ -1267,6 +1268,7 @@ export type Database = {
           mir_batch_id?: string | null
           mir_requested_at?: string | null
           name: string
+          rejected_copies_before?: string | null
           rejection_reason?: string | null
           removed_at?: string | null
           removed_by?: string | null
@@ -1295,6 +1297,7 @@ export type Database = {
           mir_batch_id?: string | null
           mir_requested_at?: string | null
           name?: string
+          rejected_copies_before?: string | null
           rejection_reason?: string | null
           removed_at?: string | null
           removed_by?: string | null
