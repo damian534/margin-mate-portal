@@ -6,7 +6,6 @@ import { z } from 'npm:zod@3';
 import { sendWorkflowEmail } from '../_shared/workflowEmail.ts';
 import { documentUpdates } from '../_shared/documentUpdates.ts';
 import { dealDocumentsFor, factFindRecipients, notOnFactFind, sameAddress } from '../_shared/documentRecipients.ts';
-import { applicantPortalUrl } from '../_shared/dealDocumentEmail.ts';
 import { auditFactFind, handleConnectEmail, type Deps } from './handler.ts';
 
 const PUBLIC_URL = 'https://connect.margin.com.au';
@@ -25,7 +24,7 @@ const Body = z.object({
   // Joint deals: one message per applicant. `to` is what the broker saw, and is refused if the saved address is different.
   recipients: z.array(z.object({ applicant_id: z.string().uuid(), to: z.string().max(254), body: z.string().max(10_000) }).strict()).max(12).optional(),
   // “Request selected”: only these fact find items and deal documents, in one email to this applicant.
-  items: z.array(z.string().max(80)).min(1).max(80).optional(), deal_documents: z.array(z.string().uuid()).max(80).optional(),
+  items: z.array(z.string().max(80)).max(80).optional(), deal_documents: z.array(z.string().uuid()).max(80).optional(),
   not_emailing: z.array(z.string().uuid()).max(12).optional(),
 }).strict();
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
@@ -103,14 +102,6 @@ Deno.serve(async req => {
         return { id: existing.id, url: `${PUBLIC_URL}/fact-find/${token}`, created: false };
       },
       async dropLink(id) { await db.from('fact_find_links').delete().eq('id', id); },
-      async uploadPage(leadId, dealApplicantId, actor) {
-        // The same page and link the deal's own document request uses; one is made only when the deal has none yet.
-        const active = await db.from('client_portal_tokens').select('token').eq('lead_id', leadId).eq('is_active', true).maybeSingle();
-        if (active.error) throw new Error('page');
-        const made = active.data ?? (await db.from('client_portal_tokens').insert({ lead_id: leadId, created_by: actor, is_active: true }).select('token').maybeSingle()).data;
-        if (!made?.token) throw new Error('page');
-        return applicantPortalUrl(PUBLIC_URL, made.token, dealApplicantId);
-      },
       async send(email) {
         const result = await sendWorkflowEmail({ to: email.to, subject: email.subject, html: email.html, text: email.text, from: email.from, replyTo: email.replyTo, idempotencyKey: email.idempotencyKey });
         return result.ok === true ? { ok: true, id: result.id } : { ok: false, status: result.detail === 'Email sending is not configured' ? 500 : result.status, detail: result.status ? `The email service answered: ${result.detail}` : result.detail };

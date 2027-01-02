@@ -132,10 +132,11 @@ serve(async (req) => {
 
       return new Response(JSON.stringify({
         lead_id: tokenData.lead_id,
-        lead_name: lead ? `${lead.first_name} ${lead.last_name}` : "Client",
-        lead_email: lead?.email || "",
-        lead_phone: lead?.phone || "",
-        fact_find: factFind || [],
+        // A link that names someone carries only their own details, never the main applicant's.
+        lead_name: normalisedApplicantParam ? (applicantName || "Client") : lead ? `${lead.first_name} ${lead.last_name}` : "Client",
+        lead_email: normalisedApplicantParam ? "" : lead?.email || "",
+        lead_phone: normalisedApplicantParam ? "" : lead?.phone || "",
+        fact_find: normalisedApplicantParam ? [] : factFind || [],
         documents: documentsWithFiles,
         applicant_name: applicantName,
         bank_link: bankLink,

@@ -14,10 +14,10 @@ vi.mock('https://esm.sh/@supabase/supabase-js@2', () => ({
     fake.work.push('client');
     return {
       from: (table: string) => {
-        const query: unknown = new Proxy({}, {
+        let one = false; const query: unknown = new Proxy({}, {
           get: (_t, key) => {
-            if (key === 'then') return (done: (v: unknown) => void) => done({ data: fake.rows[table] ?? [], error: null });
-            return () => { fake.work.push(`${String(key)} ${table}`); return query; };
+            if (key === 'then') return (done: (v: unknown) => void) => done({ data: one ? fake.rows[table]?.[0] ?? null : fake.rows[table] ?? [], error: null });
+            return () => { if (/single/i.test(String(key))) one = true; fake.work.push(`${String(key)} ${table}`); return query; };
           },
         });
         return query;

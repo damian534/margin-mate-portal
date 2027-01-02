@@ -10,7 +10,7 @@ import { CONSENT_VERSION, consentIntro, consentText } from '../../supabase/funct
 import { LAST_STEP, STEP_TITLES, firstIncompleteStep, partnerFields, stepIssues, sydneyToday } from '../../supabase/functions/_shared/factFindAnswers';
 import { AboutStep, AddressStep, CheckRow, DependantsStep, EmploymentStep, InvalidFields, PositionStep, ReviewStep } from '@/components/standalone-fact-find/FactFindSteps';
 import { Pipeline } from '@/components/standalone-fact-find/FactFindLook';
-import { SAMPLE_ANSWERS, sampleSentBack } from '@/lib/factFindSamples';
+import { sampleAnswers, sampleDocuments, sampleNames } from '@/lib/factFindSamples';
 import { EMPTY_DOCS, FactFindDocuments } from '@/components/standalone-fact-find/FactFindDocuments';
 import { JointStep, PartnerFlag, SharedPosition, TeamStatus } from '@/components/standalone-fact-find/FactFindJoint';
 import type { DocState } from '../../supabase/functions/_shared/factFindDocuments';
@@ -73,8 +73,8 @@ export default function FactFindClient() {
       try {
         let loaded: FactFindAnswers; let savedStep: number; let agreed: boolean; let people: FactFindTeam;
         if (demo) {
-          // /fact-find/preview#documents opens straight on a made-up document list with two sent back.
-          if (!asPartner && window.location.hash === '#documents' && !read(KEY)?.signed) merge(KEY, { answers: SAMPLE_ANSWERS, step: LAST_STEP, signed: { name: null, at: new Date().toISOString() }, documents: sampleSentBack() });
+          // /fact-find/preview#documents and /fact-find/preview-partner#documents open straight on Jordan's and Riley's made-up documents.
+          if (window.location.hash === '#documents' && !read(KEY)?.signed) { const who = asPartner ? 'riley' : 'jordan'; merge(KEY, { name: sampleNames[who], answers: sampleAnswers(who), step: LAST_STEP, consented: true, signed: { name: null, at: new Date().toISOString() }, documents: sampleDocuments(who) }); }
           const draft = read(KEY);
           if (asPartner && !draft) throw new Error('Open the main test link first and add a co-applicant there.');
           if (!active) return;
@@ -220,7 +220,7 @@ export default function FactFindClient() {
 
   // A document request email opens this page on the documents (#documents); otherwise the fact find shows first.
   const [showDocs, setShowDocs] = useState(() => typeof window !== 'undefined' && window.location.hash === '#documents');
-  const asked = !demo && Array.isArray(docs.request?.items) && docs.request.items.length > 0;
+  const asked = !demo && ((Array.isArray(docs.request?.items) && docs.request.items.length > 0) || !!docs.deal_items?.length);
   const invalid = useMemo(() => new Set(problems.flatMap(problem => problem.field ? [problem.field] : [])), [problems]);
   if (loading) return <main className="ff-paper min-h-dvh grid place-items-center"><Loader2 className="w-6 h-6 animate-spin text-primary" aria-label="Loading fact find" /></main>;
   if (error) return <main className="ff-paper min-h-dvh grid place-items-center p-6"><div className="max-w-sm text-center space-y-4"><LockKeyhole className="w-9 h-9 mx-auto text-muted-foreground"/><h1 className="text-2xl font-semibold">Unable to open your fact find</h1><p className="text-muted-foreground">{error}</p></div></main>;

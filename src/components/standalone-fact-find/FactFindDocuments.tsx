@@ -8,8 +8,10 @@ import { BANKSTATEMENTS_BUTTON, ID_TYPES, MAX_FILES_PER_ITEM, PURPOSES, bankStat
 import { brokerSummary, statusFromState } from '@/lib/brokerDocuments';
 import { ClientAttention, ClientPill, ClientProgress, ClientReason, ClientSection, type ClientStatus } from '@/components/documents/ClientDocuments';
 import { Tick } from '@/components/documents/DocumentCard';
-import { sampleSentBack } from '@/lib/factFindSamples';
+import { sampleDocuments } from '@/lib/factFindSamples';
 import { sampleDemoRequest } from '@/lib/factFindRequest';
+import { dealItemId } from '../../../supabase/functions/_shared/personDocuments';
+import { extractFirstUrl, linkify } from '@/lib/extractUrl';
 import { Heading } from './FactFindSteps';
 import { Pipeline } from './FactFindLook';
 const JOURNEY = ['Consent', 'About you', 'Address', 'Income', 'Dependants', 'Position', 'Review'] as const;
@@ -17,18 +19,20 @@ import { FactFindSummary } from './FactFindSummary';
 
 export const EMPTY_DOCS: DocState = { purpose: null, id_type: null, uploads: [] };
 const MAX_FILE_BYTES = 20 * 1024 * 1024; // same limit as the client portal
-type Props = { demo: boolean; token?: string; answers: FactFindAnswers; /** Null while the fact find is not submitted yet: the broker asked for documents early. */ signed: { name: string | null; at: string } | null; /** Returns to the unfinished fact find. */ onBack?: () => void; business: string; initial: DocState; team: FactFindTeamMember[]; onPartnerLink?: () => Promise<string>; onDemoChange: (docs: DocState) => void; onRestartDemo: () => void };
+/** An older upload link, from the deal's own list, that names this person. It opens this same page on their documents only. */
+export type Door = { portalToken: string; applicant: string; name?: string | null };
+type Props = { demo: boolean; token?: string; door?: Door; answers: FactFindAnswers; /** Null while the fact find is not submitted yet: the broker asked for documents early. */ signed: { name: string | null; at: string } | null; /** Returns to the unfinished fact find. */ onBack?: () => void; business: string; initial: DocState; team: FactFindTeamMember[]; onPartnerLink?: () => Promise<string>; onDemoChange: (docs: DocState) => void; onRestartDemo: () => void };
 
 /**
  * What a client sees once their fact find is submitted: a confirmation that it is complete and with the broker.
  * Documents are not part of the fact find — nothing is asked for here until the broker sends a manual request, which can be before completion;
  * only then does this page list the requested items. Records completed before that change keep their own checklist.
  */
-export function FactFindDocuments({ demo, token, answers, signed, onBack, business, initial, team, onPartnerLink, onDemoChange, onRestartDemo }: Props) {
+export function FactFindDocuments({ demo, token, door, answers, signed, onBack, business, initial, team, onPartnerLink, onDemoChange, onRestartDemo }: Props) {
   const [partnerLink, setPartnerLink] = useState('');
   const [docs, setDocs] = useState<DocState>(initial);
   // A purpose question and an ID step belong only to the earlier automatic checklist; the broker-request flow goes straight to the list.
-  const [view, setView] = useState<'purpose' | 'id' | 'list'>(demo || isManualMode(initial.mode) ? 'list' : !initial.purpose ? 'purpose' : !initial.id_type ? 'id' : 'list');
+  const [view, setView] = useState<'purpose' | 'id' | 'list'>(demo || door || !signed || isManualMode(initial.mode) ? 'list' : !initial.purpose ? 'purpose' : !initial.id_type ? 'id' : 'list');
   const [busy, setBusy] = useState(''); const [error, setError] = useState(''); const [errorAt, setErrorAt] = useState('');
   const latest = useRef(docs);
   // The test preview has no client or brokerage behind it, so it shows the signed-in broker's own BankStatements link, if any.
@@ -42,9 +46,15 @@ export function FactFindDocuments({ demo, token, answers, signed, onBack, busine
   const apply = (next: DocState) => { latest.current = next; setDocs(next); if (demo) onDemoChange(next); };
   const run = async (key: string, work: () => Promise<void>) => { setBusy(key); setError(''); try { await work(); } catch (e) { setError((e as Error).message); setErrorAt(key); } finally { setBusy(''); } };
 
+  const link = door && { portal_token: door.portalToken, applicant: door.applicant };
+  /** The client sent statements through the secure link, so there is nothing to upload here. */
+  const done = (item: DocItem) => run(item.key, async () => {
+    if (demo) apply({ ...latest.current, uploads: [...latest.current.uploads.filter(u => u.item !== item.key), { item: item.key, status: 'uploaded', files: [{ id: item.key, file_name: 'Sent through the secure link', test: true }] }] });
+    else apply((await factFindCall(door ? { action: 'portal_done', ...link, item: item.key } : { action: 'doc_done', token, item: item.key })).documents);
+  });
   const setup = (patch: { purpose?: string; id_type?: string }, next: 'id' | 'list') => run('setup', async () => {
     if (demo) apply({ ...latest.current, ...patch });
-    else apply((await factFindCall({ action: 'doc_setup', token, ...patch })).documents);
+    else apply((await factFindCall(door ? { action: 'portal_setup', ...link, id_type: patch.id_type } : { action: 'doc_setup', token, ...patch })).documents);
     setView(next); window.scrollTo({ top: 0 });
   });
   const upload = (item: DocItem, files: File[]) => run(item.key, async () => {
@@ -57,7 +67,7 @@ export function FactFindDocuments({ demo, token, answers, signed, onBack, busine
         const rest = latest.current.uploads.filter(u => u.item !== item.key);
         apply({ ...latest.current, uploads: [...rest, { item: item.key, status: 'uploaded', files: item.multiple ? [...(current?.files ?? []), added] : [added] }] });
       } else {
-        const form = new FormData(); form.append('token', token!); form.append('item', item.key); form.append('file', file);
+        const form = new FormData(); if (door) { form.append('portal_token', door.portalToken); form.append('applicant', door.applicant); } else form.append('token', token!); form.append('item', item.key); form.append('file', file);
         // An upload that gets no answer is stopped after 3 minutes, so the buttons never stay locked.
         const stop = new AbortController(); const limit = setTimeout(() => stop.abort(), 180_000);
         let res: Response;
@@ -77,9 +87,10 @@ export function FactFindDocuments({ demo, token, answers, signed, onBack, busine
 
   // The test preview always follows the broker-request flow, as every new fact find does: nothing is asked for until a (sample) broker request.
   const mode = demo ? 'manual' : docs.mode;
-  const items = checklistFor({ purpose: docs.purpose, idType: docs.id_type, answers, mode, request: docs.request, uploads: docs.uploads }) ?? [];
+  // One list: what the fact find asked for and what the deal asked for, whichever email or link brought them here.
+  const items = [...(docs.items ?? checklistFor({ purpose: docs.purpose, idType: docs.id_type, answers, mode, request: docs.request, uploads: docs.uploads }) ?? []), ...(docs.deal_items ?? [])];
   // Completed under the broker-request flow with nothing requested yet: the client is told it is complete, and nothing is asked for.
-  const review = awaitingRequest({ mode, request: docs.request });
+  const review = awaitingRequest({ mode, request: docs.request }) && !docs.deal_items?.length;
   const idItems = items.filter(i => i.group === 'id' && !i.placeholder); const chooseId = items.some(i => i.placeholder);
   const waived = Object.fromEntries((docs.waived ?? []).map(key => [key, true]));
   // This applicant's own list, counted the way their broker sees it: uploaded and checked apart, waived items left out.
@@ -90,10 +101,10 @@ export function FactFindDocuments({ demo, token, answers, signed, onBack, busine
   const again = items.filter(i => !i.placeholder && sentBack(i));
   // One thing at a time: only the next document has the solid button, in the order the page lists them.
   const order = [...again, ...groupedChecklist(items.filter(i => !i.placeholder && !sentBack(i))).flatMap(group => group.items)]; const next = order.find(i => !i.optional && !(i.key in waived) && !itemComplete(i.key, docs.uploads))?.key;
-  const name = team.find(person => person.self)?.name;
+  const name = door?.name ?? team.find(person => person.self)?.name;
   const progress = documentProgress(items, docs.uploads, waived); const oldId = supersededId(docs.id_type, docs.uploads);
   const oldIdNote = oldId && <p className="text-sm text-muted-foreground" data-testid="superseded-id-note">Your earlier {oldId.label.toLowerCase()} photo{oldId.files === 1 ? ' is' : 's are'} kept on file but no longer count{oldId.files === 1 ? 's' : ''} as your ID.</p>;
-  const card = (item: DocItem) => <ItemCard key={item.key} item={item} next={item.key === next} business={business} bankLink={isBankStatementItem(item) ? bankLink : null} upload={docs.uploads.find(u => u.item === item.key)} done={itemComplete(item.key, docs.uploads)} waived={item.key in waived} busy={busy === item.key} disabled={!!busy} error={errorAt === item.key ? error : ''} onUpload={files => void upload(item, files)} onRemove={id => void remove(item, id)} />;
+  const card = (item: DocItem) => <ItemCard key={item.key} item={item} next={item.key === next} business={business} bankLink={isBankStatementItem(item) ? bankLink ?? (dealItemId(item.key) ? bankStatementsHref(extractFirstUrl(item.hint)) : null) : null} upload={docs.uploads.find(u => u.item === item.key)} done={itemComplete(item.key, docs.uploads)} waived={item.key in waived} busy={busy === item.key} disabled={!!busy} error={errorAt === item.key ? error : ''} onUpload={files => void upload(item, files)} onRemove={door || dealItemId(item.key) ? undefined : id => void remove(item, id)} onDone={dealItemId(item.key) && /bankstatements/i.test(`${item.name} ${item.hint}`) ? () => void done(item) : undefined} />;
   const option = 'w-full min-h-16 px-5 rounded-xl border border-border bg-card text-left text-base font-medium transition-colors hover:bg-muted disabled:opacity-60 flex items-center justify-between gap-3';
 
   // Once there is a list, it comes first and the confirmation of the finished fact find waits below it.
@@ -109,7 +120,7 @@ export function FactFindDocuments({ demo, token, answers, signed, onBack, busine
 
   return <main className="ff-paper min-h-dvh font-[Poppins,sans-serif] pb-16">
     <section className="docs-calm max-w-xl mx-auto px-5 pt-6 space-y-7">
-      {!signed && <div className="rounded-xl border border-border bg-card p-4 space-y-3 text-sm" data-testid="documents-before-submit"><p className="font-medium">{business} has asked for some documents.</p><p className="text-muted-foreground">You can add them now. Your fact find isn’t finished yet — you can go back to it any time, and everything you’ve entered is saved.</p>{onBack && <Button className="h-12 w-full text-base" data-testid="back-to-fact-find" onClick={onBack}>Continue your fact find</Button>}</div>}
+      {!signed && !door && <div className="rounded-xl border border-border bg-card p-4 space-y-3 text-sm" data-testid="documents-before-submit"><p className="font-medium">{business} has asked for some documents.</p><p className="text-muted-foreground">You can add them now. Your fact find isn’t finished yet — you can go back to it any time, and everything you’ve entered is saved.</p>{onBack && <Button className="h-12 w-full text-base" data-testid="back-to-fact-find" onClick={onBack}>Continue your fact find</Button>}</div>}
       {signed && !listing && <Pipeline stages={JOURNEY} current={JOURNEY.length} label="Your progress" />}
       {!listing && aside}
       {demo && <p className="text-xs text-warning border-l-2 border-warning pl-3">Test preview · uploads are simulated. No file leaves this device and nothing is saved to a client.</p>}
@@ -128,17 +139,17 @@ export function FactFindDocuments({ demo, token, answers, signed, onBack, busine
       </>}
 
       {view === 'list' && <>
-        {demo && <div className="rounded-xl border border-dashed border-warning/60 bg-card p-4 space-y-3" data-testid="demo-request-switch" data-state={review ? 'before' : 'after'}>
+        {demo && !door && <div className="rounded-xl border border-dashed border-warning/60 bg-card p-4 space-y-3" data-testid="demo-request-switch" data-state={review ? 'before' : 'after'}>
           <p className="ff-eyebrow !text-warning">Test preview · broker’s side</p>
           <p className="text-sm text-muted-foreground">{review ? 'This is what a client sees after submitting, before you request documents. Nothing is asked for.' : 'Sample — after a broker request. The client sees only the items the broker chose (made-up selection), plus anything already added.'}</p>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Test preview state">
             <Button type="button" variant={review ? 'default' : 'outline'} className="h-11" aria-pressed={review} data-testid="demo-before-request" disabled={!!busy} onClick={() => apply({ ...latest.current, mode: 'manual', request: null })}>Before request</Button>
             <Button type="button" variant={review ? 'outline' : 'default'} className="h-11" aria-pressed={!review} data-testid="demo-after-request" disabled={!!busy} onClick={() => apply({ ...latest.current, mode: 'manual', request: sampleDemoRequest(answers) })}>Sample: after broker request</Button>
-            <Button type="button" variant="outline" className="h-11" data-testid="demo-sent-back" disabled={!!busy} onClick={() => apply(sampleSentBack())}>Sample: some sent back</Button>
+            <Button type="button" variant="outline" className="h-11" data-testid="demo-sent-back" disabled={!!busy} onClick={() => apply(sampleDocuments(team.some(person => person.self && !person.primary) ? 'riley' : 'jordan'))}>Sample: some sent back</Button>
           </div>
         </div>}
         {review ? <><Heading eyebrow="All done" title="Thank you — your fact find is complete." hint={`${business} will review your answers and be in touch about the next steps.`} /><p className="rounded-xl border border-border bg-card p-4 text-sm font-medium" data-testid="documents-after-review">Nothing else is needed from you right now. If we need any documents, we’ll send you a separate request.</p></>
-          : <ClientProgress name={name} docs={counts} business={business}>{!isManualMode(mode) && <p className="text-sm text-muted-foreground">{purposeLabel(docs.purpose)} · <button type="button" className="underline underline-offset-4 min-h-11" onClick={() => setView('purpose')}>Change</button></p>}</ClientProgress>}
+          : <ClientProgress name={name} docs={counts} business={business}>{!isManualMode(mode) && !door && !!signed && <p className="text-sm text-muted-foreground">{purposeLabel(docs.purpose)} · <button type="button" className="underline underline-offset-4 min-h-11" onClick={() => setView('purpose')}>Change</button></p>}</ClientProgress>}
         {!review && <ClientAttention count={again.length}>{again.map(card)}</ClientAttention>}
         {!review && chooseId && <div className="docs-card rounded-xl border border-border bg-card p-5 space-y-3" data-testid="choose-photo-id"><h3 className="text-base font-semibold">Photo ID</h3><p className="text-sm text-muted-foreground leading-6">Your broker has asked for photo ID. Choose driver licence or passport to add it.</p><Button type="button" variant="outline" className="w-full h-12 text-base" disabled={!!busy} onClick={() => { setView('id'); window.scrollTo({ top: 0 }); }}>Choose your photo ID</Button></div>}
         {(['outstanding', 'approved'] as const).map(section => { const own = groupedChecklist(items.filter(i => !i.placeholder && !sentBack(i) && settled(i) === (section === 'approved'))); return own.length > 0 && <ClientSection key={section} section={section}>{own.map(group => <div key={group.title} className="space-y-2" data-testid="doc-group" data-group={group.title}>
@@ -150,23 +161,23 @@ export function FactFindDocuments({ demo, token, answers, signed, onBack, busine
       </>}
 
       {error && !items.some(item => item.key === errorAt) && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {demo && <Button variant="outline" onClick={onRestartDemo}>Start the test again</Button>}
-      <details><summary className="cursor-pointer min-h-11 flex items-center text-sm text-primary underline underline-offset-4">View your answers</summary><div className="pt-4"><FactFindSummary answers={answers} /></div></details>
+      {demo && !door && <Button variant="outline" onClick={onRestartDemo}>Start the test again</Button>}
+      {!door && <details><summary className="cursor-pointer min-h-11 flex items-center text-sm text-primary underline underline-offset-4">View your answers</summary><div className="pt-4"><FactFindSummary answers={answers} /></div></details>}
     </section>
   </main>;
 }
 
-export function ItemCard({ next = true, item, upload, done, waived, busy, disabled, error, business, bankLink, onUpload, onRemove }: { /** The one document to do now, which gets the solid button. */ next?: boolean; item: DocItem; /** The brokerage's name, for the instructions. */ business: string; /** Set on bank-statement items when the brokerage has a BankStatements link: that link becomes the main action and uploading the fallback. */ bankLink?: string | null; upload?: DocUpload; done: boolean; waived?: boolean; busy: boolean; disabled: boolean; error: string; onUpload: (files: File[]) => void; onRemove: (fileId: string) => void }) {
+export function ItemCard({ next = true, item, upload, done, waived, busy, disabled, error, business, bankLink, onUpload, onRemove, onDone }: { /** The one document to do now, which gets the solid button. */ next?: boolean; item: DocItem; /** The brokerage's name, for the instructions. */ business: string; /** Set on bank-statement items when the brokerage has a BankStatements link: that link becomes the main action and uploading the fallback. */ bankLink?: string | null; upload?: DocUpload; done: boolean; waived?: boolean; busy: boolean; disabled: boolean; error: string; onUpload: (files: File[]) => void; /** Absent where a file, once sent, stays with the broker. */ onRemove?: (fileId: string) => void; /** “I’ve completed this via the link”, for statements sent through a secure site. */ onDone?: () => void }) {
   const input = useRef<HTMLInputElement>(null); const files = upload?.files ?? []; const locked = upload?.status === 'approved';
   // The upload control stays in view once it has been used, so files already added are never hidden.
   const [showUpload, setShowUpload] = useState(false); const uploadOpen = !bankLink || showUpload || files.length > 0;
   const flagged = upload?.status === 'rejected'; const arrived = !!upload?.external && !files.length && !flagged;
   const status: ClientStatus = waived && !done ? 'waived' : flagged ? 'again' : done ? locked ? 'checked' : 'uploaded' : item.optional ? 'optional' : 'todo';
   return <div className="docs-card rounded-xl border border-border bg-card p-4 space-y-3" data-testid={`doc-item-${item.key}`} data-complete={done} data-attention={flagged}>
-    <div className="space-y-1.5"><div className="flex items-start justify-between gap-3"><h3 className="min-w-0 text-base font-semibold leading-6 break-words">{item.name}</h3>{status === 'checked' && <Tick label="Checked" />}</div><ClientPill status={status} /><p className={locked ? 'sr-only' : 'text-sm leading-5 text-muted-foreground'}>{item.hint}</p></div>
+    <div className="space-y-1.5"><div className="flex items-start justify-between gap-3"><h3 className="min-w-0 text-base font-semibold leading-6 break-words">{item.name}</h3>{status === 'checked' && <Tick label="Checked" />}</div><ClientPill status={status} /><p className={locked ? 'sr-only' : 'text-sm leading-5 text-muted-foreground whitespace-pre-wrap break-words empty:hidden'}>{linkify(item.hint)}</p></div>
     {waived && !done && <p className="text-sm text-muted-foreground" data-testid="doc-waived">Not needed — your broker has waived this one.</p>}
     {flagged && <ClientReason testId="doc-flagged" reason={upload.rejection_reason} />}
-    {files.length > 0 && <ul className="space-y-2">{files.map(file => <li key={file.id} className="flex items-center gap-2 rounded-lg bg-card border border-border pl-3 pr-1 min-h-11 text-sm"><FileText className="w-4 h-4 text-muted-foreground shrink-0" /><span className="truncate flex-1">{file.file_name}</span>{file.test && <span className="text-[11px] rounded-full bg-warning/10 text-warning px-2 py-0.5 shrink-0">Test upload</span>}{!locked && <Button type="button" variant="ghost" size="icon" className="h-11 w-11 shrink-0 text-muted-foreground" disabled={disabled} aria-label={`Remove ${file.file_name}`} onClick={() => onRemove(file.id)}><Trash2 className="w-4 h-4" /></Button>}</li>)}</ul>}
+    {files.length > 0 && <ul className="space-y-2">{files.map(file => <li key={file.id} className="flex items-center gap-2 rounded-lg bg-card border border-border pl-3 pr-1 min-h-11 text-sm"><FileText className="w-4 h-4 text-muted-foreground shrink-0" /><span className="truncate flex-1">{file.file_name}</span>{file.test && <span className="text-[11px] rounded-full bg-warning/10 text-warning px-2 py-0.5 shrink-0">Test upload</span>}{!locked && onRemove && <Button type="button" variant="ghost" size="icon" className="h-11 w-11 shrink-0 text-muted-foreground" disabled={disabled} aria-label={`Remove ${file.file_name}`} onClick={() => onRemove(file.id)}><Trash2 className="w-4 h-4" /></Button>}</li>)}</ul>}
     <input ref={input} type="file" multiple={item.multiple} className="hidden" aria-label={`Upload ${item.name}`} onChange={e => { const list = Array.from(e.target.files ?? []); e.target.value = ''; if (list.length) onUpload(list); }} />
     {/* A problem with this document is shown on its own card, next to the button it relates to. */}
     {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
@@ -178,5 +189,6 @@ export function ItemCard({ next = true, item, upload, done, waived, busy, disabl
     </div>}
     {locked ? <p className="text-sm text-success">Accepted by your broker.</p>
       : uploadOpen && !arrived && <>{bankLink && <p className="text-xs text-muted-foreground">Or upload a PDF instead:</p>}<Button type="button" variant={next && !bankLink ? 'default' : 'outline'} className="w-full h-12 text-base gap-2" disabled={disabled} onClick={() => input.current?.click()}>{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}{busy ? 'Working…' : !files.length ? 'Upload' : item.multiple ? 'Add another file' : 'Replace'}</Button></>}
+    {onDone && !locked && !done && <Button type="button" variant="secondary" className="w-full h-12 text-base gap-2" disabled={disabled} onClick={onDone}><Check className="w-4 h-4" />I’ve completed this via the link</Button>}
   </div>;
 }

@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 import { isValidEmail } from '@/lib/email';
 import { RecipientWarnings } from '@/components/RecipientNotices';
 import { DocumentSendDialog, type DocumentSend } from './DocumentSendDialog';
+import type { MirRequestRow } from '@/lib/mirRequests';
 import { outcomeLines, type DocumentCopy } from '@/lib/dealDocumentSend';
 
 interface Applicant { id: string; name: string; email?: string | null; }
@@ -25,6 +26,8 @@ interface Props {
   defaultLender?: string;
   isPreviewMode: boolean;
   onSent: () => void;
+  /** Sample mode: shows the made-up request on screen. Nothing is saved or sent. */
+  onSample?: (made: { request: MirRequestRow; documents: { id: string; name: string; section: string; applicant_id: string; is_mir: true; mir_batch_id: string; mir_requested_at: string; requested_at: string; status: string }[] }) => void;
 }
 
 const FALLBACK_FROM = { email: 'apply@margin.com.au', name: 'Margin Finance' };
@@ -32,11 +35,12 @@ const FALLBACK_FROM = { email: 'apply@margin.com.au', name: 'Margin Finance' };
 /** Everyone who can be emailed is included to start with, so a co-applicant is never left out by accident. */
 const emailable = (applicants: Applicant[]) => applicants.filter(a => isValidEmail(a.email)).map(a => a.id);
 
-export function RequestMirDialog({ open, onOpenChange, leadId, applicants, defaultLender, isPreviewMode, onSent }: Props) {
+export function RequestMirDialog({ open, onOpenChange, leadId, applicants, defaultLender, isPreviewMode, onSent, onSample }: Props) {
   const { user } = useAuth();
   const [applicantIds, setApplicantIds] = useState<string[]>(emailable(applicants));
   const [lender, setLender] = useState(defaultLender || '');
   const [message, setMessage] = useState('');
+  const [due, setDue] = useState('');
   const [docs, setDocs] = useState<{ name: string; section: string }[]>([{ name: '', section: 'Bank MIR' }]);
   const [fromOption, setFromOption] = useState<'me' | 'broker'>('me');
   const [myProfile, setMyProfile] = useState<{ email: string | null; name: string | null }>({ email: null, name: null });
@@ -47,7 +51,7 @@ export function RequestMirDialog({ open, onOpenChange, leadId, applicants, defau
     if (!open) return;
     setApplicantIds(emailable(applicants));
     setLender(defaultLender || '');
-    setMessage('');
+    setMessage(''); setDue('');
     setDocs([{ name: '', section: 'Bank MIR' }]);
     setFromOption('me');
   }, [open, applicants, defaultLender]);
@@ -91,6 +95,9 @@ export function RequestMirDialog({ open, onOpenChange, leadId, applicants, defau
     })) });
   };
   /** Saves the request once, before the first email: a row per applicant per document, and one record of the batch. */
+  const rowsFor = (people: { applicantId: string }[], requestedAt: string) => people.flatMap(({ applicantId }) => cleanedDocs.map(d => ({
+    name: d.name, section: d.section || 'Bank MIR', applicant_id: applicantId, is_mir: true as const, mir_batch_id: batchId.current, mir_requested_at: requestedAt, requested_at: requestedAt, status: 'pending',
+  })));
   const save = async (copies: DocumentCopy[]): Promise<DocumentCopy[] | null> => {
     const requestedAt = new Date().toISOString(); const ready: DocumentCopy[] = [];
     for (const copy of copies) {
@@ -103,21 +110,21 @@ export function RequestMirDialog({ open, onOpenChange, leadId, applicants, defau
       }
       ready.push({ ...copy, payload: { ...copy.payload, applicant_id: applicantId } });
     }
-    const { error } = await (supabase as any).from('document_requests').insert(ready.flatMap(copy => cleanedDocs.map(d => ({
-      lead_id: leadId, name: d.name, section: d.section || 'Bank MIR', applicant_id: copy.payload.applicant_id, is_mir: true, mir_batch_id: batchId.current, mir_requested_at: requestedAt, requested_at: requestedAt, status: 'pending',
-    }))));
+    const { error } = await (supabase as any).from('document_requests').insert(rowsFor(ready.map(copy => ({ applicantId: copy.payload.applicant_id as string })), requestedAt).map(row => ({ ...row, lead_id: leadId })));
     if (error) { toast.error('Could not create MIR docs: ' + error.message); return null; }
-    await (supabase as any).from('mir_requests').insert({
-      id: batchId.current, lead_id: leadId, requested_by: user?.id ?? null, requested_at: requestedAt, lender: lender.trim() || null, message: message.trim() || null,
+    const { error: requestError } = await supabase.from('mir_requests').insert({
+      id: batchId.current, lead_id: leadId, requested_by: user?.id ?? null, requested_at: requestedAt, lender: lender.trim() || null, message: message.trim() || null, due_date: due || null,
       from_email: selectedFrom.email!, from_name: selectedFrom.name || null, recipient_emails: ready.map(copy => copy.email), document_count: cleanedDocs.length * ready.length,
     });
+    // The documents are saved and the email may still go; only the lender, date and message are missing, so say so.
+    if (requestError) toast.error(`The lender${due ? ' and due date' : ''} could not be saved with this request.`);
     saved.current = true;
     return ready;
   };
   const record = async (copies: DocumentCopy[], results: Record<string, { status: string; error?: string }>) => {
     await supabase.from('notes').insert({ lead_id: leadId, author_id: user?.id ?? null, content: `📨 MIR${lender.trim() ? ` (${lender.trim()})` : ''}\n${outcomeLines(copies, results).join('\n')}\n${cleanedDocs.map(d => `• ${d.name}`).join('\n')}` } as any);
   };
-  const closeReview = () => { setReview(null); if (saved.current || isPreviewMode) { saved.current = false; onSent(); onOpenChange(false); } };
+  const closeReview = () => { setReview(null); if (saved.current) { saved.current = false; onSent(); onOpenChange(false); } };
 
   return (<>
     <Dialog open={open && !review} onOpenChange={onOpenChange}>
@@ -170,6 +177,12 @@ export function RequestMirDialog({ open, onOpenChange, leadId, applicants, defau
             <Input value={lender} onChange={e => setLender(e.target.value)} placeholder="e.g. CBA, Macquarie, Westpac" />
           </div>
 
+          <div className="space-y-1.5">
+            <Label htmlFor="mir-due" className="text-xs">Due date (optional)</Label>
+            <Input id="mir-due" type="date" className="w-44" value={due} onChange={e => setDue(e.target.value)} />
+            <p className="text-[11px] text-muted-foreground">When the lender needs these. Anyone who still owes something is reminded by email two days before and on the day, while document reminders are on for this deal.</p>
+          </div>
+
           {/* From */}
           <div className="space-y-1.5">
             <Label className="text-xs">Send from</Label>
@@ -217,6 +230,6 @@ export function RequestMirDialog({ open, onOpenChange, leadId, applicants, defau
         </div>
       </DialogContent>
     </Dialog>
-    <DocumentSendDialog send={review} sample={isPreviewMode} onClose={closeReview} prepare={save} onResult={record} />
+    <DocumentSendDialog send={review} sample={isPreviewMode} onSample={() => { const at = new Date().toISOString(); onSample?.({ request: { id: batchId.current, lender: lender.trim() || null, message: message.trim() || null, requested_at: at, due_date: due || null }, documents: rowsFor(selectedApplicants.map(a => ({ applicantId: a.id })), at).map(row => ({ ...row, id: crypto.randomUUID() })) }); saved.current = true; }} onClose={closeReview} prepare={save} onResult={record} />
   </>);
 }

@@ -10,7 +10,7 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.1"
+    PostgrestVersion: "16.7"
   }
   public: {
     Tables: {
@@ -1125,6 +1125,8 @@ export type Database = {
           error: string | null
           id: string
           lead_id: string
+          mir_due_date: string | null
+          mir_request_id: string | null
           recipient_email: string
           recipient_name: string | null
           resend_id: string | null
@@ -1136,6 +1138,8 @@ export type Database = {
           error?: string | null
           id?: string
           lead_id: string
+          mir_due_date?: string | null
+          mir_request_id?: string | null
           recipient_email: string
           recipient_name?: string | null
           resend_id?: string | null
@@ -1146,12 +1150,22 @@ export type Database = {
           error?: string | null
           id?: string
           lead_id?: string
+          mir_due_date?: string | null
+          mir_request_id?: string | null
           recipient_email?: string
           recipient_name?: string | null
           resend_id?: string | null
           sent_at?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "document_reminder_sends_mir_request_id_fkey"
+            columns: ["mir_request_id"]
+            isOneToOne: false
+            referencedRelation: "mir_requests"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       document_request_files: {
         Row: {
@@ -3866,6 +3880,7 @@ export type Database = {
         Row: {
           created_at: string
           document_count: number
+          due_date: string | null
           from_email: string
           from_name: string | null
           id: string
@@ -3880,6 +3895,7 @@ export type Database = {
         Insert: {
           created_at?: string
           document_count?: number
+          due_date?: string | null
           from_email: string
           from_name?: string | null
           id?: string
@@ -3893,6 +3909,7 @@ export type Database = {
         Update: {
           created_at?: string
           document_count?: number
+          due_date?: string | null
           from_email?: string
           from_name?: string | null
           id?: string

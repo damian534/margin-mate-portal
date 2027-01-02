@@ -3,13 +3,15 @@ import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { CONSENT_VERSION, consentIntro, consentText, validConsent } from '../_shared/factFindRules.ts';
 import { DECLARATION, LAST_STEP, LINK_TOKEN, PARTNER_FIELDS, STEP_TITLES, firstIncompleteStep, stepProblems, sydneyToday } from '../_shared/factFindAnswers.ts';
-import { BANKSTATEMENTS_RECEIVED, ID_ITEMS, MAX_FILES_PER_ITEM, SUPERSEDED_SUFFIX, bankStatementsHref, documentCatalogue, documentChecklist, hasRequest, isBankStatementItem, isManualMode } from '../_shared/factFindDocuments.ts';
+import { BANKSTATEMENTS_RECEIVED, ID_ITEMS, MAX_FILES_PER_ITEM, SUPERSEDED_SUFFIX, bankStatementsHref, checklistFor, documentCatalogue, documentChecklist, hasRequest, isBankStatementItem, isManualMode } from '../_shared/factFindDocuments.ts';
 import { factFindPack, sydneyDateTime } from '../_shared/factFindPack.ts';
 import { PENDING_FACT_FIND_STAGE, movesToPendingFactFind } from '../_shared/factFindStage.ts';
 import { sendTemplateEmail } from '../_shared/transactional-email-templates/send-email.ts';
 import { clientSender, sendAsBroker } from '../_shared/brokerEmail.ts';
 import { renderPack } from './pack.ts';
 import { MAX_FILE_BYTES, storeClientDocument } from '../_shared/clientDocumentUpload.ts';
+import { loadChecklistDuplicates } from '../_shared/dealChecklist.ts';
+import { dealItemId, dealPageItems, factFindPersonFor, personDealDocuments } from '../_shared/personDocuments.ts';
 import { ASSISTANT_REFUSED, isAssistantEmail } from '../_shared/assistantAccount.ts';
 
 const short = (max: number) => z.string().max(max);
@@ -51,6 +53,11 @@ const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('submit'), token: z.string().regex(LINK_TOKEN), revision: z.number().int().nonnegative(), answers: answerSchema, /** Sent by pages that ask the four mandatory position categories; a page loaded before they existed cannot answer them. */ position_required: z.boolean().optional(), /** 2 on pages that also ask the 29 Dec 2026 basics (title, gender, residency, postal address, super fund name, wages bank). */ rules: z.number().int().min(1).max(99).optional() }),
   z.object({ action: z.literal('consent'), token: z.string().regex(LINK_TOKEN), answers: answerSchema, version: z.string().min(1).max(100) }),
   z.object({ action: z.literal('doc_setup'), token: z.string().regex(LINK_TOKEN), purpose: z.enum(['buying', 'refinancing', 'building', 'investing', 'other']).optional(), id_type: z.enum(['licence', 'passport']).optional() }),
+  z.object({ action: z.literal('doc_done'), token: z.string().regex(LINK_TOKEN), item: z.string().max(80) }),
+  // An upload link from the deal's own list that names this person. It opens their documents only: never answers, consent or anybody else.
+  z.object({ action: z.literal('portal_load'), portal_token: short(200).min(20), applicant: z.string().uuid() }),
+  z.object({ action: z.literal('portal_setup'), portal_token: short(200).min(20), applicant: z.string().uuid(), id_type: z.enum(['licence', 'passport']) }),
+  z.object({ action: z.literal('portal_done'), portal_token: short(200).min(20), applicant: z.string().uuid(), item: z.string().max(80) }),
   z.object({ action: z.literal('doc_remove'), token: z.string().regex(LINK_TOKEN), file_id: z.string().uuid() }),
   z.object({ action: z.literal('joint'), token: z.string().regex(LINK_TOKEN), choice: z.enum(['none', 'link', 'enter']), name: person.name.optional(), email: person.email.optional(), phone: person.phone.optional() }),
   z.object({ action: z.literal('partner_save'), token: z.string().regex(LINK_TOKEN), revision: z.number().int().nonnegative(), answers: partnerSchema }),
@@ -79,16 +86,39 @@ async function openLink(db: Db, token: string) {
   const applicant = one(link.fact_find_applicants); const find = applicant ? one(applicant.fact_finds) : null;
   return applicant && find ? { applicant, find, consent: one(applicant.fact_find_consents) } : null;
 }
+/** The fact find applicant an older upload link names. Undefined: the link cannot be used. Null applicant: they are not on a fact find. */
+async function openPortal(db: Db, token: string, dealApplicantId: string) {
+  const { data: link } = await db.from('client_portal_tokens').select('lead_id,is_active,expires_at').eq('token', token).maybeSingle();
+  if (!link?.is_active || (link.expires_at && new Date(link.expires_at).getTime() <= Date.now())) return undefined;
+  const [found, deal] = await Promise.all([db.from('fact_finds').select('*,fact_find_applicants(*)').eq('deal_id', link.lead_id).maybeSingle(), db.from('lead_applicants').select('id,name,email,display_order').eq('lead_id', link.lead_id)]);
+  if (found.error || deal.error) throw new Error('Your documents could not be loaded. Please try again.');
+  return { find: found.data, applicant: found.data ? factFindPersonFor(found.data.fact_find_applicants ?? [], deal.data ?? [], dealApplicantId) as Db : null };
+}
+/** This applicant's documents on the deal's own list that the client has been asked for. Throws rather than guess whose they are. */
+// deno-lint-ignore no-explicit-any
+async function dealDocumentsOf(db: Db, applicant: any, dealId: string) {
+  const [docs, deal, isDuplicate] = await Promise.all([
+    db.from('document_requests').select('id,name,description,section,status,rejection_reason,file_name,applicant_id,is_mir,fact_find_item,requested_at,document_request_files(id,file_name,uploaded_at)').eq('lead_id', dealId).is('fact_find_applicant_id', null).is('removed_at', null).not('requested_at', 'is', null).order('created_at').order('id'),
+    db.from('lead_applicants').select('id,name,email,display_order').eq('lead_id', dealId), loadChecklistDuplicates(db, [dealId]),
+  ]);
+  if (docs.error || deal.error) throw new Error('Your documents could not be loaded. Please try again.');
+  // deno-lint-ignore no-explicit-any
+  return personDealDocuments(applicant, deal.data ?? [], (docs.data ?? []) as any[]).map(doc => ({ ...doc, files: [...(doc.document_request_files ?? [])].sort((x, y) => String(x.uploaded_at).localeCompare(String(y.uploaded_at))) })).filter(doc => !isDuplicate({ ...doc, lead_id: dealId }));
+}
 const BAD_LINK = 'This link is invalid or has expired. Please ask your broker for a new link.';
 /** The applicant's document stage: purpose, ID choice and what they have uploaded per checklist item. */
-async function documentsState(db: Db, applicantId: string, purpose: string | null, idType: string | null) {
-  const { data: who } = await db.from('fact_find_applicants').select('doc_waived,doc_mode,doc_request,fact_finds(broker_id)').eq('id', applicantId).maybeSingle();
+async function documentsState(db: Db, applicantId: string, purpose: string | null, idType: string | null, door = false) {
+  const { data: who } = await db.from('fact_find_applicants').select('id,name,email,display_order,source_applicant_id,answers,signed_at,doc_waived,doc_mode,doc_request,fact_finds(broker_id,deal_id)').eq('id', applicantId).maybeSingle();
   const brokerId = one(who?.fact_finds)?.broker_id;
   const { data: broker } = brokerId ? await db.from('profiles').select('bankstatements_url').eq('user_id', brokerId).maybeSingle() : { data: null };
   const { data } = await db.from('document_requests').select('fact_find_item,status,rejection_reason,file_name,document_request_files(id,file_name,uploaded_at)').eq('fact_find_applicant_id', applicantId).is('removed_at', null);
   // deno-lint-ignore no-explicit-any
   const uploads = (data ?? []).map((row: any) => ({ item: row.fact_find_item, status: row.status, rejection_reason: row.rejection_reason, external: row.file_name === BANKSTATEMENTS_RECEIVED, files: [...(row.document_request_files ?? [])].sort((x, y) => String(x.uploaded_at).localeCompare(String(y.uploaded_at))) }));
-  return { purpose, id_type: idType, mode: who?.doc_mode ?? null, request: who?.doc_request ? { items: who.doc_request.items ?? null, custom: who.doc_request.custom ?? [], years: who.doc_request.years ?? {}, removed: who.doc_request.removed ?? [] } : null, bank_link: bankStatementsHref(broker?.bankstatements_url), uploads, waived: Object.keys(who?.doc_waived ?? {}) };
+  const own = dealPageItems(who ? await dealDocumentsOf(db, who, one(who.fact_finds).deal_id) : []);
+  // Before they submit with nothing requested there is no fact find list yet, only what the deal asked for.
+  const items = !who || !canAddDocuments(who) ? [] : door ? checklistFor({ purpose, idType, answers: who.answers, mode: who.signed_at ? who.doc_mode : 'manual', request: who.doc_request, uploads }) ?? [] : undefined;
+  uploads.push(...own.uploads);
+  return { ...(items ? { items } : {}), deal_items: own.items, purpose, id_type: idType, mode: who?.doc_mode ?? null, request: who?.doc_request ? { items: who.doc_request.items ?? null, custom: who.doc_request.custom ?? [], years: who.doc_request.years ?? {}, removed: who.doc_request.removed ?? [] } : null, bank_link: bankStatementsHref(broker?.bankstatements_url), uploads, waived: Object.keys(who?.doc_waived ?? {}) };
 }
 /**
  * The item a file or review may be saved against. Automatic records: their tailored checklist. Manual records: any
@@ -192,6 +222,25 @@ async function markSupersededId(db: Db, applicantId: string, idType: string) {
     else await rows.update({ superseded_at: new Date().toISOString(), name: `${entry.name}${SUPERSEDED_SUFFIX}` }).eq('fact_find_applicant_id', applicantId).eq('fact_find_item', entry.key).is('superseded_at', null);
   }
 }
+/** A file for a document on the deal's own list. Only ever one of this person's. */
+// deno-lint-ignore no-explicit-any
+async function uploadDealDocument(db: Db, applicant: any, dealId: string, id: string, file: File) {
+  const doc = (await dealDocumentsOf(db, applicant, dealId)).find(row => row.id === id);
+  if (!doc) return 'This document is not on your list.';
+  if (doc.status === 'approved') return 'Your broker has already accepted this document.';
+  if (doc.files.length >= MAX_FILES_PER_ITEM) return `You can add up to ${MAX_FILES_PER_ITEM} files here.`;
+  return (await storeClientDocument(db, { leadId: dealId, documentId: id, file })).error ? 'Upload failed. Please try again.' : null;
+}
+/** The client says statements went through the secure link, exactly as on the earlier upload page. */
+// deno-lint-ignore no-explicit-any
+async function markDealDocumentDone(db: Db, applicant: any, dealId: string, item: string) {
+  const id = dealItemId(item); const doc = id ? (await dealDocumentsOf(db, applicant, dealId)).find(row => row.id === id) : null;
+  if (!doc || doc.status === 'approved') return false;
+  const { error } = await db.from('document_requests').update({ status: 'uploaded', file_name: 'Completed via external link (bankstatements.com.au)', uploaded_at: new Date().toISOString() }).eq('id', doc.id);
+  if (error) throw new Error('Could not save this. Please try again.');
+  await db.from('notes').insert({ lead_id: dealId, content: `✅ Client marked "${doc.name}" as completed via external link.` });
+  return true;
+}
 const hasConsent = (row: any) => Array.isArray(row?.fact_find_consents) ? row.fact_find_consents.length > 0 : !!row?.fact_find_consents;
 async function mintLink(db: Db, applicantId: string) {
   const token = randomToken();
@@ -267,12 +316,17 @@ Deno.serve(async req => {
     const check = (result: { error: unknown }) => { if (result.error) throw new Error('Could not save your information. Please try again.'); };
     // Document upload for a signed applicant: same bucket, records and file rules as the client portal.
     if ((req.headers.get('content-type') ?? '').toLowerCase().startsWith('multipart/form-data')) {
-      const form = await req.formData(); const token = form.get('token'); const itemKey = form.get('item'); const file = form.get('file');
-      if (typeof token !== 'string' || !LINK_TOKEN.test(token) || typeof itemKey !== 'string' || itemKey.length > 40 || !(file instanceof File) || file.size === 0) return reply({ error: 'Missing required fields' }, 400);
+      const form = await req.formData(); const token = form.get('token'); const itemKey = form.get('item'); const file = form.get('file'); const portal = form.get('portal_token'); const named = form.get('applicant');
+      const door = typeof portal === 'string' && portal.length >= 20 && portal.length <= 200 && typeof named === 'string' && z.string().uuid().safeParse(named).success;
+      if ((!door && (typeof token !== 'string' || !LINK_TOKEN.test(token))) || typeof itemKey !== 'string' || itemKey.length > 80 || !(file instanceof File) || file.size === 0) return reply({ error: 'Missing required fields' }, 400);
       if (file.size > MAX_FILE_BYTES) return reply({ error: 'File too large (max 20MB)' }, 400);
-      const opened = await openLink(db, token);
-      if (!opened) return reply({ error: BAD_LINK }, 403);
-      const { applicant, find } = opened;
+      const opened = door ? await openPortal(db, portal as string, named as string) : await openLink(db, token as string);
+      if (!opened?.applicant || !opened.find) return reply({ error: BAD_LINK }, 403);
+      const { applicant, find } = opened; const dealDoc = dealItemId(itemKey);
+      if (dealDoc) {
+        const problem = await uploadDealDocument(db, applicant, find.deal_id, dealDoc, file); if (problem) return reply({ error: problem }, 400);
+        return reply({ ok: true, documents: await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type, door) });
+      }
       if (!canAddDocuments(applicant)) return reply({ error: 'No documents have been requested yet. Your broker can request them before you complete your fact find.' }, 409);
       const item = checklistItem(find, applicant, itemKey);
       if (!item) return reply({ error: 'This document is not on your checklist.' }, 400);
@@ -283,20 +337,39 @@ Deno.serve(async req => {
       if (item.multiple && (existing?.length ?? 0) >= MAX_FILES_PER_ITEM) return reply({ error: `You can add up to ${MAX_FILES_PER_ITEM} files here. Remove one first.` }, 400);
       const stored = await storeClientDocument(db, { leadId: find.deal_id, documentId: request.id, file });
       if (stored.error) { if (!existing?.length && request.file_name !== BANKSTATEMENTS_RECEIVED) await db.from('document_requests').delete().eq('id', request.id); return reply({ error: 'Upload failed. Please try again.' }, 500); }
-      // A single-file item is replaced only after the new file is safely stored.
-      if (!item.multiple && existing?.length) await removeFiles(db, request.id, existing);
-      return reply({ ok: true, documents: await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) });
+      // A single-file item is replaced only after the new file is safely stored. An older upload link could never delete a file, so it still cannot.
+      if (!door && !item.multiple && existing?.length) await removeFiles(db, request.id, existing);
+      return reply({ ok: true, documents: await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type, door) });
     }
     const parsed = requestSchema.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return reply({ error: 'Please check your answers.' }, 400);
     const body = parsed.data;
+    if ('portal_token' in body) {
+      const opened = await openPortal(db, body.portal_token, body.applicant);
+      if (!opened) return reply({ error: BAD_LINK }, 403);
+      const { applicant, find } = opened;
+      // Not on a fact find: the deal's own upload page already lists everything asked of them.
+      if (!applicant) return body.action === 'portal_load' ? reply({ documents: null }) : reply({ error: BAD_LINK }, 403);
+      let idType = applicant.doc_id_type;
+      if (body.action === 'portal_setup') {
+        if (!canAddDocuments(applicant)) return reply({ error: 'Your photo ID has not been requested yet.' }, 409);
+        check(await db.from('fact_find_applicants').update({ doc_id_type: body.id_type }).eq('id', applicant.id)); idType = body.id_type; await markSupersededId(db, applicant.id, body.id_type);
+      }
+      if (body.action === 'portal_done' && !(await markDealDocumentDone(db, applicant, find.deal_id, body.item))) return reply({ error: 'This document is not on your list.' }, 404);
+      return reply({ ok: true, name: applicant.name, business: await businessName(db, find.broker_id), documents: await documentsState(db, applicant.id, find.doc_purpose, idType, true) });
+    }
     if ('token' in body) {
       const opened = await openLink(db, body.token);
       if (!opened) return reply({ error: BAD_LINK }, 403);
       const { applicant, find, consent } = opened;
       const business = body.action === 'load' || body.action === 'consent' ? await businessName(db, find.broker_id) : '';
       const isPrimary = applicant.display_order === 0;
-      if (body.action === 'load') return reply({ ...(await teamState(db, find.id, applicant)).view, applicant: { id: applicant.id, name: applicant.name, answers: applicant.answers, current_step: applicant.current_step, revision: applicant.revision }, business, consent_version: CONSENT_VERSION, consent, status: find.status, signed: applicant.signed_at ? { name: applicant.signature_name, at: applicant.signed_at } : null, documents: canAddDocuments(applicant) ? await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) : null });
+      if (body.action === 'doc_done') {
+        if (!(await markDealDocumentDone(db, applicant, find.deal_id, body.item))) return reply({ error: 'This document is not on your list.' }, 404);
+        return reply({ ok: true, documents: await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) });
+      }
+      const listed = body.action === 'load' ? await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type) : null;
+      if (body.action === 'load') return reply({ ...(await teamState(db, find.id, applicant)).view, applicant: { id: applicant.id, name: applicant.name, answers: applicant.answers, current_step: applicant.current_step, revision: applicant.revision }, business, consent_version: CONSENT_VERSION, consent, status: find.status, signed: applicant.signed_at ? { name: applicant.signature_name, at: applicant.signed_at } : null, documents: canAddDocuments(applicant) || listed?.deal_items.length ? listed : null });
       if (body.action === 'doc_setup' || body.action === 'doc_remove') {
         if (!canAddDocuments(applicant)) return reply({ error: 'No documents have been requested yet. Your broker can request them before you complete your fact find.' }, 409);
         let purpose = find.doc_purpose; let idType = applicant.doc_id_type;

@@ -142,5 +142,5 @@ export function draftEmail(draft: RequestDraft, { person, documents }: RequestGr
   const applicant = draft.after!.fact_find_applicants.find(row => row.id === person.applicant!.id)!; const keys = documents.filter(doc => doc.source === 'fact_find').map(doc => doc.id);
   const items = documentUpdates(applicant, draft.after!.doc_purpose).lines.filter(line => keys.includes(line.key)).map(line => line.label);
   return { from: sender.from, replyTo: sender.replyTo, to: recipient?.email ?? null, badEmail: recipient?.badEmail ?? null, subject: DOCUMENT_REQUEST_SUBJECT, held: [],
-    body: documentRequestBody({ firstName: recipient?.firstName, items, pageItems: documents.filter(doc => doc.source === 'deal').map(doc => plainLine(doc.name)), brokerName: sender.brokerName }) };
+    body: documentRequestBody({ firstName: recipient?.firstName, items: [...items, ...documents.filter(doc => doc.source === 'deal').map(doc => plainLine(doc.name))], brokerName: sender.brokerName }) };
 }

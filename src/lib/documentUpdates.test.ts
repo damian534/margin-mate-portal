@@ -46,26 +46,26 @@ describe('what one applicant is told', () => {
 
 function world(answer?: () => SendOutcome | undefined, signInEmail = 'broker@example.com') {
   const people: Record<string, UpdatePerson> = { [ONE]: { signed_at: AT, doc_mode: 'manual', doc_request: { items: ['medicare', 'contract_of_sale'] }, doc_updates: { contract_of_sale: { at: AT } }, document_requests: [row('medicare', 'rejected', 'Blurry')] }, [TWO]: sam() };
-  const sent = new Map<string, Outgoing>(); const records: EmailRecord[] = []; const dropped: string[] = []; const pages: unknown[] = [];
+  const sent = new Map<string, Outgoing>(); const records: EmailRecord[] = []; const dropped: string[] = [];
   const person = (id: string, name: string, email: string, primary: boolean) => ({ applicantId: id, name, firstName: name.split(' ')[0], primary, email, badEmail: null, lastEmailedAt: null, link: { factFindId: FIND, applicantId: id, expiresAt: null }, updates: documentUpdates(people[id], 'buying'), updatesAskingDeclined: documentUpdates(people[id], 'buying', true), ...(id === TWO ? { dealApplicantId: 'deal-sam', dealDocuments: [{ id: CAR, name: 'Car loan statement', status: 'rejected', rejection_reason: 'Too old', applicant_id: 'deal-sam' }] } : {}) });
   const deps: Deps = {
     caller: async () => ({ id: 'u', signInEmail, email: 'broker@example.com', name: 'TEST Broker', roles: ['broker_staff'] }),
     context: async (): Promise<EmailContext> => ({ leadId: LEAD, factFindId: FIND, clientEmail: 'alex@example.com', clientFirstName: 'Alex', link: null, recipients: [person(ONE, 'Alex Dummy', 'alex@example.com', true), person(TWO, 'Sam Dummy', 'sam@example.com', false)] }),
-    mintLink: async (link, attempt) => ({ id: `link-${link.applicantId}`, url: `https://x.example/fact-find/${link.applicantId}-${attempt}`, created: true }), dropLink: async id => { dropped.push(id); }, uploadPage: async (_, who) => { pages.push(who); return `https://x.example/upload/${who}`; },
+    mintLink: async (link, attempt) => ({ id: `link-${link.applicantId}`, url: `https://x.example/fact-find/${link.applicantId}-${attempt}`, created: true }), dropLink: async id => { dropped.push(id); },
     send: async email => { const refused = answer?.(); if (refused) return refused; if (!sent.has(email.idempotencyKey)) sent.set(email.idempotencyKey, email); return { ok: true, id: email.idempotencyKey }; },
     markSent: async (id, entries) => { const updates = people[id].doc_updates as Record<string, { at: string; sent_at?: string }>; for (const key of Object.keys(entries)) updates[key] = { ...updates[key], sent_at: AT }; },
     record: async entry => { records.push(entry); return true; },
   };
   const call = (action: string, extra: Record<string, unknown> = {}) => handleConnectEmail({ action, fact_find_id: FIND, applicant_id: TWO, ...extra }, deps);
-  return { call, people, sent, records, dropped, pages, deps };
+  return { call, people, sent, records, dropped, deps };
 }
 describe('Send updates to one applicant', () => {
   it('“Request selected” is one email with exactly the ticked documents from both lists, and nothing is saved or sent before it is confirmed', async () => {
     const w = world(); const ask = { applicant_id: TWO, items: ['tax_returns'], deal_documents: [CAR] }; const before = JSON.stringify(w.people[TWO].doc_updates);
     const preview = (await w.call('update_preview', ask)).body; const bullets = (body: unknown) => String(body).split('\n').filter(line => line.startsWith('• '));
-    expect(bullets(preview.body)).toEqual(['• Tax returns — last 2 years — needs re-upload: Only one year', '• Car loan statement — needs re-upload: Too old']); expect(w.sent.size).toBe(0); expect(w.pages).toEqual([]); expect(JSON.stringify(w.people[TWO].doc_updates)).toBe(before);
+    expect(bullets(preview.body)).toEqual(['• Tax returns — last 2 years — needs re-upload: Only one year', '• Car loan statement — needs re-upload: Too old']); expect(w.sent.size).toBe(0); expect(JSON.stringify(w.people[TWO].doc_updates)).toBe(before);
     const send = () => w.call('update_send', { ...ask, to: preview.to, body: preview.body, attempt_id: ATTEMPT }); expect((await send()).body).toMatchObject({ sent: true }); await send();
-    const emails = [...w.sent.values()]; expect(emails.map(email => email.to)).toEqual(['sam@example.com']); expect(emails[0].html).toContain('https://x.example/upload/deal-sam'); expect(emails[0].html).toContain(`/fact-find/${TWO}-`); expect(emails[0].html + emails[0].text).not.toMatch(/\{\{|Page 2|Gift letter/);
+    const emails = [...w.sent.values()]; expect(emails.map(email => email.to)).toEqual(['sam@example.com']); expect(emails[0].html.match(/<a /g)).toHaveLength(1); expect(emails[0].html).not.toContain('client-portal'); expect(emails[0].html).toContain(`/fact-find/${TWO}-`); expect(emails[0].html + emails[0].text).not.toMatch(/\{\{|Page 2|Gift letter/);
     const saved = w.people[TWO].doc_updates as Record<string, { sent_at?: string }>; expect(saved.tax_returns.sent_at).toBe(AT); expect(saved.payslip_recent.sent_at).toBeUndefined();
   });
   it('a selection of a rejected document sends only once it has been asked for, and never carries someone else’s or a settled document', async () => {

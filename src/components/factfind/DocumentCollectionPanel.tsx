@@ -17,7 +17,10 @@ import { Upload, CheckCircle2, Trash2, UserPlus } from 'lucide-react';
 import { z } from 'zod';
 import { RequestMirDialog } from './RequestMirDialog';
 import { MirRequests } from '@/components/documents/MirRequests';
-import { mirBatches, type MirRequestRow } from '@/lib/mirRequests';
+import { mirBatches, type MirBatch, type MirRequestRow } from '@/lib/mirRequests';
+import { MirReminderPreview, type ReminderPreview } from '@/components/documents/MirDueDate';
+import { dueDay, mirDocLabel } from '../../../supabase/functions/_shared/mirDue';
+import { firstNameOf } from '../../../supabase/functions/_shared/documentRecipients';
 import { logAudit } from '@/lib/leadAudit';
 import { isValidEmail } from '@/lib/email';
 import { DocumentSendDialog, type DocumentSend } from './DocumentSendDialog';
@@ -244,7 +247,7 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
       supabase.from('lead_applicants').select('*').eq('lead_id', leadId).order('display_order'),
       supabase.from('document_requests').select('*').eq('lead_id', leadId).order('created_at').order('id'),
       supabase.from('leads').select('broker_id').eq('id', leadId).maybeSingle(),
-      supabase.from('mir_requests').select('id, lender, message, requested_at').eq('lead_id', leadId).order('requested_at', { ascending: false }).order('id').limit(1000),
+      supabase.from('mir_requests').select('id, lender, message, requested_at, due_date').eq('lead_id', leadId).order('requested_at', { ascending: false }).order('id').limit(1000),
     ]);
     if (mirRows) setMirRequests(mirRows);
     const brokerId = (leadRow as any)?.broker_id;
@@ -704,6 +707,25 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
       setSending({ title: 'Resend the lender document request?', sender: 'send-mir-request', copies, batchId, lender: batch.lender });
     } finally { setResendingBatchId(null); }
   };
+  const [reminder, setReminder] = useState<ReminderPreview | null>(null); const brokerName = useRef<string | null>(null);
+  /** Saves when the lender needs a request by. Nothing is sent; the change is noted on the deal. */
+  const saveDueDate = async (id: string, due: string | null): Promise<boolean> => {
+    if (!isPreviewMode) {
+      const { data, error } = await supabase.from('mir_requests').update({ due_date: due }).eq('id', id).select('id');
+      if (error || !data?.length) { toast.error('Could not save the due date. Please try again.'); return false; }
+      const lender = mirRequests.find(row => row.id === id)?.lender?.trim();
+      await logAudit(leadId, `📨 MIR due date${lender ? ` (${lender})` : ''} ${due ? `set to ${dueDay(due)}` : 'cleared'}. Nothing was sent.`);
+    }
+    setMirRequests(rows => rows.map(row => row.id === id ? { ...row, due_date: due } : row));
+    toast.success(isPreviewMode ? 'Due date changed. Sample — not saved.' : due ? 'Due date saved.' : 'Due date cleared.');
+    return true;
+  };
+  /** The reminder's own words for everyone who still owes something on this request. */
+  const previewReminder = async (batch: MirBatch<DocumentRequest>) => {
+    if (!brokerName.current && !isPreviewMode) { const { data: lead } = await supabase.from('leads').select('broker_id').eq('id', leadId).maybeSingle(); if (lead?.broker_id) brokerName.current = (await supabase.from('profiles').select('full_name').eq('user_id', lead.broker_id).maybeSingle()).data?.full_name ?? null; }
+    const owing = batch.documents.filter(doc => doc.status === 'pending' || doc.status === 'rejected'); const names = [...new Set(owing.map(doc => ownerOf(doc)?.name ?? primaryName))];
+    setReminder({ lender: batch.lender, due: batch.dueDate!, brokerName: isPreviewMode ? 'Sample Broker' : brokerName.current, people: names.map(name => ({ name, firstName: firstNameOf(name), documents: owing.filter(doc => (ownerOf(doc)?.name ?? primaryName) === name).map(mirDocLabel) })) });
+  };
   /** Marks and records only what went: someone whose email failed keeps their documents as they were, ready to retry. */
   const afterSend = async (copies: DocumentCopy[], results: Record<string, { status: string; error?: string }>, sentNow: DocumentCopy[]) => {
     const mir = sending?.sender === 'send-mir-request'; const nowIso = new Date().toISOString();
@@ -812,8 +834,9 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
   return <>
     <div hidden={view === 'mir'}>{children ? children(deal) : <DocumentsView find={null} sample={isPreviewMode} overall={null} deal={deal} />}</div>
     <div hidden={view !== 'mir'}><MirRequests loading={isLoading} sample={isPreviewMode} batches={mirBatches(documents.filter(d => d.is_mir), mirRequests)} removed={removedDocuments.filter(d => d.is_mir).map(d => ({ ...removedRow(d), who: ownerOf(d)?.name }))}
-      card={doc => documentCard(doc, { who: ownerOf(doc)?.name })} onRequest={() => setMirOpen(true)} onResend={(id, docs) => void openMirResend(id, docs)} resending={resendingBatchId} /></div>
-      <RequestMirDialog open={mirOpen} onOpenChange={setMirOpen} leadId={leadId} applicants={applicants} isPreviewMode={isPreviewMode} onSent={() => { if (!isPreviewMode) void refreshAll(); }} />
+      card={doc => documentCard(doc, { who: ownerOf(doc)?.name })} onRequest={() => setMirOpen(true)} onResend={(id, docs) => void openMirResend(id, docs)} resending={resendingBatchId} onDueDate={saveDueDate} onReminder={batch => void previewReminder(batch)} /><MirReminderPreview preview={reminder} onClose={() => setReminder(null)} /></div>
+      <RequestMirDialog open={mirOpen} onOpenChange={setMirOpen} leadId={leadId} applicants={applicants} isPreviewMode={isPreviewMode} onSent={() => { if (!isPreviewMode) void refreshAll(); }}
+        onSample={made => { setMirRequests(rows => [...rows, made.request]); setDocuments(rows => [...rows, ...made.documents.map(doc => ({ ...doc, lead_id: leadId, description: null, file_path: null, file_name: null, file_size: null, uploaded_at: null, rejection_reason: null, created_at: made.request.requested_at }))]); }} />
       <DocumentSendDialog send={sending} sample={isPreviewMode} onClose={() => setSending(null)} onResult={afterSend} />
       <DeclineDialog name={declining?.name ?? null} onCancel={() => setDeclining(null)} onConfirm={reason => { const doc = declining; setDeclining(null); if (doc) void updateStatus(doc.id, 'rejected', reason); }} />
       <RemoveDialog target={removing ? { name: removing.name, who: ownerOf(removing)?.name, files: filesOf(removing).length } : null} busy={!!busyDoc} onCancel={() => setRemoving(null)} onConfirm={() => { if (removing) void removeDocumentRequest(removing); }} />

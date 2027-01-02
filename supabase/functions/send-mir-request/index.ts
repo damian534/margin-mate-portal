@@ -2,6 +2,7 @@ import { corsHeaders } from "../_shared/cors.ts";
 import { callerIsStaff, staffOnlyResponse } from "../_shared/staffOnly.ts";
 import { assistantRefusedResponse, isAssistantEmail } from "../_shared/assistantAccount.ts";
 import { applicantPortalUrl, attemptKey, buildMirEmailHtml, mirSubject, requestTarget } from "../_shared/dealDocumentEmail.ts";
+import { personalUpload } from "../_shared/personalLink.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
@@ -92,6 +93,9 @@ Deno.serve(async (req) => {
     const person = requestTarget(lead, deal || [], applicant_id === "contact-card-primary-applicant" ? null : applicant_id, recipient_email);
     if (person.ok === false) return answer(400, { error: person.error });
 
+    // Anyone on the fact find gets their own personal link, which opens everything asked of them; only someone without one uses the deal's page.
+    const sendKey = attemptKey("mir", attempt_id, person.applicantId);
+    const personal = preview ? null : await personalUpload(supabaseAdmin, { leadId: lead_id, dealApplicantId: person.applicantId, baseUrl: app_url, attempt: sendKey, secret: SUPABASE_SERVICE_ROLE_KEY });
     // Reuse / create portal token
     const { data: existingToken } = await supabaseAdmin
       .from("client_portal_tokens").select("token").eq("lead_id", lead_id).eq("is_active", true).maybeSingle();
@@ -112,7 +116,7 @@ Deno.serve(async (req) => {
       brokerName = (brokerProfile as any)?.full_name || "";
     }
 
-    const portalUrl = preview ? "#" : applicantPortalUrl(app_url, portalToken!, person.applicantId);
+    const portalUrl = preview ? "#" : personal ? personal.url : applicantPortalUrl(app_url, portalToken!, person.applicantId);
     const clientName = cleanText(person.name || recipient_name, `${lead.first_name} ${lead.last_name || ""}`.trim());
     const cleanedDocs = document_names.map(d => cleanText(d, "Requested document"));
     const cleanLender = lender ? cleanText(lender) : undefined;
@@ -125,7 +129,6 @@ Deno.serve(async (req) => {
     });
     const subject = mirSubject(clientName, cleanLender);
     if (preview) return answer(200, { to: person.email, name: clientName, subject, html });
-    const sendKey = attemptKey("mir", attempt_id, person.applicantId);
 
     // Always send through verified margin.com.au domain. Use the chosen address only if it's allowed; otherwise put it in reply-to.
     const senderAddress = fromAllowed ? from_email : "notifications@margin.com.au";
@@ -146,6 +149,7 @@ Deno.serve(async (req) => {
     const emailData = await emailRes.json();
     if (!emailRes.ok) {
       console.error("Resend error:", emailData);
+      if (emailRes.status !== 409) await personal?.drop();
       return new Response(JSON.stringify({ error: "Failed to send email", details: emailData }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 

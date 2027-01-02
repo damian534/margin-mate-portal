@@ -1,4 +1,6 @@
 # Tasks
+- [x] Documents follow-ups stage 1 (2 Jan 2027, in a draft): one upload page and link per person, and lender (MIR) due dates with reminders. Checked on dummy data, no email sent. Waits on Damian to approve.
+- [ ] Documents follow-ups, each only when Damian starts it: stage 3 bot-ready outstanding summary, stage 4 smart check on upload, stage 6 lender-ready pack.
 - [x] Per-applicant document updates: request more, pending updates, one “Send updates to …” email, same-day reminder skipped (2 Jan 2027, in a draft). Checked on a dummy joint deal with a stand-in sender. Waits on Damian to approve and publish.
 - [ ] Monthly commissions import (2 Jan 2027): built, deployed and checked with made-up rows, since removed. Waits on Damian/Musey to create COMMISSIONS_IMPORT_SECRET themselves, then one dummy call through the real address, before the 341 December rows are sent. No frontend publish needed.
 - [x] Document requests and reminders to every applicant on a joint deal, built in a draft (2 Jan 2027). Waits on Damian to approve and publish.

@@ -1,6 +1,10 @@
 // Made-up fact finds for sample (preview) mode: one per journey stage, plus a completed pair awaiting review so the
 // Request documents flow can be tried. Nothing here is ever saved or sent.
 import { documentChecklist, type DocState } from '../../supabase/functions/_shared/factFindDocuments';
+import { dealPageItems, personDealDocuments, type PageDealDocument } from '../../supabase/functions/_shared/personDocuments';
+import { melbourneParts } from '../../supabase/functions/_shared/melbourneTime';
+import type { MirRequestRow } from './mirRequests';
+import { clientDocState } from './brokerDocuments';
 import type { FactFindApplicantRow, FactFindRow } from './factFindBroker';
 
 const iso = (now: number, daysAgo: number) => new Date(now - daysAgo * 86_400_000).toISOString();
@@ -49,33 +53,36 @@ const JORDAN = 'Jordan Joint (Sample)'; const RILEY = 'Riley Joint (Sample)';
 function jointSample(now: number): FactFindRow {
   const doc = (who: string, key: string, name: string, status: string, reason?: string) => ({ id: `${who}-${key}`, name, fact_find_item: key, status, rejection_reason: reason ?? null, reviewed_at: status === 'uploaded' ? null : iso(now, 1), uploaded_at: iso(now, 2), document_request_files: [{ id: `${who}-${key}-file`, file_name: `${key.replace(/_/g, '-')}.pdf`, uploaded_at: iso(now, 2) }] });
   const asked = { doc_mode: 'manual', doc_request: { requested_at: iso(now, 2.5), items: ['photo_id', 'medicare', 'payslip_recent', 'payslip_previous', 'bank_statements'], custom: [] } };
+  const extra = (key: string, name: string, note: string) => ({ doc_request: { ...asked.doc_request, items: [...asked.doc_request.items, key], custom: [{ key, name, note, section: 'Additional' }] } });
   return { ...row('sample-11', JORDAN, now, person('sample-a11', JORDAN, now), { doc_purpose: 'buying', next_steps: ticks(now, 'review', 'mycrm_pack', 'credit_check', 'send_request'), stage: 'documents_requested', stage_basis: 'documents_requested', stage_set_at: iso(now, 2), stage_history: [{ at: iso(now, 2), by_name: 'Sample Broker', from: 'fact_find_completed', to: 'documents_requested' }] }),
     fact_find_applicants: [
-      person('sample-a11', JORDAN, now, { ...signed(JORDAN, now), ...asked, email: 'sample.ob11@example.com', document_requests: [doc('sample-a11', 'passport', 'Passport photo page', 'approved'), doc('sample-a11', 'medicare', 'Medicare card', 'approved'), doc('sample-a11', 'payslip_recent', 'Most recent payslip', 'rejected', 'The year-to-date figure is cut off. Please send the whole page.'), doc('sample-a11', 'payslip_previous', 'Previous payslip', 'uploaded')] }),
-      person('sample-a12', RILEY, now, { ...signed(RILEY, now), ...asked, display_order: 1, email: 'riley.sample@example.com', document_requests: [doc('sample-a12', 'passport', 'Passport photo page', 'rejected', 'The photo is blurry and we can’t read the number. Please take it again in good light.'), doc('sample-a12', 'medicare', 'Medicare card', 'approved')] }),
+      person('sample-a11', JORDAN, now, { ...signed(JORDAN, now), ...asked, ...extra('custom_trustdeed', 'Trust deed', 'Every page, signed.'), email: 'sample.ob11@example.com', document_requests: [doc('sample-a11', 'passport', 'Passport photo page', 'approved'), doc('sample-a11', 'medicare', 'Medicare card', 'approved'), doc('sample-a11', 'payslip_recent', 'Most recent payslip', 'rejected', 'The year-to-date figure is cut off. Please send the whole page.'), doc('sample-a11', 'payslip_previous', 'Previous payslip', 'uploaded')] }),
+      person('sample-a12', RILEY, now, { ...signed(RILEY, now), ...asked, ...extra('custom_visagrant', 'Visa grant notice', 'The letter from the Department of Home Affairs.'), display_order: 1, email: 'riley.sample@example.com', document_requests: [doc('sample-a12', 'passport', 'Passport photo page', 'rejected', 'The photo is blurry and we can’t read the number. Please take it again in good light.'), doc('sample-a12', 'medicare', 'Medicare card', 'approved')] }),
     ] };
 }
-/** The made-up documents requested on the joint sample deal itself: one of Jordan's sent back, one of Riley's to come, one saved against nobody (shown under Jordan, as older Shared ones are), and two lender requests for the MIR tab. */
+/** The made-up documents requested on the joint sample deal itself: one of Jordan's sent back, one of Riley's to come, one saved against nobody (shown under Jordan, as older Shared ones are), and four lender requests for the MIR tab: overdue, due tomorrow, due later and no date. */
 export function sampleDealDocuments(leadId: string, now = Date.now()) {
   if (leadId !== 'sample-lead-ob-11') return { applicants: [], documents: [], mir: { requests: [], documents: [] } };
   const doc = (id: string, applicant_id: string | null, section: string, name: string, description: string, status: string, reason: string | null = null) => { const held = status !== 'pending';
     return { id: `sample-deal-${id}`, lead_id: leadId, name, description, status, file_path: held ? `sample/${id}.pdf` : null, file_name: held ? `${id}.pdf` : null, file_size: null, uploaded_at: held ? iso(now, 1) : null, rejection_reason: reason, created_at: iso(now, 2), applicant_id, section, requested_at: iso(now, 2), files: held ? [{ id: `sample-deal-${id}-file`, document_request_id: `sample-deal-${id}`, file_path: `sample/${id}.pdf`, file_name: `${id}.pdf`, file_size: null, uploaded_at: iso(now, 1) }] : [] }; };
   const mir = (batch: string, days: number, row: ReturnType<typeof doc>) => ({ ...row, is_mir: true, mir_batch_id: batch, mir_requested_at: iso(now, days), requested_at: iso(now, days) }); const jordan = 'contact-card-primary-applicant';
-  return { mir: { requests: [{ id: 'sample-mir-1', lender: 'Sample Bank', message: 'The lender needs these before they can finish assessing your loan.', requested_at: iso(now, 2), due_date: iso(now, -3) }, { id: 'sample-mir-2', lender: 'Sample Building Society', message: null, requested_at: iso(now, 9) }],
-      documents: [mir('sample-mir-1', 2, doc('mir-payslip', jordan, 'Bank MIR', 'Updated payslip (last 4 weeks)', '', 'uploaded')), mir('sample-mir-1', 2, doc('mir-deposit', jordan, 'Bank MIR', 'Letter explaining the $12,000 deposit in March', '', 'pending')), mir('sample-mir-2', 9, doc('mir-card', 'sample-deal-riley', 'Bank MIR', 'Credit card closure letter', '', 'approved'))] },
+  const due = (days: number) => { const p = melbourneParts(new Date(now)); return new Date(Date.UTC(p.y, p.m - 1, p.d + days)).toISOString().slice(0, 10); };
+  return { mir: { requests: [{ id: 'sample-mir-1', lender: 'Sample Bank', message: 'The lender needs these before they can finish assessing your loan.', requested_at: iso(now, 3), due_date: due(1) }, { id: 'sample-mir-2', lender: 'Sample Building Society', message: null, requested_at: iso(now, 9), due_date: null }, { id: 'sample-mir-3', lender: 'Sample Credit Union', message: null, requested_at: iso(now, 8), due_date: due(-2) }, { id: 'sample-mir-4', lender: 'Sample Mutual', message: null, requested_at: iso(now, 1), due_date: due(12) }] as MirRequestRow[],
+      documents: [mir('sample-mir-1', 3, doc('mir-payslip', jordan, 'Bank MIR', 'Updated payslip (last 4 weeks)', '', 'uploaded')), mir('sample-mir-1', 3, doc('mir-deposit', jordan, 'Bank MIR', 'Letter explaining the $12,000 deposit in March', '', 'pending')), mir('sample-mir-2', 9, doc('mir-card', 'sample-deal-riley', 'Bank MIR', 'Credit card closure letter', '', 'approved')), mir('sample-mir-3', 8, doc('mir-hecs', 'sample-deal-riley', 'Bank MIR', 'Latest HECS balance', '', 'pending')), mir('sample-mir-4', 1, doc('mir-insurance', jordan, 'Bank MIR', 'Building insurance certificate', '', 'pending'))] },
     applicants: [{ id: 'sample-deal-riley', lead_id: leadId, name: RILEY, employment_type: 'PAYG', display_order: 1, email: 'riley.sample@example.com', phone: null }],
     documents: [doc('car-loan-statement', 'contact-card-primary-applicant', 'Additional', 'Car loan statement', 'Your latest statement, showing what you still owe.', 'rejected', 'This one is from 2025. Please send your latest statement.'), doc('gift-letter', 'sample-deal-riley', 'Additional', 'Gift letter', 'A short signed letter from the person giving you the money.', 'pending'), doc('rates-notice', null, 'Other', 'Council rates notice', 'The latest notice for your current home.', 'uploaded')] };
 }
-/** The client test preview's made-up list part-way through: one checked, one waiting for a check and two sent back. */
-export const SAMPLE_ANSWERS = { first_name: 'Jordan', last_name: 'Sample', jobs: [{ id: 'sample-job', type: 'full_time', employer: 'Sample Employer Pty Ltd', role: 'Sample role' }] } as never;
-export function sampleSentBack(now = Date.now()): DocState {
-  const doc = (item: string, status: string, rejection_reason: string | null = null) => ({ item, status, rejection_reason, files: [{ id: `sample-${item}`, file_name: `${item.replace(/_/g, '-')}.pdf`, uploaded_at: iso(now, 1), test: true }] });
-  return { purpose: null, id_type: 'passport', mode: 'manual', request: { items: ['photo_id', 'medicare', 'payslip_recent', 'payslip_previous', 'bank_statements', 'noa'], custom: [] }, uploads: [doc('passport', 'rejected', 'The photo is blurry and we can’t read the number. Please take it again in good light.'), doc('medicare', 'approved'), doc('payslip_recent', 'rejected', 'The year-to-date figure is cut off. Please send the whole page.'), doc('payslip_previous', 'uploaded')] } as DocState;
+export const sampleNames = { jordan: JORDAN, riley: RILEY };
+export type SamplePerson = keyof typeof sampleNames;
+export const sampleAnswers = (who: SamplePerson) => ({ first_name: who === 'jordan' ? 'Jordan' : 'Riley', last_name: 'Joint (Sample)', jobs: [{ id: 'sample-job', type: 'full_time', employer: 'Sample Employer Pty Ltd', role: 'Sample role' }] }) as never;
+/**
+ * One made-up person's upload page, from the same joint sample deal the broker screens show: their fact find documents, an
+ * extra one, and theirs from the deal's own list, lender request included. The same rules as the server decide whose is whose.
+ */
+export function sampleDocuments(who: SamplePerson, now = Date.now()): DocState {
+  const find = jointSample(now); const person = find.fact_find_applicants[who === 'jordan' ? 0 : 1]; const made = sampleDealDocuments('sample-lead-ob-11', now);
+  const people = [{ id: 'contact-card-primary-applicant', name: JORDAN, display_order: 0 }, ...made.applicants];
+  const own = dealPageItems(personDealDocuments(person, people, [...made.documents, ...made.mir.documents] as (PageDealDocument & { applicant_id: string | null })[]));
+  const page = clientDocState(find, person);
+  return { ...page, deal_items: own.items, uploads: [...page.uploads, ...own.uploads].map(upload => ({ ...upload, files: upload.files.map(file => ({ ...file, test: true })) })) } as DocState;
 }
-/** /client-portal/preview: the upload page with made-up documents. Nothing is loaded, uploaded or saved. */
-export const samplePortal = () => ({ lead_id: 'sample', lead_name: 'Jordan Sample', applicant_name: 'Jordan Sample', bank_link: null, documents: [
-  { id: 'p1', name: 'Car loan statement', description: 'Your latest statement, showing what you still owe.', status: 'rejected', file_name: 'car-loan.pdf', rejection_reason: 'This one is from 2025. Please send your latest statement.', section: 'Additional', files: [{ id: 'f1', file_name: 'car-loan.pdf', uploaded_at: new Date().toISOString() }] },
-  { id: 'p2', name: 'Most recent payslip', description: 'The full page, including the year-to-date figures.', status: 'approved', file_name: 'payslip.pdf', rejection_reason: null, section: 'Income', files: [{ id: 'f2', file_name: 'payslip.pdf', uploaded_at: new Date().toISOString() }] },
-  { id: 'p3', name: 'Previous payslip', description: null, status: 'uploaded', file_name: 'payslip-2.pdf', rejection_reason: null, section: 'Income', files: [{ id: 'f3', file_name: 'payslip-2.pdf', uploaded_at: new Date().toISOString() }] },
-  { id: 'p4', name: 'Gift letter', description: 'A short signed letter from the person giving you the money.', status: 'pending', file_name: null, rejection_reason: null, section: 'Additional', files: [] },
-] });

@@ -7,37 +7,13 @@ import { Toaster as Sonner } from '@/components/ui/sonner';
 import { FileText, Upload, CheckCircle2, Shield, ExternalLink, Loader2 } from 'lucide-react';
 import { Tick } from '@/components/documents/DocumentCard';
 import { ClientAttention, ClientPill, ClientProgress, ClientReason, ClientSection, type ClientStatus } from '@/components/documents/ClientDocuments';
-import { samplePortal } from '@/lib/factFindSamples';
-import { extractFirstUrl } from '@/lib/extractUrl';
+import { sampleDocuments, sampleNames } from '@/lib/factFindSamples';
+import { extractFirstUrl, linkify } from '@/lib/extractUrl';
+import { factFindCall } from '@/lib/factFindApi';
+import { FactFindDocuments } from '@/components/standalone-fact-find/FactFindDocuments';
+import type { DocState } from '../../supabase/functions/_shared/factFindDocuments';
 import { brokerSummary, portalGroups, statusFromRequest } from '@/lib/brokerDocuments';
 import { BANKSTATEMENTS_BUTTON, bankStatementsHref, isBankStatementRequest } from '../../supabase/functions/_shared/factFindDocuments';
-
-// Render text with URLs (and bare domains like bankstatements.com.au) as clickable links
-function linkify(text: string): React.ReactNode {
-  const regex = /((?:https?:\/\/|www\.)[^\s]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\.(?:com\.au|com|au|net|org|io|co)(?:\/[^\s]*)?)/gi;
-  const parts: React.ReactNode[] = [];
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(text)) !== null) {
-    if (match.index > lastIndex) parts.push(text.slice(lastIndex, match.index));
-    const raw = match[0];
-    const href = raw.startsWith('http') ? raw : `https://${raw}`;
-    parts.push(
-      <a
-        key={match.index}
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="text-primary underline underline-offset-2 hover:opacity-80"
-      >
-        {raw}
-      </a>
-    );
-    lastIndex = match.index + raw.length;
-  }
-  if (lastIndex < text.length) parts.push(text.slice(lastIndex));
-  return parts;
-}
 
 interface DocumentRequest {
   id: string;
@@ -56,6 +32,8 @@ const STATUS: Record<string, ClientStatus> = { pending: 'todo', uploaded: 'uploa
 export default function ClientPortal() {
   const { token } = useParams<{ token: string }>();
   const demo = token === 'preview';
+  /** Set when this link names someone on the fact find: it opens the same one page their personal link does, on their documents. */
+  const [person, setPerson] = useState<{ name: string; business: string; applicant: string; documents: DocState } | null>(null);
   const [loading, setLoading] = useState(true); const [sending, setSending] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [leadName, setLeadName] = useState('');
@@ -82,16 +60,26 @@ export default function ClientPortal() {
     const urlParams = new URLSearchParams(window.location.search);
     const applicantId = urlParams.get('applicant');
     const apiUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/client-portal?token=${encodeURIComponent(token)}${applicantId ? `&applicant=${encodeURIComponent(applicantId)}` : ''}`;
-    const res = demo ? null : await fetch(apiUrl);
+    if (demo) {
+      const who = /riley/i.test(applicantId ?? '') ? 'riley' : 'jordan';
+      setPerson({ name: sampleNames[who], business: 'Your broker', applicant: who, documents: sampleDocuments(who) }); setLoading(false);
+      return;
+    }
+    if (applicantId) {
+      // If this cannot be read, the page below still opens on the deal's own documents for this person.
+      const own = await factFindCall({ action: 'portal_load', portal_token: token, applicant: applicantId }).catch(() => null);
+      if (own?.documents) { setPerson({ name: own.name, business: own.business, applicant: applicantId, documents: own.documents }); setLoading(false); return; }
+    }
+    const res = await fetch(apiUrl);
 
-    if (res && !res.ok) {
+    if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
       setError(errData.error || 'This link is invalid or has expired.');
       setLoading(false);
       return;
     }
 
-    const data = res ? await res.json() : samplePortal();
+    const data = await res.json();
     setLeadId(data.lead_id);
     setLeadName(data.lead_name);
     setApplicantName(data.applicant_name || null);
@@ -115,7 +103,6 @@ export default function ClientPortal() {
     setSending(docId); let successCount = 0;
     const newFileEntries: { id: string; file_name: string; uploaded_at: string }[] = [];
     for (const file of list) {
-      if (demo) { successCount++; newFileEntries.push({ id: crypto.randomUUID(), file_name: file.name, uploaded_at: new Date().toISOString() }); continue; }
       const formData = new FormData();
       formData.append('file', file);
       formData.append('token', token!);
@@ -187,6 +174,7 @@ export default function ClientPortal() {
     );
   }
 
+  if (person) return <FactFindDocuments demo={demo} door={{ portalToken: token!, applicant: person.applicant, name: person.name }} answers={{}} signed={null} business={person.business} initial={person.documents} team={[]} onDemoChange={() => undefined} onRestartDemo={() => undefined} />;
   if (!leadId) return null;
 
   const measure = brokerSummary(documents.map(doc => statusFromRequest({ status: doc.status, requested_at: 'sent' })));
@@ -276,7 +264,7 @@ export default function ClientPortal() {
   return <main className="ff-paper min-h-dvh font-[Poppins,sans-serif] pb-16">
     <Sonner />
     <section className="docs-calm mx-auto max-w-xl space-y-7 px-5 pt-6">
-      {demo && <p className="border-l-2 border-warning pl-3 text-sm text-muted-foreground">Sample page. Nothing you choose here is uploaded or saved.</p>}
+      {!applicantName && <p className="rounded-xl bg-muted/70 px-4 py-3 text-sm leading-6 text-muted-foreground" data-testid="unnamed-link">This link opens {leadName}’s documents. If that isn’t you, please ask your broker for your own link.</p>}
       <ClientProgress name={`Welcome, ${applicantName || leadName}`} docs={measure} business="Your broker" {...(documents.length ? {} : { title: 'Nothing to do yet.', hint: 'No documents have been requested yet.' })} />
       <ClientAttention count={again.length}>{again.map(card)}</ClientAttention>
       {(['outstanding', 'approved'] as const).map(section => { const here = (doc: DocumentRequest) => (doc.status === 'approved') === (section === 'approved'); const mine = portalGroups(own.filter(here)); 

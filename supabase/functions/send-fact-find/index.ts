@@ -2,6 +2,7 @@ import { corsHeaders } from "../_shared/cors.ts";
 import { callerIsStaff, staffOnlyResponse } from "../_shared/staffOnly.ts";
 import { assistantRefusedResponse, isAssistantEmail } from "../_shared/assistantAccount.ts";
 import { applicantPortalUrl, attemptKey, buildDocumentsEmailHtml, documentsSubject, requestTarget } from "../_shared/dealDocumentEmail.ts";
+import { personalUpload } from "../_shared/personalLink.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
@@ -263,8 +264,11 @@ Deno.serve(async (req) => {
     }
 
     // Build portal URL (append ?view=documents for documents-only mode, scope by applicant if provided)
+    // Anyone on the fact find gets their own personal link, which opens everything asked of them; only someone without one uses the deal's page.
+    const sendKey = person ? attemptKey('deal', attempt_id, person.applicantId) : null;
+    const personal = person && !preview ? await personalUpload(supabaseAdmin, { leadId: lead_id, dealApplicantId: person.applicantId, baseUrl: app_url, attempt: sendKey, secret: SUPABASE_SERVICE_ROLE_KEY }) : null;
     const portalUrl = person
-      ? (preview ? '#' : applicantPortalUrl(app_url, portalToken, person.applicantId))
+      ? (preview ? '#' : personal ? personal.url : applicantPortalUrl(app_url, portalToken, person.applicantId))
       : `${app_url.replace(/\/$/, "")}/client-portal/${encodeURIComponent(portalToken)}${applicant_id ? `?applicant=${encodeURIComponent(applicant_id)}` : ''}`;
 
     // Build and send email
@@ -288,7 +292,6 @@ Deno.serve(async (req) => {
       : `${clientName} — Your Margin Finance Fact Find is ready`;
 
     if (preview && person) return answer(200, { to: recipientEmail, name: clientName, subject, html });
-    const sendKey = person ? attemptKey('deal', attempt_id, person.applicantId) : null;
 
     const emailRes = await fetch("https://api.resend.com/emails", {
       method: "POST",
@@ -309,6 +312,7 @@ Deno.serve(async (req) => {
 
     if (!emailRes.ok) {
       console.error("Resend error:", emailData);
+      if (emailRes.status !== 409) await personal?.drop();
       try {
         await supabaseAdmin
           .from("client_portal_tokens")

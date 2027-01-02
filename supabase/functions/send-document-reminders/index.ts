@@ -6,6 +6,12 @@ import { declinedDealDocumentChaseable, reminderStopped } from "./rules.ts";
 import { chaseDue, chasePlan, chaseRecipients, CHASE_SELECT } from "../_shared/factFindChase.ts";
 import { emailedToday } from "../_shared/documentUpdates.ts";
 import { alreadyReminded, dealReminders, factFindRecipients } from "../_shared/documentRecipients.ts";
+import { personalUpload } from "../_shared/personalLink.ts";
+import { personDealDocuments } from "../_shared/personDocuments.ts";
+import { MIR_REMINDER_DAYS } from "../_shared/mirDue.ts";
+import { renderEmailHtml, renderEmailText } from "../_shared/connectEmail.ts";
+import { applicantPortalUrl } from "../_shared/dealDocumentEmail.ts";
+import { remindMirDue, type MirFile } from "./mir.ts";
 import { chaseFile, notEmailedToday, REMINDER_SUBJECT } from "./chase.ts";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
@@ -96,6 +102,59 @@ function buildReminderHtml(opts: {
 
 const sha256 = async (token: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)))).map(b => b.toString(16).padStart(2, "0")).join("");
 
+/** The deal's own upload token, made when it has none yet: it also carries “Stop these reminders”. */
+// deno-lint-ignore no-explicit-any
+async function portalTokenFor(admin: any, leadId: string): Promise<string> {
+  const active = await admin.from("client_portal_tokens").select("token").eq("lead_id", leadId).eq("is_active", true).limit(1).maybeSingle();
+  const token = active.data?.token ?? (active.error ? null : (await admin.from("client_portal_tokens").insert({ lead_id: leadId, is_active: true }).select("token").maybeSingle()).data?.token);
+  if (!token) throw new Error("upload link");
+  return token;
+}
+/** One person's upload link for a reminder: their own when they are on the fact find, otherwise the deal's upload page on their documents. */
+// deno-lint-ignore no-explicit-any
+async function uploadLink(admin: any, leadId: string, dealApplicantId: string | null) {
+  return await personalUpload(admin, { leadId, dealApplicantId, baseUrl: APP_URL, attempt: null, secret: SUPABASE_SERVICE_ROLE_KEY })
+    ?? { url: applicantPortalUrl(APP_URL, await portalTokenFor(admin, leadId), dealApplicantId), drop: async () => undefined };
+}
+const stopUrl = (token: string) => `${SUPABASE_URL}/functions/v1/unsubscribe-doc-reminders?token=${encodeURIComponent(token)}`;
+
+/** Lender requests with a due date in two days or today. Nothing is sent for one without a date. */
+// deno-lint-ignore no-explicit-any
+async function remindLenderDueDates(admin: any, summary: { sent: number; skipped: number; errors: number }, sentThisRun: Set<string>) {
+  const now = new Date(); const day = (offset: number) => new Date(now.getTime() + offset * 86_400_000).toISOString().slice(0, 10);
+  // A day either side of the calendar in Melbourne; the shared rule picks the exact day.
+  const { data: requests, error } = await admin.from("mir_requests").select("id, lead_id, lender, due_date, requested_at").gte("due_date", day(-1)).lte("due_date", day(Math.max(...MIR_REMINDER_DAYS) + 1)).order("due_date").order("id").limit(1000);
+  if (error) throw error; if (!requests?.length) return;
+  // deno-lint-ignore no-explicit-any
+  const ids = [...new Set(requests.map((row: any) => row.lead_id))];
+  const [leads, deal, docs] = await Promise.all([
+    admin.from("leads").select("id, first_name, last_name, email, broker_id, status, wip_status, doc_reminders_paused").in("id", ids),
+    admin.from("lead_applicants").select("id, lead_id, name, email, display_order").in("lead_id", ids),
+    // deno-lint-ignore no-explicit-any
+    admin.from("document_requests").select("name, status, rejection_reason, applicant_id, mir_batch_id").in("mir_batch_id", requests.map((row: any) => row.id)).is("removed_at", null).not("requested_at", "is", null).in("status", ["pending", "rejected"]),
+  ]);
+  for (const read of [leads, deal, docs]) if (read.error) throw read.error;
+  // deno-lint-ignore no-explicit-any
+  const brokers = [...new Set((leads.data || []).map((lead: any) => lead.broker_id).filter(Boolean))];
+  const { data: names } = brokers.length ? await admin.from("profiles").select("user_id, full_name").in("user_id", brokers) : { data: [] };
+  // deno-lint-ignore no-explicit-any
+  const files: MirFile[] = requests.flatMap((request: any) => { const lead = (leads.data || []).find((row: any) => row.id === request.lead_id); return lead ? [{ request, lead, deal: (deal.data || []).filter((row: any) => row.lead_id === lead.id), docs: docs.data || [], brokerName: (names || []).find((row: any) => row.user_id === lead.broker_id)?.full_name || "" }] : []; });
+  await remindMirDue(files, {
+    now: () => now,
+    async claim(row) { const made = await admin.from("document_reminder_sends").insert({ lead_id: row.leadId, recipient_email: row.email, recipient_name: cleanText(row.name, "there"), day_offset: row.day, mir_request_id: row.requestId, mir_due_date: row.due }).select("id").single(); return made.data?.id ?? null; },
+    link: (leadId, applicantId) => uploadLink(admin, leadId, applicantId),
+    async send(email) {
+      const stop = stopUrl(await portalTokenFor(admin, email.leadId));
+      const html = `${renderEmailHtml(email.body, "document_request", email.url)}<p style="font-family:Arial,sans-serif;font-size:12px;color:#999"><a href="${stop}" style="color:#999">Stop these reminders</a></p>`;
+      const res = await fetch("https://api.resend.com/emails", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${RESEND_API_KEY}`, "Idempotency-Key": email.key }, body: JSON.stringify({ from: "Margin Finance <notifications@margin.com.au>", to: [email.to], subject: email.subject, html, text: `${renderEmailText(email.body, "document_request", email.url)}\n\nStop these reminders: ${stop}` }) }).catch(() => null);
+      const data = res ? await res.json().catch(() => ({})) : {};
+      return res?.ok ? { ok: true, id: data?.id || null } : { ok: false, detail: res ? JSON.stringify(data) : "No answer from the email service" };
+    },
+    async finish(id, result) { await admin.from("document_reminder_sends").update(result.error ? { error: result.error.slice(0, 500) } : { resend_id: result.resendId ?? null }).eq("id", id); },
+    async note(leadId, content) { await admin.from("notes").insert({ lead_id: leadId, author_id: null, content }); },
+  }, summary, (leadId, email, name) => { const run = `${leadId}::${email.toLowerCase()}`; sentThisRun.add(run); sentThisRun.add(`${run}::${name.trim().toLowerCase()}`); });
+}
+
 /**
  * Chases documents requested through a fact find, whether or not the fact find is finished. One sequence per file,
  * counted from the first request email (rules in _shared/factFindChase.ts). Each applicant who still owes something gets
@@ -113,10 +172,16 @@ async function chaseFactFindRequests(admin: any, summary: { sent: number; skippe
   const leadIds = due.map((x: any) => x.find.deal_id);
   const [leadsRead, pastRead, dealRead] = await Promise.all([
     admin.from("leads").select("id, first_name, last_name, email, broker_id, status, wip_status, doc_reminders_paused").in("id", leadIds),
-    admin.from("document_reminder_sends").select("lead_id, recipient_email, recipient_name, day_offset").in("lead_id", leadIds),
+    admin.from("document_reminder_sends").select("lead_id, recipient_email, recipient_name, day_offset").is("mir_request_id", null).in("lead_id", leadIds),
     admin.from("lead_applicants").select("id, lead_id, name, email, display_order").in("lead_id", leadIds),
   ]);
   for (const read of [leadsRead, pastRead, dealRead]) if (read.error) throw read.error;
+  // What the same people still owe on the deal's own list goes in the same email: one reminder, one link, everything outstanding.
+  const dealOwed = await admin.from("document_requests").select("lead_id, name, status, requested_at, section, applicant_id, file_name, is_mir, fact_find_item").in("lead_id", leadIds).in("status", ["pending", "rejected"]).is("removed_at", null).is("fact_find_applicant_id", null).not("requested_at", "is", null);
+  if (dealOwed.error) throw dealOwed.error;
+  const isDuplicate = await loadChecklistDuplicates(admin, leadIds);
+  // deno-lint-ignore no-explicit-any
+  const owed = (dealOwed.data || []).filter((row: any) => declinedDealDocumentChaseable(row) && !isDuplicate(row));
   const { data: tokens } = await admin.from("client_portal_tokens").select("lead_id, token").in("lead_id", leadIds).eq("is_active", true);
   // deno-lint-ignore no-explicit-any
   const tokenByLead = new Map((tokens || []).map((t: any) => [t.lead_id, t.token]));
@@ -128,6 +193,14 @@ async function chaseFactFindRequests(admin: any, summary: { sent: number; skippe
     const { data: broker } = lead.broker_id ? await admin.from("profiles").select("full_name").eq("user_id", lead.broker_id).maybeSingle() : { data: null };
     // deno-lint-ignore no-explicit-any
     const owing = chaseRecipients(find, plan, lead, (dealRead.data || []).filter((row: any) => row.lead_id === lead.id));
+    // deno-lint-ignore no-explicit-any
+    const applicants = (dealRead.data || []).filter((row: any) => row.lead_id === lead.id);
+    for (const person of owing) {
+      // deno-lint-ignore no-explicit-any
+      const mine = personDealDocuments(find.fact_find_applicants.find((row: any) => row.id === person.applicantId), applicants, owed.filter((row: any) => row.lead_id === lead.id));
+      // deno-lint-ignore no-explicit-any
+      person.names = [...new Set([...person.names, ...mine.map((row: any) => String(row.name))])];
+    }
     const people = notEmailedToday(find, owing, now); summary.skipped += owing.length - people.length;
     await chaseFile({ leadId: lead.id, day: plan.dayOffset, people, past: pastRead.data || [] }, {
       now: () => now,
@@ -174,8 +247,11 @@ Deno.serve(async (req) => {
   const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
   const summary = { scanned: 0, sent: 0, skipped: 0, errors: 0 as number, details: [] as any[] };
 
-  // Fact-find document requests that were emailed to the client are chased first; a failure here never stops the pass below.
+  // Lender due dates come first; anyone reminded of one today is not also sent the deal's general reminder below.
   const sentThisRun = new Set<string>();
+  try { await remindLenderDueDates(admin, summary, sentThisRun); } catch (e) { summary.errors++; console.error("lender due-date reminders failed", e); }
+
+  // Fact-find document requests that were emailed to the client are chased first; a failure here never stops the pass below.
   try { await chaseFactFindRequests(admin, summary, sentThisRun); } catch (e) { summary.errors++; console.error("fact-find document chase failed", e); }
 
   try {
@@ -196,9 +272,10 @@ Deno.serve(async (req) => {
 
     type PendingDoc = { name: string; section: string | null; applicant_id: string | null };
     const byLead = new Map<string, { earliest: Date; docs: PendingDoc[] }>();
+    const onDealList = new Set<string>();
     for (const row of pending || []) {
       if (!row.lead_id || !row.requested_at) continue;
-      const reqAt = new Date(row.requested_at);
+      const reqAt = new Date(row.requested_at); if (!row.fact_find_item) onDealList.add(row.lead_id);
       const cur = byLead.get(row.lead_id);
       const doc: PendingDoc = { name: row.name, section: (row as any).section ?? null, applicant_id: (row as any).applicant_id ?? null };
       if (!cur) byLead.set(row.lead_id, { earliest: reqAt, docs: [doc] });
@@ -246,7 +323,7 @@ Deno.serve(async (req) => {
     // Existing send log (so we don't double-send for the same day_offset)
     const { data: pastSends, error: pastErr } = await admin
       .from("document_reminder_sends")
-      .select("lead_id, recipient_email, recipient_name, day_offset")
+      .select("lead_id, recipient_email, recipient_name, day_offset").is("mir_request_id", null)
       .in("lead_id", leadIds);
     if (pastErr) throw pastErr;
 
@@ -284,11 +361,10 @@ Deno.serve(async (req) => {
       const dayOffset = Math.floor((today.getTime() - earliest.getTime()) / 86400000);
       if (!REMINDER_DAYS.includes(dayOffset as any)) { summary.skipped++; continue; }
 
-      const portalToken = tokenByLead.get(lead.id);
+      // Someone asked through their personal link may be on a deal that never had its own upload page.
+      const portalToken = tokenByLead.get(lead.id) ?? (onDealList.has(lead.id) ? await portalTokenFor(admin, lead.id).catch(() => null) : null);
       if (!portalToken) { summary.skipped++; continue; }
-
-      const basePortalUrl = `${APP_URL}/client-portal/${encodeURIComponent(portalToken)}?view=documents`;
-      const unsubscribeUrl = `${SUPABASE_URL}/functions/v1/unsubscribe-doc-reminders?token=${encodeURIComponent(portalToken)}`;
+      const unsubscribeUrl = stopUrl(String(portalToken));
       const brokerName = brokerNameById.get(lead.broker_id || "") || "";
 
       // Each applicant gets only their own outstanding documents; unassigned ones are the main applicant's.
@@ -306,9 +382,9 @@ Deno.serve(async (req) => {
         }
         const outstandingGroups = Array.from(groupsMap.entries()).map(([section, names]) => ({ section, names }));
 
-        const portalUrl = rcpt.applicantId
-          ? `${basePortalUrl}&applicant=${encodeURIComponent(rcpt.applicantId)}`
-          : basePortalUrl;
+        const link = await uploadLink(admin, lead.id, rcpt.applicantId).catch(() => null);
+        if (!link) { summary.errors++; continue; }
+        const portalUrl = link.url;
         const html = buildReminderHtml({
           clientName: rcpt.name,
           brokerName,
@@ -332,7 +408,7 @@ Deno.serve(async (req) => {
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
-            summary.errors++;
+            summary.errors++; await link.drop();
             await admin.from("document_reminder_sends").insert({
               lead_id: lead.id,
               recipient_email: rcpt.email,

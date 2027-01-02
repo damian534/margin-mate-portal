@@ -34,7 +34,7 @@ describe('requesting before the fact find is completed', () => {
     expect(sql).toContain('public.can_manage_lead(_find.deal_id)'); // same staff access as before
     const fn = read('supabase/functions/fact-find/index.ts');
     expect(fn).not.toContain('if (!applicant.signed_at) return reply');
-    expect(fn.match(/canAddDocuments\(applicant\)/g)?.length).toBe(3);
+    expect(fn.match(/canAddDocuments\(applicant\)/g)?.length).toBe(4);
   });
   it('leaves the stage, the fact-find-complete flag and the deal exactly where they were', () => {
     const before = open(); const result = requested(before);

@@ -2,6 +2,7 @@
 // status words, the progress counts, and what Approve / Reject / Remove change. The database and the fact-find
 // function apply the same rules; the `apply…` helpers mirror them for sample mode, where nothing is saved.
 import { BANKSTATEMENTS_RECEIVED, PHOTO_ID, hasRequest, isBankStatementItem, isManualMode, requestKey, type DocItem, type DocStateKey } from '../../supabase/functions/_shared/factFindDocuments';
+import { portalSection } from '../../supabase/functions/_shared/personDocuments';
 import { type DocLine, type FactFindApplicantRow, type FactFindFileRow, type FactFindRequestRow, type FactFindRow } from './factFindBroker';
 
 export type BrokerStatus = 'not_sent' | 'not_uploaded' | 'awaiting_check' | 'checked' | 'reupload' | 'waived';
@@ -35,15 +36,7 @@ export function brokerSummary(statuses: BrokerStatus[]) {
 
 // ── Client upload page grouping, shared by the client page and the broker view of it ──────────────────────────────────
 export const PORTAL_SECTIONS = ['Identity', 'Income', 'Bank Statements', 'Tax Returns', 'Additional', 'Other'];
-export function portalSection(doc: { name: string; description?: string | null; section?: string | null }) {
-  if (doc.section?.trim()) return doc.section.trim();
-  const text = `${doc.name} ${doc.description || ''}`.toLowerCase();
-  if (/(driver|licence|license|passport|medicare|identity|id\b)/.test(text)) return 'Identity';
-  if (/(payslip|pay slip|income statement|salary|employment|mygov)/.test(text)) return 'Income';
-  if (/(bank|statement|savings|everyday|account)/.test(text)) return 'Bank Statements';
-  if (/(tax|ato|return)/.test(text)) return 'Tax Returns';
-  return 'Other';
-}
+export { portalSection };
 export function portalGroups<T extends { name: string; description?: string | null; section?: string | null }>(docs: T[]) {
   const titles = [...PORTAL_SECTIONS, ...new Set(docs.map(portalSection).filter(title => !PORTAL_SECTIONS.includes(title)))];
   return titles.map(title => ({ title, items: docs.filter(doc => portalSection(doc) === title) })).filter(group => group.items.length > 0);

@@ -13,7 +13,7 @@ import { isAsked, sentBackLabel } from '../../../supabase/functions/_shared/docu
 import { buildDocumentsEmailHtml, documentsSubject } from '../../../supabase/functions/_shared/dealDocumentEmail';
 import { toast } from 'sonner';
 
-type Email = { id: string; name: string; to: string | null; person: DocumentPerson; documents: NeededDocument[]; /** Written by the fact find sender; it carries the deal's own documents too when both are ticked. */ factFind?: { preview: UpdatePreview; only: UpdateSelection }; /** Only the deal's own documents are ticked, so its own request email goes. */ deal?: DocumentPreview; /** The deal list's record of its documents in this email. */ copy?: DocumentCopy; problem?: string };
+type Email = { id: string; name: string; to: string | null; person: DocumentPerson; documents: NeededDocument[]; /** Written by the fact find sender, for anyone on the fact find: their one link opens documents from both lists. */ factFind?: { preview: UpdatePreview; only: UpdateSelection }; /** For someone with no place on the fact find, the deal's own request email goes. */ deal?: DocumentPreview; /** The deal list's record of its documents in this email. */ copy?: DocumentCopy; problem?: string };
 type Results = Record<string, SendState>;
 /** Documents chosen in Request documents that are not saved anywhere yet: how to word their email, and how to save them once confirmed. */
 export type ReviewDraft = { preview: (group: RequestGroup) => Promise<UpdatePreview>; /** Runs once, after Send is pressed and before the first email, for these people only. */ save: (people: string[]) => Promise<void>; onBack: () => void };
@@ -35,9 +35,9 @@ export function ReRequestDialog({ open, groups, draft, find, sample, copies, onC
       const items = documents.filter(doc => doc.source === 'fact_find').map(doc => doc.id); const own = documents.filter(doc => doc.source === 'deal'); const ids = own.map(doc => doc.id); const base = { id: person.key, name: person.name, person, documents, to: null };
       try {
         const copy = ids.length ? copies(ids)[0] : undefined; if (ids.length && copy?.docIds.length !== ids.length) throw new Error('One of these documents has just changed. Close this window and check the list again.');
-        if (items.length && find) {
+        if (person.applicant && find) {
           const only = { items, dealDocuments: ids };
-          const preview = draft ? await draft.preview({ person, documents }) : sample ? sampleUpdatePreview(find, person.applicant!, { items, pageItems: own.map(doc => doc.status === 'rejected' ? sentBackLabel(doc.name, doc.reason) : doc.name) }) : await previewUpdates(find.id, person.applicant!.id, only);
+          const preview = draft ? await draft.preview({ person, documents }) : sample ? sampleUpdatePreview(find, person.applicant!, { items, dealItems: own.map(doc => doc.status === 'rejected' ? sentBackLabel(doc.name, doc.reason) : doc.name) }) : await previewUpdates(find.id, person.applicant!.id, only);
           return { ...base, to: preview.to, factFind: { preview, only }, copy };
         }
         if (!copy?.email) return { ...base, copy };

@@ -12,8 +12,8 @@ type Results = Record<string, SendState>;
  * The last step before a deal document request goes: who gets it, who does not, and each applicant's own email. Every
  * applicant is sent separately; a retry covers only those who have not received it and cannot email anyone twice.
  */
-export function DocumentSendDialog({ send, sample, onClose, prepare, onResult }: {
-  send: DocumentSend | null; sample: boolean; onClose: () => void;
+export function DocumentSendDialog({ send, sample, onSample, onClose, prepare, onResult }: {
+  send: DocumentSend | null; sample: boolean; /** Sample mode, once Send request is pressed: show the result on screen only. */ onSample?: () => void; onClose: () => void;
   /** Runs once, after Send request and before the first email, e.g. saving the request. Returns the copies to send; null stops it. */ prepare?: (copies: DocumentCopy[]) => Promise<DocumentCopy[] | null>;
   /** After each round: every applicant's result so far, and the ones sent in this round. */ onResult: (copies: DocumentCopy[], results: Results, sentNow: DocumentCopy[]) => Promise<void> | void;
 }) {
@@ -33,7 +33,7 @@ export function DocumentSendDialog({ send, sample, onClose, prepare, onResult }:
     if (busy || !send) return;
     setBusy(true);
     try {
-      if (sample) { toast.success(`Sample mode — no email was sent to ${going.map(copy => copy.name).join(' and ')}`); onClose(); return; }
+      if (sample) { toast.success(`Sample mode — no email was sent to ${going.map(copy => copy.name).join(' and ')}`); onSample?.(); onClose(); return; }
       let all = copies;
       if (prepare && !prepared.current) { const ready = await prepare(copies); if (!ready) return; all = ready; setCopies(ready); }
       prepared.current = true;
