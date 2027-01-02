@@ -13,6 +13,7 @@ import { sampleDealDocuments } from '@/lib/factFindSamples';
 import { canWaive, statusFromRequest, waiverEntry, type Waiver } from '@/lib/brokerDocuments';
 import { dealUploadLink, setDocumentNeeded } from '@/lib/documentNeeded';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { scanFile } from '@/lib/documentScan';
 import { toast } from 'sonner';
 import { Ban, Upload, CheckCircle2, Trash2, UserPlus } from 'lucide-react';
 import { z } from 'zod';
@@ -63,6 +64,8 @@ interface DocumentRequestFile {
   file_name: string;
   file_size: number | null;
   uploaded_at: string;
+  /** What the upload page noticed about it (documentChecks). */
+  checks?: unknown;
 }
 
 interface Applicant {
@@ -294,7 +297,7 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
     if (docIds.length > 0) {
       const { data: files } = await (supabase as any)
         .from('document_request_files')
-        .select('id, document_request_id, file_path, file_name, file_size, uploaded_at')
+        .select('id, document_request_id, file_path, file_name, file_size, uploaded_at, checks')
         .in('document_request_id', docIds)
         .order('uploaded_at', { ascending: true });
       for (const f of (files || []) as DocumentRequestFile[]) {
@@ -486,6 +489,8 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
   const handleFileUpload = async (docId: string, files: FileList | File[]) => {
     const list = Array.from(files);
     if (list.length === 0) return;
+    // The same advice as a client's upload gets, shown on the row. Staff are never stopped or asked.
+    const asked = documents.find(d => d.id === docId); const found = await Promise.all(list.map(file => scanFile(file, { name: asked?.name ?? '', hint: asked?.description })));
     if (isPreviewMode) {
       setDocuments(prev => prev.map(d => d.id === docId ? {
         ...d, status: 'uploaded',
@@ -499,6 +504,7 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
           file_name: f.name,
           file_size: f.size,
           uploaded_at: new Date().toISOString(),
+          checks: found[i],
         }))],
       } : d));
       return;
@@ -515,7 +521,7 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
       await (supabase as any).from('document_request_files').insert({
         document_request_id: docId, lead_id: leadId, file_path: filePath,
         file_name: file.name, file_size: file.size, content_type: file.type || null,
-        uploaded_by_client: false,
+        uploaded_by_client: false, ...(found[list.indexOf(file)] ? { checks: found[list.indexOf(file)] } : {}),
       });
       lastPath = filePath; lastFile = file; uploadedCount++;
     }
@@ -773,7 +779,7 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
         const provided = files.length > 0 || marked;
         const quiet = 'h-10 sm:h-9 gap-2';
         return <DocumentCard key={doc.id} testId={`deal-doc-${doc.id}`} name={doc.name} group={options?.group} who={options?.who} select={options?.select} description={doc.description}
-          status={status} unsent={!doc.requested_at} requestedAt={doc.mir_requested_at || doc.requested_at} uploadedAt={provided ? doc.uploaded_at : null} files={files} reason={doc.rejection_reason} sample={isPreviewMode}
+          status={status} unsent={!doc.requested_at} requestedAt={doc.mir_requested_at || doc.requested_at} uploadedAt={provided ? doc.uploaded_at : null} files={files} reviewedAt={doc.reviewed_at} reason={doc.rejection_reason} sample={isPreviewMode}
           busy={busyDoc === doc.id} disabled={!!busyDoc}
           badges={<>
             {isBankStatementRequest(doc) && <BankStatementsChip />}

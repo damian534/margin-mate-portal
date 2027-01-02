@@ -8,6 +8,8 @@ import { BANKSTATEMENTS_BUTTON, ID_TYPES, MAX_FILES_PER_ITEM, PURPOSES, bankStat
 import { brokerSummary, statusFromState } from '@/lib/brokerDocuments';
 import { ClientAttention, ClientPill, ClientProgress, ClientReason, ClientSection, type ClientStatus } from '@/components/documents/ClientDocuments';
 import { Tick } from '@/components/documents/DocumentCard';
+import { useUploadCheck } from '@/components/documents/UploadCheck';
+import { sampleUpload } from '@/lib/sampleUploads';
 import { sampleDocuments } from '@/lib/factFindSamples';
 import { sampleDemoRequest } from '@/lib/factFindRequest';
 import { dealItemId } from '../../../supabase/functions/_shared/personDocuments';
@@ -34,7 +36,7 @@ export function FactFindDocuments({ demo, token, door, answers, signed, onBack, 
   // A purpose question and an ID step belong only to the earlier automatic checklist; the broker-request flow goes straight to the list.
   const [view, setView] = useState<'purpose' | 'id' | 'list'>(demo || door || !signed || isManualMode(initial.mode) ? 'list' : !initial.purpose ? 'purpose' : !initial.id_type ? 'id' : 'list');
   const [busy, setBusy] = useState(''); const [error, setError] = useState(''); const [errorAt, setErrorAt] = useState('');
-  const latest = useRef(docs);
+  const latest = useRef(docs); const check = useUploadCheck();
   // The test preview has no client or brokerage behind it, so it shows the signed-in broker's own BankStatements link, if any.
   const [demoBankLink, setDemoBankLink] = useState<string | null>(null);
   useEffect(() => {
@@ -72,8 +74,9 @@ export function FactFindDocuments({ demo, token, door, answers, signed, onBack, 
     setView(next); window.scrollTo({ top: 0 });
   });
   const upload = (item: DocItem, files: File[]) => run(item.key, async () => {
-    for (const file of files) {
-      if (file.size > MAX_FILE_BYTES) throw new Error(`“${file.name}” is too large. Each file can be up to 20MB.`);
+    const fits = (file: File) => { if (file.size > MAX_FILE_BYTES) throw new Error(`“${file.name}” is too large. Each file can be up to 20MB.`); };
+    for (const picked of files) {
+      fits(picked); const ready = await check.review(picked, item); if (!ready) continue; const { file, checks } = ready; fits(file);
       const current = latest.current.uploads.find(u => u.item === item.key);
       if (item.multiple && (current?.files.length ?? 0) >= MAX_FILES_PER_ITEM) throw new Error(`You can add up to ${MAX_FILES_PER_ITEM} files here. Remove one first.`);
       if (demo) {
@@ -81,7 +84,7 @@ export function FactFindDocuments({ demo, token, door, answers, signed, onBack, 
         const rest = latest.current.uploads.filter(u => u.item !== item.key);
         apply({ ...latest.current, uploads: [...rest, { item: item.key, status: 'uploaded', files: item.multiple ? [...(current?.files ?? []), added] : [added] }] });
       } else {
-        const form = new FormData(); if (door) { form.append('portal_token', door.portalToken); form.append('applicant', door.applicant); } else form.append('token', token!); form.append('item', item.key); form.append('file', file);
+        const form = new FormData(); if (door) { form.append('portal_token', door.portalToken); form.append('applicant', door.applicant); } else form.append('token', token!); form.append('item', item.key); form.append('file', file); if (checks) form.append('checks', JSON.stringify(checks));
         // An upload that gets no answer is stopped after 3 minutes, so the buttons never stay locked.
         const stop = new AbortController(); const limit = setTimeout(() => stop.abort(), 180_000);
         let res: Response;
@@ -134,6 +137,7 @@ export function FactFindDocuments({ demo, token, door, answers, signed, onBack, 
   </>;
 
   return <main className="ff-paper min-h-dvh font-[Poppins,sans-serif] pb-16">
+    {check.dialog}
     <section className="docs-calm max-w-xl mx-auto px-5 pt-6 space-y-7">
       {!signed && !door && <div className="rounded-xl border border-border bg-card p-4 space-y-3 text-sm" data-testid="documents-before-submit"><p className="font-medium">{business} has asked for some documents.</p><p className="text-muted-foreground">You can add them now. Your fact find isn’t finished yet — you can go back to it any time, and everything you’ve entered is saved.</p>{onBack && <Button className="h-12 w-full text-base" data-testid="back-to-fact-find" onClick={onBack}>Continue your fact find</Button>}</div>}
       {signed && !listing && <Pipeline stages={JOURNEY} current={JOURNEY.length} label="Your progress" />}
@@ -162,6 +166,8 @@ export function FactFindDocuments({ demo, token, door, answers, signed, onBack, 
             <Button type="button" variant={review ? 'outline' : 'default'} className="h-11" aria-pressed={!review} data-testid="demo-after-request" disabled={!!busy} onClick={() => apply({ ...latest.current, mode: 'manual', request: sampleDemoRequest(answers) })}>Sample: after broker request</Button>
             <Button type="button" variant="outline" className="h-11" data-testid="demo-sent-back" disabled={!!busy} onClick={() => apply(sampleDocuments(team.some(person => person.self && !person.primary) ? 'riley' : 'jordan'))}>Sample: some sent back</Button>
           </div>
+          {!review && <div className="flex flex-wrap gap-2 border-t border-border pt-3" role="group" aria-label="Try the upload check with a made-up file"><p className="w-full text-sm text-muted-foreground">Try the upload check with a made-up file:</p>
+            {(['blurry', 'clear', 'old_payslip', 'new_payslip'] as const).map(kind => { const pay = kind.endsWith('payslip'); const item = items.find(i => (pay ? i.key === 'payslip_recent' : i.key !== 'payslip_recent') && !i.placeholder && !settled(i)); return item && <Button key={kind} type="button" variant="outline" className="h-11" data-testid={`demo-${kind}`} disabled={!!busy} onClick={() => void sampleUpload(kind).then(file => upload(item, [file]))}>{{ blurry: 'Blurry photo', clear: 'Clear photo', old_payslip: 'Old payslip', new_payslip: 'This month’s payslip' }[kind]}</Button>; })}</div>}
         </div>}
         {review ? <><Heading eyebrow="All done" title="Thank you — your fact find is complete." hint={`${business} will review your answers and be in touch about the next steps.`} /><p className="rounded-xl border border-border bg-card p-4 text-sm font-medium" data-testid="documents-after-review">Nothing else is needed from you right now. If we need any documents, we’ll send you a separate request.</p></>
           : <ClientProgress name={name} docs={counts} business={business}>{!isManualMode(mode) && !door && !!signed && <p className="text-sm text-muted-foreground">{purposeLabel(docs.purpose)} · <button type="button" className="underline underline-offset-4 min-h-11" onClick={() => setView('purpose')}>Change</button></p>}</ClientProgress>}

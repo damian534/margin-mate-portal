@@ -7,6 +7,7 @@ import { Toaster as Sonner } from '@/components/ui/sonner';
 import { FileText, Upload, CheckCircle2, Shield, ExternalLink, Loader2 } from 'lucide-react';
 import { Tick } from '@/components/documents/DocumentCard';
 import { ClientAttention, ClientPill, ClientProgress, ClientReason, ClientSection, type ClientStatus } from '@/components/documents/ClientDocuments';
+import { useUploadCheck } from '@/components/documents/UploadCheck';
 import { sampleDocuments, sampleNames } from '@/lib/factFindSamples';
 import { extractFirstUrl, linkify } from '@/lib/extractUrl';
 import { factFindCall } from '@/lib/factFindApi';
@@ -31,7 +32,7 @@ const STATUS: Record<string, ClientStatus> = { pending: 'todo', uploaded: 'uploa
 
 export default function ClientPortal() {
   const { token } = useParams<{ token: string }>();
-  const demo = token === 'preview';
+  const demo = token === 'preview'; const check = useUploadCheck();
   /** Set when this link names someone on the fact find: it opens the same one page their personal link does, on their documents. */
   const [person, setPerson] = useState<{ name: string; business: string; applicant: string; documents: DocState } | null>(null);
   const [loading, setLoading] = useState(true); const [sending, setSending] = useState('');
@@ -102,11 +103,14 @@ export default function ClientPortal() {
 
     setSending(docId); let successCount = 0;
     const newFileEntries: { id: string; file_name: string; uploaded_at: string }[] = [];
-    for (const file of list) {
+    const asked = documents.find(d => d.id === docId);
+    for (const picked of list) {
+      const ready = await check.review(picked, { name: asked?.name ?? '', hint: asked?.description, multiple: true }); if (!ready) continue;
+      const { file, checks } = ready;
       const formData = new FormData();
       formData.append('file', file);
       formData.append('token', token!);
-      formData.append('document_id', docId);
+      formData.append('document_id', docId); if (checks) formData.append('checks', JSON.stringify(checks));
 
       // A dropped connection is said plainly and never leaves the buttons locked.
       const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/client-portal-upload`, { method: 'POST', body: formData }).catch(() => null);
@@ -262,7 +266,7 @@ export default function ClientPortal() {
     </div>;
   };
   return <main className="ff-paper min-h-dvh font-[Poppins,sans-serif] pb-16">
-    <Sonner />
+    <Sonner />{check.dialog}
     <section className="docs-calm mx-auto max-w-xl space-y-7 px-5 pt-6">
       {!applicantName && <p className="rounded-xl bg-muted/70 px-4 py-3 text-sm leading-6 text-muted-foreground" data-testid="unnamed-link">This link opens {leadName}’s documents. If that isn’t you, please ask your broker for your own link.</p>}
       <ClientProgress name={`Welcome, ${applicantName || leadName}`} docs={measure} business="Your broker" {...(documents.length ? {} : { title: 'Nothing to do yet.', hint: 'No documents have been requested yet.' })} />

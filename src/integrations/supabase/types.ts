@@ -10,7 +10,7 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.1"
+    PostgrestVersion: "16.7"
   }
   public: {
     Tables: {
@@ -1169,6 +1169,7 @@ export type Database = {
       }
       document_request_files: {
         Row: {
+          checks: Json | null
           content_type: string | null
           document_request_id: string
           file_name: string
@@ -1181,6 +1182,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          checks?: Json | null
           content_type?: string | null
           document_request_id: string
           file_name: string
@@ -1192,6 +1194,7 @@ export type Database = {
           uploaded_by_client?: boolean
         }
         Update: {
+          checks?: Json | null
           content_type?: string | null
           document_request_id?: string
           file_name?: string

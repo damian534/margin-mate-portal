@@ -78,7 +78,7 @@ serve(async (req) => {
       });
     }
 
-    const stored = await storeClientDocument(supabase, { leadId: tokenData.lead_id, documentId, file });
+    const stored = await storeClientDocument(supabase, { leadId: tokenData.lead_id, documentId, file, checks: formData.get("checks") });
     if (stored.error) {
       return new Response(JSON.stringify({ error: stored.error }), {
         status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },

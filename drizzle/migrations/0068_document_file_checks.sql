@@ -1,0 +1,2 @@
+ALTER TABLE public.document_request_files ADD COLUMN checks jsonb;
+COMMENT ON COLUMN public.document_request_files.checks IS 'Advisory facts the upload page noticed (blurry, low_res, cut_off, looks, dated, expires), read on the sender''s own device and re-validated by the upload function. Shown to staff only while the file awaits a check; never decides anything.';

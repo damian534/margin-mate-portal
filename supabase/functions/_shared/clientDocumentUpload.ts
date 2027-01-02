@@ -2,11 +2,14 @@
 // Used by the client portal upload and the client Fact Find document stage so
 // both follow the same file rules and appear identically to the broker.
 
+import { cleanChecks } from "./documentChecks.ts";
+
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 // deno-lint-ignore no-explicit-any
-export async function storeClientDocument(supabase: any, { leadId, documentId, file }: { leadId: string; documentId: string; file: File }): Promise<{ error?: string }> {
+export async function storeClientDocument(supabase: any, { leadId, documentId, file, checks }: { leadId: string; documentId: string; file: File; /** What the upload page noticed, as sent: advice for staff, re-validated here. */ checks?: unknown }): Promise<{ error?: string }> {
   // Prefix with timestamp so multiple files per request don't collide
+  const noticed = cleanChecks(checks);
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
   const uniquePrefix = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
   const filePath = `${leadId}/${documentId}/${uniquePrefix}-${safeName}`;
@@ -26,6 +29,7 @@ export async function storeClientDocument(supabase: any, { leadId, documentId, f
     file_size: file.size,
     content_type: file.type || null,
     uploaded_by_client: true,
+    ...(noticed ? { checks: noticed } : {}),
   });
 
   // Keep legacy single-file columns pointing at the latest upload and flip status

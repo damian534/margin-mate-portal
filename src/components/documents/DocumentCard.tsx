@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, Download, FileText, Loader2, MoreHorizontal, RotateCcw, Send, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Check, Download, FileText, Loader2, MoreHorizontal, RotateCcw, Send, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { BROKER_STATUS_LABEL, DOCUMENT_SECTIONS, brokerSummary, sectionOf, type BrokerStatus, type DocumentSectionKey, type Waiver } from '@/lib/brokerDocuments';
 import { DOCUMENTS_MEANING, documentsDisplay, documentsLabel, reuploadLabel } from '@/lib/dealProgress';
+import { documentFlags } from '../../../supabase/functions/_shared/documentChecks';
 import { DocumentsBar, DocumentsLegend } from './DocumentsBar';
 import { openClientFile } from '@/lib/openClientFile';
 import { toast } from 'sonner';
@@ -20,13 +21,13 @@ const CHIP: Record<BrokerStatus, string> = {
 export const Tick = ({ className = '', label }: { className?: string; label?: string }) => <span className={`docs-tick inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-success text-success-foreground ${className}`} role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}><Check className="h-3.5 w-3.5" strokeWidth={3} /></span>;
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
 
-export type CardFile = { id: string; file_name: string; file_path?: string | null; uploaded_at?: string | null };
+export type CardFile = { id: string; file_name: string; file_path?: string | null; uploaded_at?: string | null; /** What the upload page noticed about it. */ checks?: unknown };
 /** Ticking a document for the next request. */
 export type CardSelect = { checked: boolean; toggle: (on: boolean) => void; /** Opens the review with just this one. */ only: () => void };
 export type DocumentCardProps = {
   testId?: string; name: string; /** Its heading on the client's page. */ group?: string; description?: string | null; who?: string | null; status: BrokerStatus; /** The saved state behind the chip. */ state?: string;
   requestedAt?: string | null; uploadedAt?: string | null; files: CardFile[]; reason?: string | null; note?: ReactNode; badges?: ReactNode; sample?: boolean; busy?: boolean; disabled?: boolean; select?: CardSelect;
-  /** The client has not been asked for this yet, so they cannot see it. */ unsent?: boolean; /** Left out when there is nothing to check yet. */ onApprove?: () => void; onDecline?: () => void; onRemove?: () => void; /** Who said it is not needed, when and why. */ waiver?: Waiver | null; /** Puts a not-needed document back on the client's list. */ onRestore?: () => void;
+  /** When it was last checked: advice about older files is dropped. */ reviewedAt?: string | null; /** The client has not been asked for this yet, so they cannot see it. */ unsent?: boolean; /** Left out when there is nothing to check yet. */ onApprove?: () => void; onDecline?: () => void; onRemove?: () => void; /** Who said it is not needed, when and why. */ waiver?: Waiver | null; /** Puts a not-needed document back on the client's list. */ onRestore?: () => void;
   onDeleteFile?: (file: CardFile) => void; /** Less used actions, kept behind the row's ••• button. */ more?: ReactNode; children?: ReactNode;
 };
 
@@ -43,6 +44,8 @@ export function DocumentFiles({ files, sample, onDelete }: { files: CardFile[]; 
 
 /** One requested document as the broker sees it, on one compact row: where it stands, the files, and what can be done. */
 export function DocumentCard(p: DocumentCardProps) {
+  // Advice for whoever checks it, and only until they do. Approve and Reject never depend on it.
+  const flags = p.status === 'awaiting_check' ? documentFlags({ name: p.name, hint: p.description }, p.files, { reviewedAt: p.reviewedAt }) : [];
   const [open, setOpen] = useState(false); const stop = p.busy || p.disabled; const button = 'h-10 sm:h-8 gap-1 px-2.5 text-[13px]'; const dates = [p.group, p.who ? `For ${p.who}` : '', p.requestedAt ? `Requested ${day(p.requestedAt)}` : '', p.uploadedAt ? `Uploaded ${day(p.uploadedAt)}` : ''].filter(Boolean).join(' · ');
   return <li className="list-none px-3 py-2" data-testid={p.testId} data-document={p.name} data-status={p.status} data-section={sectionOf(p.status)}>
     <div className="flex items-start gap-2.5">
@@ -52,6 +55,7 @@ export function DocumentCard(p: DocumentCardProps) {
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5"><h5 className="min-w-0 text-sm font-semibold leading-6 break-words">{p.name}</h5><span data-testid="doc-state" data-state={p.state ?? p.status} className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] font-semibold leading-[18px] ${CHIP[p.status]}`}>{p.status === 'checked' && <Check className="docs-check h-3 w-3" strokeWidth={3} aria-hidden />}{BROKER_STATUS_LABEL[p.status]}</span>{p.badges}</div>
           {p.description && <p className={p.files.length ? 'sr-only' : 'truncate text-xs leading-5 text-muted-foreground'} title={p.description}>{p.description}</p>}
           {p.status === 'reupload' && <p className="text-[13px] font-medium leading-5 text-destructive" data-testid="decline-reason">{p.reason ? `Reason: ${p.reason}` : 'No reason saved.'}{p.unsent && <span className="block font-normal">The client can’t see this yet — it goes on their list once you request it.</span>}</p>}
+          {flags.length > 0 && <ul aria-label="Worth a look before you approve" data-testid="document-flags">{flags.map(flag => <li key={flag.text} data-flag={flag.code} className="flex items-start gap-1.5 text-[13px] leading-5"><AlertTriangle className="mt-[3px] h-3.5 w-3.5 shrink-0 text-warning" aria-hidden /><span><span className="font-medium">{flag.text}.</span> <span className="text-muted-foreground">{flag.why}</span></span></li>)}</ul>}
           {p.status === 'waived' && p.waiver && <p className="text-[13px] leading-5" data-testid="waiver-reason">{p.waiver.reason ? `Not needed: ${p.waiver.reason}` : 'Not needed. No reason saved.'}<span className="text-muted-foreground"> — {[p.waiver.by_name, day(p.waiver.at)].filter(Boolean).join(', ')}</span></p>}
           <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground"><p className="leading-5" data-testid="document-dates">{dates}</p>{p.files.length > 0 && <DocumentFiles files={p.files} sample={p.sample} onDelete={p.onDeleteFile} />}{p.note}</div>
         </div>

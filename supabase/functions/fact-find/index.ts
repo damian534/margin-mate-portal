@@ -224,12 +224,12 @@ async function markSupersededId(db: Db, applicantId: string, idType: string) {
 }
 /** A file for a document on the deal's own list. Only ever one of this person's. */
 // deno-lint-ignore no-explicit-any
-async function uploadDealDocument(db: Db, applicant: any, dealId: string, id: string, file: File) {
+async function uploadDealDocument(db: Db, applicant: any, dealId: string, id: string, file: File, checks: unknown) {
   const doc = (await dealDocumentsOf(db, applicant, dealId)).find(row => row.id === id);
   if (!doc) return 'This document is not on your list.';
   if (doc.status === 'approved') return 'Your broker has already accepted this document.';
   if (doc.files.length >= MAX_FILES_PER_ITEM) return `You can add up to ${MAX_FILES_PER_ITEM} files here.`;
-  return (await storeClientDocument(db, { leadId: dealId, documentId: id, file })).error ? 'Upload failed. Please try again.' : null;
+  return (await storeClientDocument(db, { leadId: dealId, documentId: id, file, checks })).error ? 'Upload failed. Please try again.' : null;
 }
 /** The client says statements went through the secure link, exactly as on the earlier upload page. */
 // deno-lint-ignore no-explicit-any
@@ -324,7 +324,7 @@ Deno.serve(async req => {
       if (!opened?.applicant || !opened.find) return reply({ error: BAD_LINK }, 403);
       const { applicant, find } = opened; const dealDoc = dealItemId(itemKey);
       if (dealDoc) {
-        const problem = await uploadDealDocument(db, applicant, find.deal_id, dealDoc, file); if (problem) return reply({ error: problem }, 400);
+        const problem = await uploadDealDocument(db, applicant, find.deal_id, dealDoc, file, form.get('checks')); if (problem) return reply({ error: problem }, 400);
         return reply({ ok: true, documents: await documentsState(db, applicant.id, find.doc_purpose, applicant.doc_id_type, door) });
       }
       if (!canAddDocuments(applicant)) return reply({ error: 'No documents have been requested yet. Your broker can request them before you complete your fact find.' }, 409);
@@ -335,7 +335,7 @@ Deno.serve(async req => {
       if (request.status === 'approved') return reply({ error: 'Your broker has already accepted this document.' }, 409);
       const { data: existing } = await db.from('document_request_files').select('id,file_path').eq('document_request_id', request.id);
       if (item.multiple && (existing?.length ?? 0) >= MAX_FILES_PER_ITEM) return reply({ error: `You can add up to ${MAX_FILES_PER_ITEM} files here. Remove one first.` }, 400);
-      const stored = await storeClientDocument(db, { leadId: find.deal_id, documentId: request.id, file });
+      const stored = await storeClientDocument(db, { leadId: find.deal_id, documentId: request.id, file, checks: form.get('checks') });
       if (stored.error) { if (!existing?.length && request.file_name !== BANKSTATEMENTS_RECEIVED) await db.from('document_requests').delete().eq('id', request.id); return reply({ error: 'Upload failed. Please try again.' }, 500); }
       // A single-file item is replaced only after the new file is safely stored. An older upload link could never delete a file, so it still cannot.
       if (!door && !item.multiple && existing?.length) await removeFiles(db, request.id, existing);
