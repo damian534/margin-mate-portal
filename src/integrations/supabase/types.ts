@@ -2496,6 +2496,7 @@ export type Database = {
       }
       lead_applicants: {
         Row: {
+          contact_id: string | null
           created_at: string
           display_order: number
           email: string | null
@@ -2508,6 +2509,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          contact_id?: string | null
           created_at?: string
           display_order?: number
           email?: string | null
@@ -2519,6 +2521,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          contact_id?: string | null
           created_at?: string
           display_order?: number
           email?: string | null
@@ -2529,7 +2532,15 @@ export type Database = {
           phone?: string | null
           updated_at?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "lead_applicants_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       lead_communications: {
         Row: {
@@ -4917,6 +4928,8 @@ export type Database = {
         Args: { _step: string; _steps: Json }
         Returns: boolean
       }
+      _person_key: { Args: { _value: string }; Returns: string }
+      _phone_key: { Args: { _value: string }; Returns: string }
       accept_lead_referral: {
         Args: { _referral_id: string }
         Returns: undefined
@@ -5304,6 +5317,8 @@ export type Database = {
         Args: { _lead_id: string; _new_date: string; _settlement_id: string }
         Returns: Json
       }
+      sync_deal_applicants: { Args: { _deal_id: string }; Returns: Json }
+      sync_my_deal_applicants: { Args: { _deal_ids: string[] }; Returns: Json }
       tenant_seat_usage: {
         Args: { _tenant_id: string }
         Returns: {

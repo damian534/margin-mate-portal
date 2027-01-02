@@ -12,6 +12,7 @@ import { renderPack } from './pack.ts';
 import { MAX_FILE_BYTES, storeClientDocument } from '../_shared/clientDocumentUpload.ts';
 import { loadChecklistDuplicates } from '../_shared/dealChecklist.ts';
 import { dealItemId, dealPageItems, factFindPersonFor, personDealDocuments } from '../_shared/personDocuments.ts';
+import { sameAddress, sameName } from '../_shared/documentRecipients.ts';
 import { ASSISTANT_REFUSED, isAssistantEmail } from '../_shared/assistantAccount.ts';
 
 const short = (max: number) => z.string().max(max);
@@ -145,6 +146,10 @@ async function ensureRequest(db: Db, find: { deal_id: string }, applicant: { id:
         leadApplicantId = (await db.from('lead_applicants').insert({ lead_id: find.deal_id, name, employment_type: 'PAYG', display_order: 0, email: lead?.email ?? null, phone: lead?.phone ?? null }).select('id').single()).data?.id ?? (await primary()).data?.id ?? null;
       }
     }
+    if (!leadApplicantId) {
+      await db.rpc('sync_deal_applicants', { _deal_id: find.deal_id });
+      leadApplicantId = (await db.from('fact_find_applicants').select('source_applicant_id').eq('id', applicant.id).maybeSingle()).data?.source_applicant_id ?? null;
+    }
     // Never created as pending: an upload cut off half-way must not leave a request that reminder emails would chase.
     const created = await db.from('document_requests').insert({ lead_id: find.deal_id, name: item.name, description: item.hint, section: item.section, applicant_id: leadApplicantId, requested_at: new Date().toISOString(), fact_find_applicant_id: applicant.id, fact_find_item: item.key, status: 'uploaded' }).select('id,status,file_name').single();
     if (created.error?.code === '23505') request = (await findRequest()).data; else { if (created.error) throw new Error('Could not save your information. Please try again.'); request = created.data; }
@@ -277,17 +282,23 @@ async function syncStatus(db: Db, findId: string) {
   if (all) await db.from('fact_finds').update({ status: 'signed', progress_pct: 100, submitted_at: new Date().toISOString() }).eq('id', findId).neq('status', 'signed');
   else await db.from('fact_finds').update({ status: 'in_progress', submitted_at: null }).eq('id', findId).in('status', ['signed', 'submitted']);
 }
-/** Adds a co-applicant to the deal (so their documents sit under their own name) and to the fact find. */
+/**
+ * Adds a co-applicant to the fact find. The database's own sync (sync_deal_applicants) then puts them on the deal, its card and
+ * its documents, reusing anyone already there, so every path does it the same way. Adding the same person again returns them.
+ */
 async function addCoApplicant(db: Db, find: { id: string; deal_id: string }, who: { name: string; email: string; phone: string }, addedBy: string | null, enteredBy: string | null) {
-  const { data: leadApplicants } = await db.from('lead_applicants').select('display_order').eq('lead_id', find.deal_id);
+  const { data: rows, error: unread } = await db.from('fact_find_applicants').select('id,name,email,display_order').eq('fact_find_id', find.id);
+  if (unread) throw new Error('Could not add the co-applicant. Please try again.');
   // deno-lint-ignore no-explicit-any
-  const nextLead = Math.max(0, ...(leadApplicants ?? []).map((row: any) => row.display_order)) + 1;
-  const { data: leadApplicant } = await db.from('lead_applicants').insert({ lead_id: find.deal_id, name: who.name, email: who.email, phone: who.phone, employment_type: 'PAYG', display_order: nextLead }).select('id').single();
-  const { data: rows } = await db.from('fact_find_applicants').select('display_order').eq('fact_find_id', find.id);
+  const already = (rows ?? []).find((row: any) => row.display_order > 0 && sameName(row.name, who.name) && sameAddress(row.email, who.email));
+  if (already) return already.id as string;
   // deno-lint-ignore no-explicit-any
   const next = Math.max(0, ...(rows ?? []).map((row: any) => row.display_order)) + 1;
-  const { data: created, error } = await db.from('fact_find_applicants').insert({ fact_find_id: find.id, source_applicant_id: leadApplicant?.id ?? null, name: who.name, email: who.email, phone: who.phone, display_order: next, added_by_applicant_id: addedBy, entered_by_applicant_id: enteredBy, answers: { first_name: who.name.split(' ')[0] ?? '', last_name: who.name.split(' ').slice(1).join(' '), email: who.email, phone: who.phone } }).select('id').single();
+  const { data: created, error } = await db.from('fact_find_applicants').insert({ fact_find_id: find.id, name: who.name, email: who.email, phone: who.phone, display_order: next, added_by_applicant_id: addedBy, entered_by_applicant_id: enteredBy, answers: { first_name: who.name.split(' ')[0] ?? '', last_name: who.name.split(' ').slice(1).join(' '), email: who.email, phone: who.phone } }).select('id').single();
   if (error || !created) throw new Error('Could not add the co-applicant. Please try again.');
+  // Normally done already by the save itself; this only repeats it if that could not finish.
+  const { error: unlinked } = await db.rpc('sync_deal_applicants', { _deal_id: find.deal_id });
+  if (unlinked) console.error('Co-applicant not linked to the deal yet; it is retried when the deal is opened', unlinked.message);
   await syncStatus(db, find.id);
   return created.id as string;
 }

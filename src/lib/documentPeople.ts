@@ -9,13 +9,13 @@ export type DealPersonRow = { id: string; name: string; display_order: number };
 export type DocumentPerson = { key: string; name: string; primary: boolean; applicant?: FactFindApplicantRow; /** Their id on the deal's own document list, when they are on it. */ dealId?: string };
 const same = (a: string, b: string) => a.trim().replace(/\s+/g, ' ').toLowerCase() === b.trim().replace(/\s+/g, ' ').toLowerCase();
 /**
- * Main applicants are the same person; anyone else is matched by full name only. Two records that do not match stay two
- * people, so a document is never shown under the wrong name.
+ * Main applicants are the same person; anyone else is matched by their saved link, then by full name only. Two records that
+ * do not match stay two people, so a document is never shown under the wrong name.
  */
 export function documentPeople(applicants: FactFindApplicantRow[], deal: DealPersonRow[]): DocumentPerson[] {
   const left = [...deal].sort((a, b) => a.display_order - b.display_order);
   const people: DocumentPerson[] = [...applicants].sort((a, b) => a.display_order - b.display_order).map(applicant => {
-    const primary = applicant.display_order === 0; const at = left.findIndex(row => primary ? row.display_order === 0 : row.display_order !== 0 && same(row.name, applicant.name)); const row = at < 0 ? undefined : left.splice(at, 1)[0];
+    const primary = applicant.display_order === 0; const linked = primary ? -1 : left.findIndex(row => row.display_order !== 0 && row.id === applicant.source_applicant_id); const at = linked >= 0 ? linked : left.findIndex(row => primary ? row.display_order === 0 : row.display_order !== 0 && !applicants.some(other => other.source_applicant_id === row.id) && same(row.name, applicant.name)); const row = at < 0 ? undefined : left.splice(at, 1)[0];
     return { key: applicant.id, name: applicant.name, primary, applicant, dealId: row?.id };
   });
   return [...people, ...left.map(row => ({ key: row.id, name: row.name, primary: row.display_order === 0, dealId: row.id }))];

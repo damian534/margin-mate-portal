@@ -48,8 +48,15 @@ export function sampleFactFinds(now = Date.now()): FactFindRow[] {
       ] },
     // A couple part-way through their documents, one of Jordan's and one of Riley's sent back. Their deal also has its own requests (sampleDealDocuments).
     jointSample(now),
+    // Casey was added after Morgan had already been asked for documents, so nothing has been asked of Casey yet.
+    { ...row('sample-12', LATER[0], now, person('sample-a13', LATER[0], now), { doc_purpose: 'buying', next_steps: ticks(now, 'review', 'mycrm_pack', 'credit_check', 'send_request'), stage: 'documents_requested', stage_basis: 'documents_requested', stage_set_at: iso(now, 2), stage_history: [{ at: iso(now, 2), by_name: 'Sample Broker', from: 'fact_find_completed', to: 'documents_requested' }] }),
+      fact_find_applicants: [
+        person('sample-a13', LATER[0], now, { ...signed(LATER[0], now), doc_mode: 'manual', doc_request: { requested_at: iso(now, 2), items: ['medicare', 'payslip_recent'], custom: [] }, email: 'sample.ob12@example.com', document_requests: uploads('sample-a13', now).filter(doc => doc.fact_find_item === 'payslip_recent') }),
+        person('sample-a14', LATER[1], now, { ...signed(LATER[1], now), signed_at: iso(now, 0.5), display_order: 1, doc_mode: 'manual', email: 'casey.sample@example.com' }),
+      ] },
   ];
 }
+const LATER = ['Morgan Later (Sample)', 'Casey Later (Sample)'];
 const JORDAN = 'Jordan Joint (Sample)'; const RILEY = 'Riley Joint (Sample)';
 function jointSample(now: number): FactFindRow {
   const doc = (who: string, key: string, name: string, status: string, reason?: string) => ({ id: `${who}-${key}`, name, fact_find_item: key, status, rejection_reason: reason ?? null, reviewed_at: status === 'uploaded' ? null : iso(now, 1), uploaded_at: iso(now, 2), document_request_files: [{ id: `${who}-${key}-file`, file_name: `${key.replace(/_/g, '-')}.pdf`, uploaded_at: iso(now, 2) }] });

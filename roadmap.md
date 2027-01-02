@@ -1,4 +1,6 @@
 # Tasks
+- [x] Fact-find co-applicants linked to the deal, its card and Onboarding (2 Jan 2027). Checked on dummy data; database rule and fact-find service are live. Screens wait on Damian to check and publish.
+- [ ] Replaced photo ID (e.g. Daniel’s old licence) is counted and offered as a rejected document on the Documents tab; offered to Damian, not built.
 - [x] Documents follow-ups stage 6 (2 Jan 2027, in a draft): lender pack from Documents and MIR. Checked on dummy data. Waits on Damian to approve, accept and publish.
 - [x] Documents follow-ups stage 1 (2 Jan 2027, in a draft): one upload page and link per person, and lender (MIR) due dates with reminders. Checked on dummy data, no email sent. Damian approved publishing; he accepts and publishes.
 - [ ] Documents follow-ups, each only when Damian starts it: stages 3 and 4 are live; stage 6 is in a draft; nothing else started.

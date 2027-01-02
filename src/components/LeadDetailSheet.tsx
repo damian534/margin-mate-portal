@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useState, useEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { LeadStatus } from '@/hooks/useLeadStatuses';
@@ -50,6 +50,8 @@ import type { ProposedDocuments } from '@/lib/factFindAssistant';
 import { SplitProgress, useRequestedDealDocs } from '@/components/DealProgress';
 import { dealDocuments } from '@/lib/dealProgress';
 import { useDealFactFind } from '@/hooks/useDealFactFind';
+import { useApplicantSync } from '@/hooks/useApplicantSync';
+import { dealApplicantNames, joinNames, linkedIds, linksDiffer } from '@/lib/dealApplicants';
 import { latestClose, type CloseLead } from '@/lib/closeFile';
 import type { DeleteOutcome } from '@/lib/deleteChoice';
 import type { FactFindRow } from '@/lib/factFindBroker';
@@ -351,6 +353,21 @@ export function LeadDetailSheet({
     const ids = new Set(contactsList.map((c: any) => c.id));
     return [...contactsList, ...extraContacts.filter(c => !ids.has(c.id))];
   })();
+  // Anyone on the fact find but not yet on this deal is linked as it opens, and shown without a reload.
+  const shownLead = useRef(lead); shownLead.current = lead; const [peopleVersion, setPeopleVersion] = useState(0);
+  const factFinds = useMemo(() => factFindFile.find ? [factFindFile.find] : [], [factFindFile.find]);
+  useApplicantSync(factFinds, open && !!lead && !isPreviewMode, ([synced]) => {
+    if (synced.changed) setPeopleVersion(version => version + 1);
+    const now = shownLead.current; if (!now || now.id !== synced.deal_id || !linksDiffer(now, synced.contacts)) return;
+    onLeadChange({ ...now, co_applicant_contact_id: synced.contacts[0] ?? null, co_applicant_contact_id_2: synced.contacts[1] ?? null, co_applicant_contact_id_3: synced.contacts[2] ?? null });
+  });
+  // A linked contact may be newer than the address book on screen, or that list may still be loading: read just those.
+  const missingContacts = lead ? linkedIds(lead).filter((id): id is string => !!id && !mergedContactsList.some(c => c.id === id)).join(',') : '';
+  useEffect(() => {
+    if (!open || isPreviewMode || !missingContacts) return; let live = true;
+    void supabase.from('contacts').select('id, first_name, last_name, email, phone, company, type').in('id', missingContacts.split(',')).then(({ data }) => { if (live && data?.length) setExtraContacts(prev => [...prev.filter(c => !data.some(row => row.id === c.id)), ...data]); });
+    return () => { live = false; };
+  }, [missingContacts, open, isPreviewMode]);
 
   const handleAddSource = async () => {
     const label = newSourceLabel.trim();
@@ -1265,6 +1282,8 @@ export function LeadDetailSheet({
     ? mergedContactsList.find(c => c.id === lead.co_applicant_contact_id) ?? null
     : null;
 
+  const applicantNames = dealApplicantNames(lead, new Map(mergedContactsList.map(c => [c.id, c])), factFindFile.find);
+
   /** The deal moves column with its fact find or a document request: read it again so the header and boards agree. */
   const refreshLead = async () => {
     if (isPreviewMode) return;
@@ -1293,6 +1312,7 @@ export function LeadDetailSheet({
                     await supabase.from('leads').update({ opportunity_name: v } as any).eq('id', lead.id);
                   }}
                 />
+                {applicantNames.length > 1 && <p className="text-sm font-medium text-foreground break-words" data-testid="deal-applicants"><span className="font-normal text-muted-foreground">Applicants: </span>{joinNames(applicantNames)}</p>}
                 <div className="flex items-center flex-wrap gap-2">
                   {lead.wip_status ? (() => {
                     const w = wipStatusList.find(s => s.name === lead.wip_status);
@@ -1592,7 +1612,7 @@ export function LeadDetailSheet({
                 }
               }}
             />
-            {lead.co_applicant_contact_id && (
+            {(lead.co_applicant_contact_id || lead.co_applicant_contact_id_2) && (
             <CoApplicantPicker
               contacts={mergedContactsList}
               value={lead.co_applicant_contact_id_2 ?? null}
@@ -1612,7 +1632,7 @@ export function LeadDetailSheet({
                 }
               }}
             />)}
-            {lead.co_applicant_contact_id_2 && (
+            {(lead.co_applicant_contact_id_2 || lead.co_applicant_contact_id_3) && (
             <CoApplicantPicker
               contacts={mergedContactsList}
               value={lead.co_applicant_contact_id_3 ?? null}
@@ -2477,6 +2497,8 @@ export function LeadDetailSheet({
             <h2 className="sr-only">{activeTab === 'mir' ? 'MIR' : 'Documents'}</h2>
               <DocumentCollectionPanel
                 checklistKeys={checklistKeys}
+                factFindApplicants={factFindFile.loaded && !factFindFile.error ? factFindFile.find?.fact_find_applicants ?? [] : null}
+                peopleVersion={peopleVersion}
                 leadId={lead.id}
                 isPreviewMode={isPreviewMode}
                 active={activeTab === 'documents' || activeTab === 'mir'}

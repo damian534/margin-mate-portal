@@ -37,6 +37,11 @@ export function sampleLeadTasks(now = Date.now()) {
 
 /** The made-up deal a sample fact find belongs to on the Onboarding board. */
 export const sampleOnboardingDealId = (factFindId: string) => `sample-lead-ob-${factFindId.replace('sample-', '')}`;
+/** The made-up second applicants of the two joint sample deals, as contacts. Never saved. */
+export const SAMPLE_PARTNERS = [
+  { id: 'sample-contact-riley', first_name: 'Riley', last_name: 'Joint (Sample)', email: 'riley.sample@example.com', phone: '0400 000 012' },
+  { id: 'sample-contact-casey', first_name: 'Casey', last_name: 'Later (Sample)', email: 'casey.sample@example.com', phone: '0400 000 013' },
+];
 /**
  * Made-up Onboarding deals for sample mode: seven carry the sample fact finds (one per journey stage, plus two awaiting
  * review) and four have no fact find, so every merged column has a card to look at and move.
@@ -52,7 +57,8 @@ export function sampleOnboardingLeads(now = Date.now()) {
     deal(4, 'Dana', 'Example', 'pending_documents', 1_250_000, 3), deal(5, 'Eli', 'Mock', 'pending_documents', 540_000, 2),
     deal(7, 'Harper', 'NoFactFind', 'pending_documents', 700_000, 8), deal(8, 'Indi', 'Extras', 'pending_additional_docs', 830_000, 4),
     deal(9, 'Jules', 'Handover', 'sent_for_onboarding', 415_000, 2), deal(10, 'Kai', 'Starter', 'onboarding', null, 1),
-    deal(11, 'Jordan', 'Joint', 'pending_documents', 780_000, 2),
+    { ...deal(11, 'Jordan', 'Joint', 'pending_documents', 780_000, 2), co_applicant_contact_id: SAMPLE_PARTNERS[0].id },
+    { ...deal(12, 'Morgan', 'Later', 'pending_documents', 690_000, 1), opportunity_name: 'Later family — purchase (Sample)', co_applicant_contact_id: SAMPLE_PARTNERS[1].id },
   ];
 }
 

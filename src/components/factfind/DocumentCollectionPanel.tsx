@@ -24,6 +24,8 @@ import { MirReminderPreview, type ReminderPreview } from '@/components/documents
 import { dueDay, mirDocLabel } from '../../../supabase/functions/_shared/mirDue';
 import { firstNameOf } from '../../../supabase/functions/_shared/documentRecipients';
 import { logAudit } from '@/lib/leadAudit';
+import { documentPeople } from '@/lib/documentPeople';
+import type { FactFindApplicantRow } from '@/lib/factFindBroker';
 import { isValidEmail } from '@/lib/email';
 import { DocumentSendDialog, type DocumentSend } from './DocumentSendDialog';
 import { outcomeLines, type DocumentCopy } from '@/lib/dealDocumentSend';
@@ -71,6 +73,7 @@ interface DocumentRequestFile {
 }
 
 interface Applicant {
+  /** Their contact on the deal card. */ contact_id?: string | null;
   id: string;
   lead_id: string;
   name: string;
@@ -81,6 +84,10 @@ interface Applicant {
 }
 
 interface DocumentCollectionPanelProps {
+  /** Everyone on the deal's fact find; null until that is known. */
+  factFindApplicants?: FactFindApplicantRow[] | null;
+  /** Goes up when someone was linked to the deal from its fact find while this panel was open. */
+  peopleVersion?: number;
   /** Which of its two tabs is showing: the clients' documents, or the lender's requests (MIR). */
   view?: 'documents' | 'mir';
   /** Whether its tab is showing. Coming back to it quietly picks up anything the client sent meanwhile. */
@@ -139,7 +146,7 @@ const applicantSchema = z.object({
   phone: z.string().trim().min(8, 'Mobile is required').max(20, 'Mobile is too long').regex(/^[+\d\s()-]+$/, 'Please enter a valid mobile'),
 });
 
-export function DocumentCollectionPanel({ active = true, view = 'documents', checklistKeys, leadId, isPreviewMode, primaryApplicantName, primaryApplicantEmail, primaryApplicantPhone, children, coApplicantContact, onCoApplicantAdded, onCoApplicantRemoved }: DocumentCollectionPanelProps) {
+export function DocumentCollectionPanel({ factFindApplicants = [], peopleVersion = 0, active = true, view = 'documents', checklistKeys, leadId, isPreviewMode, primaryApplicantName, primaryApplicantEmail, primaryApplicantPhone, children, coApplicantContact, onCoApplicantAdded, onCoApplicantRemoved }: DocumentCollectionPanelProps) {
   const queryClient = useQueryClient();
   const [documents, setDocuments] = useState<DocumentRequest[]>([]);
   /** Fact-find checklist items: shown in the checklist above, kept here only so Download all still includes their files. */
@@ -171,6 +178,7 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
   // Bank Statements document request so clients never get the generic homepage.
   const [brokerBankUrl, setBrokerBankUrl] = useState<string>('');
 
+  const factFindPeople = factFindApplicants ?? [];
   const primaryName = primaryApplicantName?.trim() || 'Primary Applicant';
   const primaryEmail = primaryApplicantEmail?.trim() || null;
   const primaryPhone = primaryApplicantPhone?.trim() || null;
@@ -197,19 +205,24 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
 
-  // Sync from deal card → docs panel: when a co-applicant contact is linked on the lead,
-  // ensure a lead_applicants row at display_order=1 mirroring that contact's details.
+  /** On the fact find, so managed there: never renamed, re-addressed or removed from here. */
+  const onFactFind = (row: { id: string; name: string }) => factFindPeople.some(person => person.source_applicant_id === row.id || (person.display_order !== 0 && person.name.trim().toLowerCase() === row.name.trim().toLowerCase()));
+  // Sync from deal card → docs panel: a co-applicant contact staff link on the deal also gets a place in this list. People on
+  // the fact find get theirs from the database's own sync, so they are left alone.
   useEffect(() => {
-    if (isPreviewMode || !coApplicantContact || isLoading) return;
+    if (isPreviewMode || !coApplicantContact || isLoading || unread || !factFindApplicants) return;
     const fullName = `${coApplicantContact.first_name ?? ''} ${coApplicantContact.last_name ?? ''}`.trim();
     if (!fullName) return;
     const email = coApplicantContact.email ?? null;
     const phone = coApplicantContact.phone ?? null;
-    const existing = applicants.find(a => a.display_order === 1);
+    const others = applicants.filter(a => a.display_order !== 0); const linked = others.find(a => a.contact_id === coApplicantContact.id) ?? others.find(a => a.name.trim().toLowerCase() === fullName.toLowerCase());
+    if (linked && onFactFind(linked)) return;
+    const existing = linked ?? others.find(a => a.display_order === 1 && !onFactFind(a));
+    if (!existing && factFindPeople.some(person => person.display_order !== 0 && ((email && person.email?.trim().toLowerCase() === email.trim().toLowerCase()) || person.name.trim().toLowerCase() === fullName.toLowerCase()))) return;
     (async () => {
       if (!existing) {
         const { data, error } = await supabase.from('lead_applicants').insert({
-          lead_id: leadId, name: fullName, employment_type: 'PAYG', display_order: 1, email, phone,
+          lead_id: leadId, name: fullName, employment_type: 'PAYG', display_order: Math.max(0, ...applicants.map(a => a.display_order)) + 1, email, phone, contact_id: coApplicantContact.id,
         } as any).select().single();
         if (!error && data) {
           setApplicants(prev => [...prev, data as Applicant]);
@@ -224,7 +237,9 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coApplicantContact?.id, coApplicantContact?.first_name, coApplicantContact?.last_name, coApplicantContact?.email, coApplicantContact?.phone, isLoading]);
+  }, [coApplicantContact?.id, coApplicantContact?.first_name, coApplicantContact?.last_name, coApplicantContact?.email, coApplicantContact?.phone, isLoading, !factFindApplicants]);
+  // Someone was just linked from the fact find: read the people again, keeping the page as it is.
+  useEffect(() => { if (peopleVersion && !isPreviewMode) void fetchAll(); }, [peopleVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fetchTemplates = async (brokerId?: string | null) => {
     if (isPreviewMode) return;
@@ -431,7 +446,8 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
     setApplicants(prev => prev.filter(a => a.id !== id));
     setDocuments(prev => prev.filter(d => d.applicant_id !== id));
     // Sync to deal card: if removing applicant 2, also unlink the co-applicant contact from the lead.
-    if (applicant?.display_order === 1 && onCoApplicantRemoved) {
+    const onCard = !!coApplicantContact && (applicant?.contact_id === coApplicantContact.id || applicant?.name.trim().toLowerCase() === `${coApplicantContact.first_name} ${coApplicantContact.last_name}`.trim().toLowerCase());
+    if (onCard && onCoApplicantRemoved) {
       try { await onCoApplicantRemoved(); } catch (e) { console.warn('Co-applicant unlink failed', e); }
     }
     toast.success('Applicant removed');
@@ -813,11 +829,13 @@ export function DocumentCollectionPanel({ active = true, view = 'documents', che
           </div>}
         </DocumentCard>;
   };
-  const removable = applicants.filter(a => a.display_order !== 0);
+  const removable = applicants.filter(a => a.display_order !== 0 && !onFactFind(a));
+  const listed = documentPeople(factFindPeople, applicants); const unknown = isLoading || unread;
   const tools = <>
     <OtherTool title="People on this deal" about="Add someone here, then use Request documents to choose what they need to send.">
+      <p className="text-sm" data-testid="deal-people">{isLoading ? 'Loading people…' : unread ? 'The people on this deal could not be read. Refresh to try again.' : listed.map(person => `${person.name}${person.primary ? ' (primary)' : ''}`).join(' · ')}</p>
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" className="h-11 sm:h-9 gap-1.5" onClick={() => setShowAddApplicant(!showAddApplicant)}><UserPlus className="w-4 h-4" />{applicants.length === 1 ? 'Add second applicant' : 'Add applicant'}</Button>
+        <Button variant="outline" size="sm" className="h-11 sm:h-9 gap-1.5" disabled={unknown} onClick={() => setShowAddApplicant(!showAddApplicant)}><UserPlus className="w-4 h-4" />{!unknown && listed.length === 1 ? 'Add second applicant' : 'Add applicant'}</Button>
         {removable.map(a => <Button key={a.id} variant="ghost" size="sm" className="h-11 sm:h-9 gap-1.5 text-muted-foreground" onClick={() => void removeApplicant(a.id)}><Trash2 className="w-4 h-4" />Remove {a.name}</Button>)}
       </div>
       {showAddApplicant && (

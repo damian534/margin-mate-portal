@@ -10,7 +10,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useLeadStatuses } from '@/hooks/useLeadStatuses';
 import { usePersistedState } from '@/hooks/usePersistedState';
 import { SAMPLE_LEADS_WITH_REFERRERS, SAMPLE_NOTES, SAMPLE_COMPANIES, SAMPLE_REFERRERS } from '@/lib/sample-data';
-import { sampleLeads, sampleLeadTasks, sampleOnboardingLeads, sampleStageLeads, sampleReferrers } from '@/lib/leadSamples';
+import { sampleLeads, sampleLeadTasks, sampleOnboardingLeads, SAMPLE_PARTNERS, sampleStageLeads, sampleReferrers } from '@/lib/leadSamples';
 import { OnboardingBoard } from '@/components/OnboardingBoard';
 import { CloseFileButton, ReopenFileButton, useCloseFile } from '@/components/CloseFile';
 import { CloseOffButton, useCloseOff } from '@/components/CloseOff';
@@ -245,6 +245,7 @@ export default function AdminCRM() {
       setReferrers([...(SAMPLE_REFERRERS as ReferrerProfileData[]), ...sampleReferrers()]);
       setLeadSources(defaultSources);
       setContacts([
+        ...SAMPLE_PARTNERS.map(partner => ({ ...partner, company: null, type: 'client', notes: null, created_by: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() })),
         { id: 'c1', first_name: 'John', last_name: 'Smith', email: 'john@email.com', phone: '0411 222 333', company: 'Smith & Co', type: 'client', notes: 'Existing client since 2023', created_by: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
         { id: 'c2', first_name: 'Maria', last_name: 'Garcia', email: 'maria@email.com', phone: '0422 444 555', company: null, type: 'prospect', notes: null, created_by: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
       ]);
@@ -1193,6 +1194,7 @@ export default function AdminCRM() {
           <TabsContent value="onboarding" className="mt-0">
             <OnboardingBoard
               deals={dashboardLeads.onboarding}
+              contacts={contacts}
               allDeals={leads}
               wipStatuses={wipStatuses}
               loading={loading}

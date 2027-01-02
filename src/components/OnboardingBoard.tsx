@@ -15,6 +15,8 @@ import { withDealDocuments } from '@/lib/factFindLoad';
 import { FACT_FIND_SELECT, applyStageMove, consentsOf, daysSince, findName, journeyStage, lastActivity, linkState, type FactFindApplicantRow, type FactFindRow } from '@/lib/factFindBroker';
 import { SplitProgress } from '@/components/DealProgress';
 import { dealDocuments } from '@/lib/dealProgress';
+import { dealApplicantNames, joinNames, linksDiffer, type DealContact, type DealContactLinks } from '@/lib/dealApplicants';
+import { useApplicantSync } from '@/hooks/useApplicantSync';
 import { nextStepLine } from '@/lib/factFindNextSteps';
 import type { ClientFileTab } from '@/lib/dealFileTabs';
 import type { BrokerStatus } from '@/lib/brokerDocuments';
@@ -31,12 +33,12 @@ import { CloseFileButton, ReopenFileButton } from '@/components/CloseFile';
 import { lastClose, latestClose, withLinksRevoked, type CloseLead } from '@/lib/closeFile';
 import { toast } from 'sonner';
 
-export type OnboardingDeal = BoardDeal & { first_name: string; last_name: string; opportunity_name?: string | null; loan_amount?: number | null; stage_entered_at?: string | null; created_at: string };
+export type OnboardingDeal = BoardDeal & DealContactLinks & { first_name: string; last_name: string; opportunity_name?: string | null; loan_amount?: number | null; stage_entered_at?: string | null; created_at: string };
 type Card = { deal: OnboardingDeal; find: FactFindRow | null; column: string };
 interface Props {
   /** Every deal on the Onboarding dashboard. */ deals: OnboardingDeal[];
   /** All deals, for choosing one when starting a fact find and for knowing which files are closed. */ allDeals: (FactFindDealOption & Partial<CloseLead>)[];
-  wipStatuses: BoardStage[]; loading: boolean;
+  wipStatuses: BoardStage[]; loading: boolean; /** The address book, for the names of applicants linked to a deal. */ contacts?: DealContact[];
   onOpenDeal: (deal: OnboardingDeal) => void;
   /** Opens a deal's file on a given tab, also for a deal on another dashboard. */ onOpenFile: (dealId: string, tab: ClientFileTab) => void;
   /** Sample mode only: fact finds deleted in a deal's file, since neither screen saves anything. */ hiddenFinds?: string[];
@@ -84,9 +86,9 @@ function ApplicantLine({ applicant, purpose, solo, disabled, onChanged, children
  * The Onboarding board: every Onboarding deal as one card, in the merged deal and fact-find columns. A deal's fact find
  * rides on its card and opens in the deal's file, on the Fact Find tab.
  */
-export function OnboardingBoard({ deals, allDeals, wipStatuses, loading, onOpenDeal, onOpenFile, hiddenFinds, onMoveDeal, onDealsChanged, onDealDeleted, tasksByLead, docsByLead, addDeal, onCloseFile, onReopenFile, fileBusy }: Props) {
+export function OnboardingBoard({ contacts, deals, allDeals, wipStatuses, loading, onOpenDeal, onOpenFile, hiddenFinds, onMoveDeal, onDealsChanged, onDealDeleted, tasksByLead, docsByLead, addDeal, onCloseFile, onReopenFile, fileBusy }: Props) {
   const { effectiveBrokerId, isPreviewMode } = useAuth(); const navigate = useNavigate(); const queryClient = useQueryClient();
-  const [loadedFinds, setFinds] = useState<FactFindRow[]>([]); const [findsLoading, setFindsLoading] = useState(true);
+  const [loadedFinds, setFinds] = useState<FactFindRow[]>([]); const [findsLoading, setFindsLoading] = useState(true); /** Read at least once, so “No fact find” is known rather than assumed. */ const [findsKnown, setFindsKnown] = useState(false);
   // Sample mode saves nothing, so a file closed on screen shows its fact find's links as cancelled here.
   const closedAt = useMemo(() => new Map(allDeals.flatMap(deal => { const closed = lastClose(deal); return closed ? [[deal.id, closed] as const] : []; })), [allDeals]);
   // Links cancelled by a close stay cancelled after a reopen, on screen as in the database.
@@ -99,14 +101,14 @@ export function OnboardingBoard({ deals, allDeals, wipStatuses, loading, onOpenD
 
   const load = async (quiet = false) => {
     // Sample mode shows made-up fact finds on the made-up deals: moves and deletions live on this screen only.
-    if (isPreviewMode) { setFinds(prev => prev.length ? prev : sampleFactFinds().map(find => ({ ...find, deal_id: sampleOnboardingDealId(find.id) }))); setFindsLoading(false); return; }
+    if (isPreviewMode) { setFinds(prev => prev.length ? prev : sampleFactFinds().map(find => ({ ...find, deal_id: sampleOnboardingDealId(find.id) }))); setFindsKnown(true); setFindsLoading(false); return; }
     if (!effectiveBrokerId) { setFindsLoading(false); return; }
     const { data, error: failed } = await supabase.from('fact_finds').select(FACT_FIND_SELECT).order('created_at', { ascending: false });
     let next: FactFindRow[] = []; let error: unknown = failed;
     if (!failed) try { next = await withDealDocuments((data ?? []) as unknown as FactFindRow[]); } catch (e) { error = e; }
     // A failed refresh keeps what is on screen; the deals still show either way.
     if (error) { if (!quiet) toast.error('Could not load fact finds. Please try again.'); setFindsLoading(false); return; }
-    setFinds(next); setFindsLoading(false);
+    setFinds(next); setFindsKnown(true); setFindsLoading(false);
   };
   useEffect(() => { void load(); }, [effectiveBrokerId, isPreviewMode]); // eslint-disable-line react-hooks/exhaustive-deps
   useFactFindAutoRefresh(() => load(true), !!effectiveBrokerId && !isPreviewMode);
@@ -117,10 +119,14 @@ export function OnboardingBoard({ deals, allDeals, wipStatuses, loading, onOpenD
   /** A fact find opens in its deal's file, on the Fact Find tab. One not listed yet goes through its own address, which finds the deal. */
   const openFind = (id: string) => { const find = finds.find(item => item.id === id); if (find) onOpenFile(find.deal_id, 'fact_find'); else navigate(`/fact-find?id=${id}`); };
 
+  const contactsById = useMemo(() => new Map((contacts ?? []).map(contact => [contact.id, contact])), [contacts]);
+  // Anyone added on a fact find but not yet on their deal is linked now; the deals are read again only if something was missing.
+  useApplicantSync(finds, !isPreviewMode, synced => { if (synced.some(row => { const deal = allDeals.find(item => item.id === row.deal_id) as DealContactLinks | undefined; return deal && linksDiffer(deal, row.contacts); })) void onDealsChanged(); });
+
   const columns = useMemo(() => boardColumns(wipStatuses, deals), [wipStatuses, deals]);
   const placed = useMemo(() => placeCards(deals, finds, columns), [deals, finds, columns]);
   const text = query.trim().toLowerCase();
-  const matches = (card: Card) => !text || dealName(card.deal).toLowerCase().includes(text) || `${card.deal.first_name} ${card.deal.last_name}`.toLowerCase().includes(text) || !!card.find?.fact_find_applicants.some(a => a.name.toLowerCase().includes(text));
+  const matches = (card: Card) => !text || dealName(card.deal).toLowerCase().includes(text) || `${card.deal.first_name} ${card.deal.last_name}`.toLowerCase().includes(text) || dealApplicantNames(card.deal, contactsById, card.find).some(name => name.toLowerCase().includes(text));
   const visible = placed.cards.filter(card => (filter === 'all' || card.column === filter) && matches(card));
   const withFactFind = useMemo(() => new Set(finds.map(find => find.deal_id)), [finds]);
   const label = (key: string) => columns.find(column => column.key === key)?.label ?? key;
@@ -162,6 +168,9 @@ export function OnboardingBoard({ deals, allDeals, wipStatuses, loading, onOpenD
     <SelectContent className="ff-paper">{columns.map(column => <SelectItem key={column.key} value={column.key}>{column.label}</SelectItem>)}</SelectContent>
   </Select>;
   const dealMeta = (card: Card) => { return [card.deal.loan_amount ? `$${card.deal.loan_amount.toLocaleString('en-AU')}` : '', inStage(card.deal.stage_entered_at), `Created ${shortDate(card.deal.created_at)}`].filter(Boolean); };
+  const noFind = findsKnown ? <span data-testid="no-fact-find" className={`${FF.chip} ${FF.neutral}`}>No fact find</span> : <span data-testid="fact-find-unread" className={`${FF.chip} ${FF.neutral}`}>{findsLoading ? 'Loading fact find…' : 'Fact find not loaded'}</span>;
+  /** Everyone on the deal, when it is more than the main applicant. */
+  const peopleLine = ({ deal, find }: Card) => { const names = dealApplicantNames(deal, contactsById, find); return names.length > 1 ? <p className={FF.meta} data-testid="deal-applicants"><span className="sr-only">Applicants: </span>{joinNames(names)}</p> : null; };
   const noCards = deals.length ? 'No deals match this search or filter.' : 'No deals in Onboarding yet.';
   const busyLoading = loading || (findsLoading && !deals.length);
 
@@ -189,8 +198,9 @@ export function OnboardingBoard({ deals, allDeals, wipStatuses, loading, onOpenD
               className={`${FF.card} ${busy ? '' : 'cursor-grab active:cursor-grabbing'} ${dragging === deal.id ? 'opacity-50' : ''} ${overdue ? '!bg-destructive/10 !border-destructive/50' : ''}`}>
               <div className={FF.cardHead}><h4 className={FF.cardTitle}><button type="button" className={FF.cardTitleButton} onClick={() => onOpenDeal(deal)}>{name}</button></h4>
                 {find && <Button variant="ghost" size="icon" className={`${FF.iconButton} hover:text-destructive`} disabled={busy} aria-label={`Delete options for ${name}`} title="Delete fact find, lead or both" data-testid="delete-bin" onClick={() => deletion.ask(find)}><Trash2 className="w-3.5 h-3.5" /></Button>}</div>
-              <div className={FF.cardChips}>{overview ? <FactFindStatusBadge status={overview.status} /> : <span data-testid="no-fact-find" className={`${FF.chip} ${FF.neutral}`}>No fact find</span>}{overdue && <span className={`${FF.iconChip} ${FF.red}`}><ClipboardList className="w-3 h-3" aria-hidden />Overdue task</span>}</div>
-              {(find || docs.total > 0) && <SplitProgress find={find} documents={docs} />}
+              {peopleLine(card)}
+              <div className={FF.cardChips}>{overview ? <FactFindStatusBadge status={overview.status} /> : noFind}{overdue && <span className={`${FF.iconChip} ${FF.red}`}><ClipboardList className="w-3 h-3" aria-hidden />Overdue task</span>}</div>
+              {(find || (findsKnown && docs.total > 0)) && <SplitProgress find={find} documents={docs} />}
               {nextStepLine(find) && <button type="button" title="Open Onboarding" className={`${FF.meta} font-semibold !text-foreground text-left underline underline-offset-2`} data-testid="next-step-line" onClick={() => onOpenFile(deal.id, 'onboarding')}>{nextStepLine(find)}</button>}
               {find ? <>
                 {overview?.label && <p className={FF.meta}>{overview.label}</p>}
@@ -213,7 +223,7 @@ export function OnboardingBoard({ deals, allDeals, wipStatuses, loading, onOpenD
             <div className={FF.rowHead}>
               <div className={FF.rowMain}>
                 <h3 className={FF.rowTitle}><button type="button" className={FF.rowTitleButton} onClick={() => onOpenDeal(deal)}>{name}</button></h3>
-                {overview ? <FactFindStatusBadge status={overview.status} /> : <span data-testid="no-fact-find" className={`${FF.chip} ${FF.neutral}`}>No fact find</span>}
+                {overview ? <FactFindStatusBadge status={overview.status} /> : noFind}
                 <span data-testid="row-stage" className={`${FF.chip} ${columnTone(card.column)}`}>{label(card.column)}</span>
                 {overdue && <span className={`${FF.iconChip} ${FF.red}`}><ClipboardList className="w-3 h-3" aria-hidden />Overdue task</span>}
                 {signedAt && <span className={FF.meta}>Completed {shortDate(signedAt)}</span>}{overview?.label && <span className={FF.meta}>{overview.label}</span>}
@@ -227,7 +237,8 @@ export function OnboardingBoard({ deals, allDeals, wipStatuses, loading, onOpenD
                 {find && <Button variant="ghost" size="icon" className={`${FF.iconButton} hover:text-destructive`} disabled={busy} aria-label={`Delete options for ${name}`} title="Delete fact find, lead or both" data-testid="delete-bin" onClick={() => deletion.ask(find)}><Trash2 className="w-3.5 h-3.5" /></Button>}
               </div>
             </div>
-            {(find || docs.total > 0) && <SplitProgress find={find} documents={docs} className="max-w-md" />}
+            {peopleLine(card)}
+            {(find || (findsKnown && docs.total > 0)) && <SplitProgress find={find} documents={docs} className="max-w-md" />}
             {nextStepLine(find) && <button type="button" title="Open Onboarding" className={`${FF.meta} font-semibold !text-foreground text-left underline underline-offset-2`} data-testid="next-step-line" onClick={() => onOpenFile(deal.id, 'onboarding')}>{nextStepLine(find)}</button>}
             {find && people.map((applicant, i) => <ApplicantLine key={applicant.id} applicant={applicant} purpose={find.doc_purpose} solo={people.length === 1} disabled={busy || isPreviewMode} onChanged={reload}>{i === people.length - 1 && <AddCoApplicant findId={find.id} dense disabled={busy || isPreviewMode} onAdded={reload} />}</ApplicantLine>)}
           </article>; })}
