@@ -55,12 +55,15 @@ function jointSample(now: number): FactFindRow {
       person('sample-a12', RILEY, now, { ...signed(RILEY, now), ...asked, display_order: 1, email: 'riley.sample@example.com', document_requests: [doc('sample-a12', 'passport', 'Passport photo page', 'rejected', 'The photo is blurry and we can’t read the number. Please take it again in good light.'), doc('sample-a12', 'medicare', 'Medicare card', 'approved')] }),
     ] };
 }
-/** The made-up documents requested on the joint sample deal itself: one of Jordan's sent back, one of Riley's to come and one shared. */
+/** The made-up documents requested on the joint sample deal itself: one of Jordan's sent back, one of Riley's to come, one saved against nobody (shown under Jordan, as older Shared ones are), and two lender requests for the MIR tab. */
 export function sampleDealDocuments(leadId: string, now = Date.now()) {
-  if (leadId !== 'sample-lead-ob-11') return { applicants: [], documents: [] };
+  if (leadId !== 'sample-lead-ob-11') return { applicants: [], documents: [], mir: { requests: [], documents: [] } };
   const doc = (id: string, applicant_id: string | null, section: string, name: string, description: string, status: string, reason: string | null = null) => { const held = status !== 'pending';
     return { id: `sample-deal-${id}`, lead_id: leadId, name, description, status, file_path: held ? `sample/${id}.pdf` : null, file_name: held ? `${id}.pdf` : null, file_size: null, uploaded_at: held ? iso(now, 1) : null, rejection_reason: reason, created_at: iso(now, 2), applicant_id, section, requested_at: iso(now, 2), files: held ? [{ id: `sample-deal-${id}-file`, document_request_id: `sample-deal-${id}`, file_path: `sample/${id}.pdf`, file_name: `${id}.pdf`, file_size: null, uploaded_at: iso(now, 1) }] : [] }; };
-  return { applicants: [{ id: 'sample-deal-riley', lead_id: leadId, name: RILEY, employment_type: 'PAYG', display_order: 1, email: 'riley.sample@example.com', phone: null }],
+  const mir = (batch: string, days: number, row: ReturnType<typeof doc>) => ({ ...row, is_mir: true, mir_batch_id: batch, mir_requested_at: iso(now, days), requested_at: iso(now, days) }); const jordan = 'contact-card-primary-applicant';
+  return { mir: { requests: [{ id: 'sample-mir-1', lender: 'Sample Bank', message: 'The lender needs these before they can finish assessing your loan.', requested_at: iso(now, 2), due_date: iso(now, -3) }, { id: 'sample-mir-2', lender: 'Sample Building Society', message: null, requested_at: iso(now, 9) }],
+      documents: [mir('sample-mir-1', 2, doc('mir-payslip', jordan, 'Bank MIR', 'Updated payslip (last 4 weeks)', '', 'uploaded')), mir('sample-mir-1', 2, doc('mir-deposit', jordan, 'Bank MIR', 'Letter explaining the $12,000 deposit in March', '', 'pending')), mir('sample-mir-2', 9, doc('mir-card', 'sample-deal-riley', 'Bank MIR', 'Credit card closure letter', '', 'approved'))] },
+    applicants: [{ id: 'sample-deal-riley', lead_id: leadId, name: RILEY, employment_type: 'PAYG', display_order: 1, email: 'riley.sample@example.com', phone: null }],
     documents: [doc('car-loan-statement', 'contact-card-primary-applicant', 'Additional', 'Car loan statement', 'Your latest statement, showing what you still owe.', 'rejected', 'This one is from 2025. Please send your latest statement.'), doc('gift-letter', 'sample-deal-riley', 'Additional', 'Gift letter', 'A short signed letter from the person giving you the money.', 'pending'), doc('rates-notice', null, 'Other', 'Council rates notice', 'The latest notice for your current home.', 'uploaded')] };
 }
 /** The client test preview's made-up list part-way through: one checked, one waiting for a check and two sent back. */

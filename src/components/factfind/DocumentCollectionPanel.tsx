@@ -10,13 +10,14 @@ import { DeclineDialog, DocumentCard, RemoveDialog, type CardSelect } from '@/co
 import { DocumentsView, OtherTool, type DealDocuments } from '@/components/documents/DocumentsView';
 import type { NewDealDocument } from '@/lib/documentRequestFlow';
 import { sampleDealDocuments } from '@/lib/factFindSamples';
-import { BROKER_STATUS_LABEL, statusFromRequest } from '@/lib/brokerDocuments';
+import { statusFromRequest } from '@/lib/brokerDocuments';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
-import { Upload, CheckCircle2, Trash2, UserPlus, Mail, AlertTriangle } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { Upload, CheckCircle2, Trash2, UserPlus } from 'lucide-react';
 import { z } from 'zod';
 import { RequestMirDialog } from './RequestMirDialog';
+import { MirRequests } from '@/components/documents/MirRequests';
+import { mirBatches, type MirRequestRow } from '@/lib/mirRequests';
 import { logAudit } from '@/lib/leadAudit';
 import { isValidEmail } from '@/lib/email';
 import { DocumentSendDialog, type DocumentSend } from './DocumentSendDialog';
@@ -69,6 +70,8 @@ interface Applicant {
 }
 
 interface DocumentCollectionPanelProps {
+  /** Which of its two tabs is showing: the clients' documents, or the lender's requests (MIR). */
+  view?: 'documents' | 'mir';
   /** Whether its tab is showing. Coming back to it quietly picks up anything the client sent meanwhile. */
   active?: boolean;
   /** Items on each applicant's fact-find checklist (by applicant order), shown above this panel. */
@@ -125,7 +128,7 @@ const applicantSchema = z.object({
   phone: z.string().trim().min(8, 'Mobile is required').max(20, 'Mobile is too long').regex(/^[+\d\s()-]+$/, 'Please enter a valid mobile'),
 });
 
-export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, isPreviewMode, primaryApplicantName, primaryApplicantEmail, primaryApplicantPhone, children, coApplicantContact, onCoApplicantAdded, onCoApplicantRemoved }: DocumentCollectionPanelProps) {
+export function DocumentCollectionPanel({ active = true, view = 'documents', checklistKeys, leadId, isPreviewMode, primaryApplicantName, primaryApplicantEmail, primaryApplicantPhone, children, coApplicantContact, onCoApplicantAdded, onCoApplicantRemoved }: DocumentCollectionPanelProps) {
   const queryClient = useQueryClient();
   const [documents, setDocuments] = useState<DocumentRequest[]>([]);
   /** Fact-find checklist items: shown in the checklist above, kept here only so Download all still includes their files. */
@@ -149,7 +152,7 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
   const [isZipping, setIsZipping] = useState(false);
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [savingDocId, setSavingDocId] = useState<string | null>(null);
-  const [mirOpen, setMirOpen] = useState(false);
+  const [mirOpen, setMirOpen] = useState(false); const [mirRequests, setMirRequests] = useState<MirRequestRow[]>([]);
   const [resendingBatchId, setResendingBatchId] = useState<string | null>(null);
   // The lead broker's unique bankstatements.com.au share link, loaded from
   // profiles.bankstatements_url. Used to auto-fill the description on every
@@ -160,13 +163,15 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
   const primaryEmail = primaryApplicantEmail?.trim() || null;
   const primaryPhone = primaryApplicantPhone?.trim() || null;
   const isPrimaryFallback = (id: string | null) => id === PRIMARY_APPLICANT_FALLBACK_ID;
+  /** Whose document it is. One saved against nobody is the main applicant's. */
+  const ownerOf = (doc: { applicant_id: string | null }) => applicants.find(a => a.id === doc.applicant_id) ?? applicants.find(a => a.display_order === 0);
 
   useEffect(() => {
     setIsLoading(true);
     setApplicants([
       { id: PRIMARY_APPLICANT_FALLBACK_ID, lead_id: leadId, name: primaryName, employment_type: 'PAYG', display_order: 0, email: primaryEmail, phone: primaryPhone },
     ]);
-    setDocuments([]);
+    setDocuments([]); setMirRequests([]);
     setRemovedDocuments([]);
     fetchAll();
   }, [leadId, primaryName, primaryEmail, primaryPhone]);
@@ -231,15 +236,17 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
       ]);
       const made = sampleDealDocuments(leadId);
       if (made.applicants.length) setApplicants(current => [...current, ...made.applicants]);
-      setDocuments(made.documents);
+      setDocuments([...made.documents, ...made.mir.documents]); setMirRequests(made.mir.requests);
       setIsLoading(false);
       return;
     }
-    const [{ data: apps }, { data: docs }, { data: leadRow }] = await Promise.all([
+    const [{ data: apps }, { data: docs }, { data: leadRow }, { data: mirRows }] = await Promise.all([
       supabase.from('lead_applicants').select('*').eq('lead_id', leadId).order('display_order'),
       supabase.from('document_requests').select('*').eq('lead_id', leadId).order('created_at').order('id'),
       supabase.from('leads').select('broker_id').eq('id', leadId).maybeSingle(),
+      supabase.from('mir_requests').select('id, lender, message, requested_at').eq('lead_id', leadId).order('requested_at', { ascending: false }).order('id').limit(1000),
     ]);
+    if (mirRows) setMirRequests(mirRows);
     const brokerId = (leadRow as any)?.broker_id;
     if (brokerId) {
       const { data: brokerProfile } = await supabase
@@ -446,7 +453,7 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
       const { data, error } = await supabase.from('document_requests').update({ removed_at: removedAt, removed_by: auth?.user?.id ?? null }).eq('id', doc.id).is('removed_at', null).select('id');
       if (error) { toast.error('Could not remove this request. Please try again.'); return; }
       if (data?.length) {
-        const applicant = applicants.find(a => a.id === doc.applicant_id); const kept = filesOf(doc).length;
+        const applicant = ownerOf(doc); const kept = filesOf(doc).length;
         await logAudit(leadId, `📄 Document request removed: "${doc.name}"${applicant ? ` (${applicant.name})` : ''}${kept ? ` — ${kept} uploaded file${kept === 1 ? '' : 's'} kept on record` : ''}. Nothing was sent to the client.`, { isPreview: isPreviewMode });
       }
       setRemoving(null);
@@ -497,7 +504,7 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
       status: 'uploaded', uploaded_at: new Date().toISOString(),
     }).eq('id', docId);
     const doc = documents.find(d => d.id === docId);
-    const applicant = doc ? applicants.find(a => a.id === doc.applicant_id) : null;
+    const applicant = doc ? ownerOf(doc) : null;
     await logAudit(leadId, `📄 Uploaded ${uploadedCount} file(s) for "${doc?.name || 'document'}"${applicant ? ` — ${applicant.name}` : ''}`, { isPreview: isPreviewMode });
     toast.success(uploadedCount === 1 ? 'Uploaded' : `${uploadedCount} files uploaded`);
     refreshAll();
@@ -520,7 +527,7 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
       if (error) { toast.error('Could not save this. Please try again.'); return; }
       const doc = documents.find(d => d.id === docId);
       if (doc && reviewed) {
-        const applicant = applicants.find(a => a.id === doc.applicant_id);
+        const applicant = ownerOf(doc);
         await logAudit(leadId, `📄 ${status === 'approved' ? 'Approved' : 'Rejected — needs re-upload:'} "${doc.name}"${applicant ? ` (${applicant.name})` : ''}${reason ? `\nReason: ${reason}` : ''}`, { isPreview: isPreviewMode });
       }
       if (reviewed) toast.success(status === 'approved' ? 'Approved.' : 'Rejected. No email was sent.');
@@ -659,21 +666,23 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
   // A deal document that asks for something already on the fact-find checklist above: the checklist item is the one
   // shown. Only documents nobody has acted on are hidden, so files, sent requests and reminders always stay in view.
   const checklistItemFor = (d: DocumentRequest) => requestChecklistItem(d, id => applicants.find(a => a.id === id)?.display_order, checklistKeys);
-  const duplicateDocs = documents.filter(d => requestUntouched(d) && !!checklistItemFor(d));
+  // Lender requests live on their own MIR tab: never in the client documents, their counts or what can be re-requested.
+  const clientDocs = documents.filter(d => !d.is_mir);
+  const duplicateDocs = clientDocs.filter(d => requestUntouched(d) && !!checklistItemFor(d));
   const hiddenIds = new Set(showDuplicates ? [] : duplicateDocs.map(d => d.id));
-  const listedDocs = documents.filter(d => !hiddenIds.has(d.id));
+  const listedDocs = clientDocs.filter(d => !hiddenIds.has(d.id));
 
   // A document the client is asked for through the fact-find checklist is counted there, not twice.
   const counted = (d: DocumentRequest) => !askedThroughChecklist(d, !!checklistItemFor(d));
   // Duplicates of a fact-find checklist item are never sent, shown or not: the client is asked for those through the checklist.
-  const toSend = requestsToSend(documents, d => !!checklistItemFor(d));
+  const toSend = requestsToSend(clientDocs, d => !!checklistItemFor(d));
 
   /** The request waiting for its last check, if any. Nothing is saved or sent while it is only open. */
   const [sending, setSending] = useState<(DocumentSend & { batchId?: string; lender?: string | null }) | null>(null);
   /** Splits documents between the applicants they are for: each gets their own email, address and link. */
   const copiesFor = (docs: DocumentRequest[], payload: (docs: DocumentRequest[]) => Record<string, unknown>): DocumentCopy[] => {
     const people = new Map<string, DocumentRequest[]>();
-    for (const doc of docs) { const applicant = applicants.find(a => a.id === doc.applicant_id) ?? applicants.find(a => a.display_order === 0); const id = applicant?.id ?? PRIMARY_APPLICANT_FALLBACK_ID; people.set(id, [...(people.get(id) ?? []), doc]); }
+    for (const doc of docs) { const applicant = ownerOf(doc); const id = applicant?.id ?? PRIMARY_APPLICANT_FALLBACK_ID; people.set(id, [...(people.get(id) ?? []), doc]); }
     return [...people].map(([id, own]) => {
       const applicant = applicants.find(a => a.id === id); const primary = !applicant || applicant.display_order === 0;
       return { id, name: applicant?.name || primaryName, email: isValidEmail(applicant?.email) ? applicant!.email!.trim() : primary && isValidEmail(primaryEmail) ? primaryEmail : null, count: own.length, docIds: own.map(d => d.id), payload: { lead_id: leadId, app_url: 'https://connect.margin.com.au', applicant_id: isPrimaryFallback(id) ? null : id, ...payload(own) } };
@@ -686,7 +695,7 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
     return { mode: 'documents', document_names: waiting.map(d => d.name), document_groups: sections.map(section => ({ section, names: waiting.filter(d => (d.section || 'Other') === section).map(d => d.name) })), rejected_documents: docs.filter(d => d.status === 'rejected').map(d => ({ name: d.name, reason: d.rejection_reason || '', section: d.section || 'Other' })) };
   });
   const openMirResend = async (batchId: string, docs: DocumentRequest[]) => {
-    if (isPreviewMode) { toast.success('Resent MIR (preview)'); return; }
+    if (isPreviewMode) { toast.success('Sample mode — no email was sent'); return; }
     setResendingBatchId(batchId);
     try {
       const { data: batch, error } = await (supabase as any).from('mir_requests').select('*').eq('id', batchId).maybeSingle();
@@ -717,19 +726,18 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
   const sampleStatuses = isPreviewMode ? JSON.stringify(listedDocs.filter(counted).map(requestedStatus)) : '';
   useEffect(() => { if (sampleStatuses) queryClient.setQueryData([DEAL_DOC_STATUSES, leadId], JSON.parse(sampleStatuses)); }, [sampleStatuses, leadId, queryClient]);
 
-  const documentCard = (doc: DocumentRequest, options?: { select?: CardSelect; group?: string }) => {
+  const documentCard = (doc: DocumentRequest, options?: { select?: CardSelect; group?: string; who?: string }) => {
         const files = filesOf(doc); const status = statusFromRequest(doc);
         // Marked complete by the client through a link: something has arrived, but no file is held here.
         const marked = !files.length && !!doc.file_name && doc.status !== 'pending';
         const provided = files.length > 0 || marked;
         const quiet = 'h-10 sm:h-9 gap-2';
-        return <DocumentCard key={doc.id} testId={`deal-doc-${doc.id}`} name={doc.name} group={options?.group} select={options?.select} description={doc.description}
+        return <DocumentCard key={doc.id} testId={`deal-doc-${doc.id}`} name={doc.name} group={options?.group} who={options?.who} select={options?.select} description={doc.description}
           status={status} unsent={!doc.requested_at} requestedAt={doc.mir_requested_at || doc.requested_at} uploadedAt={provided ? doc.uploaded_at : null} files={files} reason={doc.rejection_reason} sample={isPreviewMode}
           busy={busyDoc === doc.id} disabled={!!busyDoc}
           badges={<>
             {isBankStatementRequest(doc) && <BankStatementsChip />}
-            {doc.is_mir && <Badge variant="outline" className="text-[11px] gap-1 bg-warning/10 border-warning/40"><AlertTriangle className="w-3 h-3" /> MIR</Badge>}
-            {checklistItemFor(doc) && <Badge variant="outline" data-testid="also-on-checklist" className="text-[11px] text-muted-foreground">{doc.requested_at && askedThroughChecklist(doc, true) ? 'Asked for through their fact find link — not chased here' : 'Also on their fact find list'}</Badge>}
+            {!doc.is_mir && checklistItemFor(doc) && <Badge variant="outline" data-testid="also-on-checklist" className="text-[11px] text-muted-foreground">{doc.requested_at && askedThroughChecklist(doc, true) ? 'Asked for through their fact find link — not chased here' : 'Also on their fact find list'}</Badge>}
           </>}
           note={marked ? <p className="text-xs text-muted-foreground">{doc.file_name} — no file is held in Connect.</p> : undefined}
           onDeleteFile={doc.files?.length ? file => void deleteUploadedFile(doc.id, file as DocumentRequestFile) : undefined}
@@ -755,73 +763,6 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
   };
   const removable = applicants.filter(a => a.display_order !== 0);
   const tools = <>
-    <OtherTool title="Lender requests (MIR)" about="When the bank asks for more after you have lodged. This sends its own email.">
-      <Button variant="outline" size="sm" className="h-11 sm:h-9 gap-1.5" onClick={() => setMirOpen(true)}><AlertTriangle className="w-4 h-4" />Request MIR</Button>
-      {(() => {
-        const mirDocs = documents.filter(d => d.is_mir && d.mir_batch_id);
-        if (mirDocs.length === 0) return null;
-        const batches = new Map<string, DocumentRequest[]>();
-        mirDocs.forEach(d => {
-          const id = d.mir_batch_id!;
-          batches.set(id, [...(batches.get(id) || []), d]);
-        });
-        const ordered = Array.from(batches.entries()).sort((a, b) => {
-          const ta = a[1][0].mir_requested_at || a[1][0].requested_at || '';
-          const tb = b[1][0].mir_requested_at || b[1][0].requested_at || '';
-          return tb.localeCompare(ta);
-        });
-        return (
-          <div className="rounded-xl border border-warning/40 bg-warning/5 overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-2.5 border-b border-warning/40">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-warning" />
-                <h4 className="text-sm font-semibold text-foreground">MIR Requests</h4>
-                <span className="text-xs text-muted-foreground">{mirDocs.length} document{mirDocs.length === 1 ? '' : 's'} across {ordered.length} request{ordered.length === 1 ? '' : 's'}</span>
-              </div>
-            </div>
-            <div className="divide-y divide-warning/30">
-              {ordered.map(([batchId, docs]) => {
-                const ts = docs[0].mir_requested_at || docs[0].requested_at;
-                const collected = docs.filter(d => d.status === 'uploaded' || d.status === 'approved').length;
-                return (
-                  <div key={batchId} className="px-4 py-3">
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <p className="text-xs font-medium text-foreground">
-                        Sent {ts ? new Date(ts).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}
-                      </p>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] text-muted-foreground">{collected} of {docs.length} uploaded, {docs.filter(d => d.status === 'approved').length} checked</span>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-6 text-[11px] gap-1 text-foreground hover:bg-warning/15 px-2"
-                          onClick={() => void openMirResend(batchId, docs)}
-                          disabled={resendingBatchId === batchId}
-                        >
-                          <Mail className="w-3 h-3" /> {resendingBatchId === batchId ? 'Sending…' : 'Resend'}
-                        </Button>
-                      </div>
-                    </div>
-                    <ul className="space-y-0.5">
-                      {docs.map(d => {
-                        
-                        return (
-                          <li key={d.id} className="flex items-center gap-2 text-xs text-foreground/80">
-                            <span className={cn("inline-flex items-center justify-center w-1.5 h-1.5 rounded-full", d.status === 'approved' ? 'bg-success' : d.status === 'uploaded' ? 'bg-warning' : 'bg-muted-foreground')} />
-                            <span className="flex-1 truncate">{d.name}</span>
-                            <span className="text-[10px] text-muted-foreground">{BROKER_STATUS_LABEL[statusFromRequest(d)]}</span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })()}
-    </OtherTool>
     <OtherTool title="People on this deal" about="Add someone here, then use Request documents to choose what they need to send.">
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" className="h-11 sm:h-9 gap-1.5" onClick={() => setShowAddApplicant(!showAddApplicant)}><UserPlus className="w-4 h-4" />{applicants.length === 1 ? 'Add second applicant' : 'Add applicant'}</Button>
@@ -857,9 +798,10 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
       )}
     </OtherTool>
   </>;
+  const removedRow = (d: DocumentRequest) => ({ id: d.id, name: d.name, removedAt: d.removed_at, files: filesOf(d) });
   const deal: DealDocuments = {
     loading: isLoading, applicants, docs: listedDocs, card: (id, options) => { const doc = documents.find(d => d.id === id); return doc ? documentCard(doc, options) : null; },
-    statuses: docs => docs.filter(d => counted(d as DocumentRequest)).map(requestedStatus), removed: removedDocuments.map(d => ({ id: d.id, name: d.name, applicant_id: d.applicant_id, removedAt: d.removed_at, files: filesOf(d) })),
+    statuses: docs => docs.filter(d => counted(d as DocumentRequest)).map(requestedStatus), removed: removedDocuments.filter(d => !d.is_mir).map(d => ({ ...removedRow(d), applicant_id: d.applicant_id })),
     needed: toSend.all, copies: (ids, unsaved = []) => requestCopies([...toSend.all, ...unsaved.map(row => ({ ...row, status: 'pending', rejection_reason: null }) as DocumentRequest)].filter(d => ids.includes(d.id))), create: createDocuments, afterSend,
     templates, bankUrl: brokerBankUrl, download: { count: uploadedFileCount, busy: isZipping, run: () => void downloadAllAsZip() }, tools,
     duplicates: duplicateDocs.length > 0 ? <p className="text-sm text-muted-foreground" data-testid="checklist-duplicates">
@@ -868,10 +810,12 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
   };
 
   return <>
-    {children ? children(deal) : <DocumentsView find={null} sample={isPreviewMode} overall={null} deal={deal} />}
-      <RequestMirDialog open={mirOpen} onOpenChange={setMirOpen} leadId={leadId} applicants={applicants} isPreviewMode={isPreviewMode} onSent={() => refreshAll()} />
+    <div hidden={view === 'mir'}>{children ? children(deal) : <DocumentsView find={null} sample={isPreviewMode} overall={null} deal={deal} />}</div>
+    <div hidden={view !== 'mir'}><MirRequests loading={isLoading} sample={isPreviewMode} batches={mirBatches(documents.filter(d => d.is_mir), mirRequests)} removed={removedDocuments.filter(d => d.is_mir).map(d => ({ ...removedRow(d), who: ownerOf(d)?.name }))}
+      card={doc => documentCard(doc, { who: ownerOf(doc)?.name })} onRequest={() => setMirOpen(true)} onResend={(id, docs) => void openMirResend(id, docs)} resending={resendingBatchId} /></div>
+      <RequestMirDialog open={mirOpen} onOpenChange={setMirOpen} leadId={leadId} applicants={applicants} isPreviewMode={isPreviewMode} onSent={() => { if (!isPreviewMode) void refreshAll(); }} />
       <DocumentSendDialog send={sending} sample={isPreviewMode} onClose={() => setSending(null)} onResult={afterSend} />
       <DeclineDialog name={declining?.name ?? null} onCancel={() => setDeclining(null)} onConfirm={reason => { const doc = declining; setDeclining(null); if (doc) void updateStatus(doc.id, 'rejected', reason); }} />
-      <RemoveDialog target={removing ? { name: removing.name, who: applicants.find(a => a.id === removing.applicant_id)?.name, files: filesOf(removing).length } : null} busy={!!busyDoc} onCancel={() => setRemoving(null)} onConfirm={() => { if (removing) void removeDocumentRequest(removing); }} />
+      <RemoveDialog target={removing ? { name: removing.name, who: ownerOf(removing)?.name, files: filesOf(removing).length } : null} busy={!!busyDoc} onCancel={() => setRemoving(null)} onConfirm={() => { if (removing) void removeDocumentRequest(removing); }} />
   </>;
 }

@@ -6,7 +6,7 @@ import { documentRequestBody, DOCUMENT_REQUEST_SUBJECT } from '../../supabase/fu
 import { applicantDocuments, type FactFindApplicantRow, type FactFindRow } from './factFindBroker';
 import { portalSection, requestedOn, statusFromRequest, statusFromState, type BrokerStatus } from './brokerDocuments';
 import { applyRequest, cleanCustomName, cleanCustomNote, fullPreset, newCustomKey, normalise, startingSelection, type Selection, type Selections } from './factFindRequest';
-import { SHARED, requestGroups, type DocumentPerson, type NeededDocument, type RequestGroup } from './documentPeople';
+import { requestGroups, type DocumentPerson, type NeededDocument, type RequestGroup } from './documentPeople';
 
 export const REQUEST_GROUPS = ['ID', 'Income', 'Bank statements', 'Property', 'Other'] as const;
 export type RequestGroupName = typeof REQUEST_GROUPS[number];
@@ -39,7 +39,7 @@ const overall = (statuses: BrokerStatus[]): BrokerStatus | null => (['reupload',
 /** Already on the person's saved list, so a new request adds to it and never replaces it. */
 export const savedSelection = (applicant: FactFindApplicantRow, purpose?: string | null): Selection => hasRequest(applicant.doc_request) || (applicant.signed_at && applicant.doc_mode !== 'manual') ? startingSelection(applicant, purpose) : { items: [], custom: [] };
 
-/** Every document that can be asked of one person (or Shared), with the ones already asked for marked rather than offered again. */
+/** Every document that can be asked of one person, with the ones already asked for marked rather than offered again. */
 export function requestChoices(find: FactFindRow | null, applicant: FactFindApplicantRow | undefined, docs: DealDoc[], years: Record<string, string> = {}): Choice[] {
   const saved = applicant?.doc_request?.years ?? {}; const shownYears = { ...saved, ...years }; const suggested = new Set(applicant ? fullPreset(applicant, find?.doc_purpose) : []);
   const lines = applicant && find ? applicantDocuments(applicant, find.doc_purpose)?.lines ?? [] : []; const choices: Choice[] = []; const entries = (applicant?.doc_updates ?? {}) as Record<string, { at: string; sent_at?: string | null }>;
@@ -95,7 +95,7 @@ export function applyChecklist(items: ChecklistItem[], pick: Pick, choices: Choi
 }
 
 /** A new document for the deal's own list. Its id is made here, so the reviewed email and the saved row are the same document. */
-export type NewDealDocument = { id: string; /** The person's id on the deal's list; null is shared. */ applicant_id: string | null; name: string; description: string | null; section: string };
+export type NewDealDocument = { id: string; /** The person's id on the deal's list. */ applicant_id: string | null; name: string; description: string | null; section: string };
 export type RequestDraft = { picks: Picks; /** The fact find as it would read once saved. */ after: FactFindRow | null; rows: NewDealDocument[]; groups: RequestGroup[] };
 /** The saved list plus the ticks, for the applicants who keep their documents on the fact find. */
 export function draftSelections(find: FactFindRow, people: DocumentPerson[], picks: Picks, docs: (owner: string) => DealDoc[], only?: string[]): Selections {
@@ -109,14 +109,14 @@ export function draftSelections(find: FactFindRow, people: DocumentPerson[], pic
   }));
 }
 /**
- * Exactly what a review shows, saves and emails. Someone on the fact find is asked through their own link; anyone else, and
- * Shared, through the deal's upload page. Both end up in the same one email per person.
+ * Exactly what a review shows, saves and emails. Someone on the fact find is asked through their own link; anyone else
+ * through the deal's upload page. One email per person either way.
  */
 export function draftRequest({ find, people, picks, docs, bankUrl, newId = () => crypto.randomUUID() }: { find: FactFindRow | null; people: DocumentPerson[]; picks: Picks; docs: (owner: string) => DealDoc[]; bankUrl?: string; newId?: () => string }): RequestDraft {
   const selections = find ? draftSelections(find, people, picks, docs) : {}; const after = find && Object.keys(selections).length ? applyRequest(find, selections, 'You').find : find;
   const needed: NeededDocument[] = []; const held: NeededDocument[] = []; const fresh: (Omit<NewDealDocument, 'id'> & { owner: string; note: string })[] = [];
   const make = (owner: string, source: NeededDocument['source'], id: string, name: string, reason: string, covers: string[] = []): NeededDocument => ({ key: `new:${owner}:${id}`, owner, source, id, covers, name, status: 'not_sent', reason, asked: false, requestable: true });
-  for (const owner of [...people.map(person => person.key), SHARED]) {
+  for (const owner of people.map(person => person.key)) {
     const pick = picks[owner]; if (!pick) continue; const person = people.find(one => one.key === owner); const applicant = find ? person?.applicant : undefined;
     const ticked = pickedChoices(requestChoices(find, applicant, docs(owner), pick.years), pick);
     for (const choice of ticked) if (choice.dealId) held.push(make(owner, 'deal', choice.dealId, choice.name, choice.hint));
@@ -126,14 +126,14 @@ export function draftRequest({ find, people, picks, docs, bankUrl, newId = () =>
       const saved = after!.fact_find_applicants.find(row => row.id === applicant.id)!;
       for (const line of documentUpdates(saved, find!.doc_purpose).lines) if (line.entry && keys.has(line.entry)) needed.push(make(owner, 'fact_find', line.key, line.name, notes.get(line.entry) ?? '', [line.entry]));
     } else {
-      const to = owner === SHARED ? null : person?.dealId ?? null;
+      const to = person?.dealId ?? null;
       for (const choice of open) fresh.push({ owner, applicant_id: to, name: choice.name, description: choice.bank && bankUrl ? `Use ${bankUrl}` : choice.hint || null, section: choice.section, note: '' });
       for (const extra of pick.extras) fresh.push({ owner, applicant_id: to, name: extra.name, description: extra.note || (extra.section === 'Bank Statements' && bankUrl ? `Use ${bankUrl}` : null), section: extra.section, note: extra.note });
     }
   }
   // In the order the send function reads them: what is already on the list, then the new ones, which share one saved time and so go by id.
   const ids = fresh.map(() => newId()).sort(); const rows = fresh.map(({ owner: _owner, note: _note, ...row }, i) => ({ id: ids[i], ...row }));
-  const order = new Map([...new Set([...people.map(person => person.key), SHARED])].flatMap(docs).map((doc, i) => [doc.id, i])); held.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+  const order = new Map(people.map(person => person.key).flatMap(docs).map((doc, i) => [doc.id, i])); held.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
   const groups = requestGroups(people, [...needed, ...held, ...fresh.map((row, i) => make(row.owner, 'deal', ids[i], row.name, row.note))]);
   return { picks, after, rows, groups };
 }

@@ -1272,7 +1272,7 @@ export function LeadDetailSheet({
     if (!error && data) onLeadChange(data as unknown as Lead);
   };
   // The document list reloads when the client's name or contact details change, so it is given them only while showing.
-  if (activeTab === 'documents' || !docContact.current || docContact.current.id !== lead.id) docContact.current = { id: lead.id, name: `${lead.first_name ?? ''} ${lead.last_name ?? ''}`.trim() || 'Primary Applicant', email: lead.email, phone: lead.phone, co: coApplicantContact };
+  if (activeTab === 'documents' || activeTab === 'mir' || !docContact.current || docContact.current.id !== lead.id) docContact.current = { id: lead.id, name: `${lead.first_name ?? ''} ${lead.last_name ?? ''}`.trim() || 'Primary Applicant', email: lead.email, phone: lead.phone, co: coApplicantContact };
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -2470,16 +2470,17 @@ export function LeadDetailSheet({
           </div>
           )}
 
-          {/* Documents: one tab for both sources. Kept in place once opened, so a half-made request survives a tab change. */}
-          {isOpenTab('documents') && (
-          <div hidden={activeTab !== 'documents'}>
+          {/* Documents and MIR: two tabs over one panel, which owns both lists. Kept in place once opened, so a half-made request survives a tab change. */}
+          {(isOpenTab('documents') || isOpenTab('mir')) && (
+          <div hidden={activeTab !== 'documents' && activeTab !== 'mir'}>
           <div className="ff-paper !bg-transparent space-y-4 [--docs-top:2.75rem]" data-testid="deal-documents-tab" key={lead.id}>
-            <h2 className="sr-only">Documents</h2>
+            <h2 className="sr-only">{activeTab === 'mir' ? 'MIR' : 'Documents'}</h2>
               <DocumentCollectionPanel
                 checklistKeys={checklistKeys}
                 leadId={lead.id}
                 isPreviewMode={isPreviewMode}
-                active={activeTab === 'documents'}
+                active={activeTab === 'documents' || activeTab === 'mir'}
+                view={activeTab === 'mir' ? 'mir' : 'documents'}
                 primaryApplicantName={docContact.current.name}
                 primaryApplicantEmail={docContact.current.email}
                 primaryApplicantPhone={docContact.current.phone}

@@ -41,11 +41,11 @@ export const documentsLabel = (docs: DocumentsMeasure) => docs.total ? `${docs.c
 export const DOCUMENTS_MEANING = 'The share of requested documents uploaded. Green is Checked OK, amber is uploaded and awaiting a check. Documents are complete only when every one is Checked OK. Needing re-upload does not count as uploaded; waived and removed documents are left out.';
 /** Browser event: a document requested on a deal changed, so every measure of it is read again. */
 export const DEAL_DOCUMENTS_CHANGED = 'deal-documents-changed';
-/** Reads one deal's own requested documents and says where each stands, leaving out any asked for through the fact-find checklist. */
+/** Reads one deal's own requested documents and says where each stands, leaving out any asked for through the fact-find checklist and lender requests, which have their own MIR tab. */
 export async function loadRequestedDealDocs(leadId: string): Promise<BrokerStatus[]> {
   const { data, error } = await supabase.from('document_requests').select('lead_id,name,status,requested_at,applicant_id,is_mir,file_name,fact_find_item,fact_find_applicant_id').eq('lead_id', leadId).not('requested_at', 'is', null).is('removed_at', null).order('id').limit(1000);
   if (error) throw error;
-  const own = (data ?? []).filter(doc => !doc.fact_find_applicant_id && !doc.fact_find_item);
+  const own = (data ?? []).filter(doc => !doc.is_mir && !doc.fact_find_applicant_id && !doc.fact_find_item);
   if (!own.length) return [];
   const duplicate = await loadChecklistDuplicates(supabase, [leadId]);
   return own.filter(doc => !duplicate(doc)).map(requestedStatus);

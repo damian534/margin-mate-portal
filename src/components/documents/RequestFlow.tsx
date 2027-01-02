@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { BrokerStatus } from '@/lib/brokerDocuments';
 import { NO_PICK, REQUEST_GROUPS, addExtra, applyChecklist, checklistLabel, pickCount, requestChoices, type ChecklistItem, type Choice, type Pick, type Picks } from '@/lib/documentRequestFlow';
-import { SHARED, type DocumentPerson } from '@/lib/documentPeople';
+import type { DocumentPerson } from '@/lib/documentPeople';
 import type { FactFindRow } from '@/lib/factFindBroker';
 import { CUSTOM_NAME_MAX, CUSTOM_NOTE_MAX, YEAR_MAX } from '../../../supabase/functions/_shared/factFindDocuments';
 
@@ -20,16 +20,15 @@ export type FlowDoc = Parameters<typeof requestChoices>[2][number];
  * “Request documents”, step one: pick a person, tick what is needed, or add something else. It changes nothing outside this
  * window; Review opens the one review every document request ends in, and only that can save or send.
  */
-export function RequestFlow({ open, person, find, people, docs, shared, templates, picks, onPicks, onPerson, onReview, onClose }: {
-  open: boolean; /** Whose list is showing. */ person: string; find: FactFindRow | null; people: DocumentPerson[]; docs: (owner: string) => FlowDoc[]; /** Whether documents can be asked of nobody in particular. */ shared: boolean; templates: { id: string; name: string; items: ChecklistItem[] }[];
+export function RequestFlow({ open, person, find, people, docs, templates, picks, onPicks, onPerson, onReview, onClose }: {
+  open: boolean; /** Whose list is showing. */ person: string; find: FactFindRow | null; people: DocumentPerson[]; docs: (owner: string) => FlowDoc[]; templates: { id: string; name: string; items: ChecklistItem[] }[];
   picks: Picks; onPicks: (picks: Picks) => void; onPerson: (key: string) => void; onReview: () => void; onClose: () => void;
 }) {
   const [name, setName] = useState(''); const [note, setNote] = useState(''); const [problem, setProblem] = useState(''); const [done, setDone] = useState(''); const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => { setName(''); setNote(''); setProblem(''); setDone(''); }, [open, person]);
   const applicantOf = (key: string) => find ? people.find(one => one.key === key)?.applicant : undefined; const choicesOf = (key: string) => requestChoices(find, applicantOf(key), docs(key), picks[key]?.years);
-  const tabs = [...people.map(one => ({ key: one.key, label: one.name })), ...(shared ? [{ key: SHARED, label: 'Shared' }] : [])].map(tab => ({ ...tab, count: pickCount(choicesOf(tab.key), picks[tab.key]) }));
+  const tabs = people.map(one => ({ key: one.key, label: one.name, count: pickCount(choicesOf(one.key), picks[one.key]) }));
   const pick = picks[person] ?? NO_PICK; const choices = choicesOf(person); const total = tabs.reduce((sum, tab) => sum + tab.count, 0); const who = tabs.find(tab => tab.key === person)?.label ?? '';
-  const main = people.find(one => one.primary) ?? people[0];
   const set = (next: Pick) => onPicks({ ...picks, [person]: next });
   const tick = (key: string, on: boolean) => { setDone(''); set({ ...pick, items: on ? [...pick.items, key] : pick.items.filter(item => item !== key) }); };
   const add = () => { const result = addExtra(pick, choices, applicantOf(person), { name, note }); if (!result.pick) { setProblem(result.problem!); nameInput.current?.focus(); return; } set(result.pick); setDone(`“${name.trim()}” added.`); setName(''); setNote(''); setProblem(''); nameInput.current?.focus(); };
@@ -43,7 +42,6 @@ export function RequestFlow({ open, person, find, people, docs, shared, template
       <DialogHeader className="text-left"><DialogTitle className="text-xl">Request documents</DialogTitle><DialogDescription className="text-sm">Choose what you need from each person. They’ll get one email with their upload link.</DialogDescription></DialogHeader>
       <div role="group" aria-label="Who is it for?" className="flex flex-wrap gap-1.5">{tabs.map(tab => <button key={tab.key} type="button" aria-pressed={tab.key === person} data-testid="flow-person" onClick={() => onPerson(tab.key)}
         className={`flex min-h-10 items-center gap-2 rounded-lg border px-3 text-[13px] font-semibold transition-colors sm:min-h-9 ${tab.key === person ? 'border-foreground bg-foreground text-background' : 'border-border bg-card hover:bg-muted'}`}>{tab.label}{tab.count > 0 && <span className={`rounded-full px-1.5 text-[11px] leading-[18px] tabular-nums ${tab.key === person ? 'bg-background text-foreground' : 'bg-foreground text-background'}`}>{tab.count}</span>}</button>)}</div>
-      {person === SHARED && main && <p className="text-xs text-muted-foreground">For the whole deal, not one person. {main.name} gets the email.</p>}
     </div>
     <div key={person} className="docs-calm docs-in min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:px-6">
       {templates.length > 0 && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Start from a checklist"><span className="text-[13px] text-muted-foreground">Start from a checklist</span>{templates.map(template => <Button key={template.id} type="button" variant="outline" size="sm" className="h-10 px-3 text-[13px] sm:h-8" data-testid="flow-checklist" onClick={() => useChecklist(template)}>{checklistLabel(template.name)}</Button>)}</div>}

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { sampleDealDocuments, sampleFactFinds } from './factFindSamples';
-import { SHARED, checkedProgress, documentOwner, documentPeople, neededDocuments, neededGroups, requestGroups, startsTicked, type NeededDocument } from './documentPeople';
+import { checkedProgress, documentOwner, documentPeople, neededDocuments, neededGroups, requestGroups, startsTicked, wasShared, type NeededDocument } from './documentPeople';
 import { sectionOf } from './brokerDocuments';
+import { applicantStatuses, requestedStatus } from './dealProgress';
 
 const find = () => sampleFactFinds().find(row => row.id === 'sample-11')!;
 const deal = sampleDealDocuments('sample-lead-ob-11'); const main = { id: 'contact-card-primary-applicant', name: 'Jordan Joint (Sample)', display_order: 0 };
@@ -12,8 +13,12 @@ describe('whose document is whose', () => {
     expect(people().map(person => person.name)).toEqual(['Jordan Joint (Sample)', 'Riley Joint (Sample)']); expect(people().every(person => person.applicant && person.dealId)).toBe(true);
     expect(documentPeople(find().fact_find_applicants, [main, { id: 'x', name: 'Someone Else', display_order: 1 }]).map(person => person.name)).toEqual(['Jordan Joint (Sample)', 'Riley Joint (Sample)', 'Someone Else']);
   });
-  it('shared is only a document saved against nobody, whatever it is called', () => {
-    expect(documentOwner(people(), null)).toBe(SHARED); expect(documentOwner(people(), 'sample-deal-riley')).toBe('sample-a12'); expect(documentOwner(people(), main.id)).toBe('sample-a11');
+  it('a document saved as Shared belongs to the main applicant, once, and History says it moved', () => {
+    expect(documentOwner(people(), null)).toBe('sample-a11'); expect(wasShared(people(), deal.documents).map(row => row.text)).toEqual(['Council rates notice — was shared, now under Jordan Joint (Sample). Nothing else about it changed.']);
+    const jordan = deal.documents.filter(doc => documentOwner(people(), doc.applicant_id) === 'sample-a11'); const riley = deal.documents.filter(doc => documentOwner(people(), doc.applicant_id) === 'sample-a12'); expect(jordan.length + riley.length).toBe(deal.documents.length);
+    const count = (at: number, docs: typeof deal.documents) => checkedProgress([...applicantStatuses(find().fact_find_applicants[at], 'buying'), ...docs.map(requestedStatus)]);
+    expect(count(0, jordan)).toMatchObject({ label: '2 of 7 approved', toCheck: 2 }); expect(count(0, jordan).total + count(1, riley).total).toBe(13);
+    expect(documentOwner(people(), 'sample-deal-riley')).toBe('sample-a12'); expect(documentOwner(people(), main.id)).toBe('sample-a11');
   });
   it('a document awaiting a check is never counted as checked', () => { expect(checkedProgress(['checked', 'awaiting_check', 'reupload', 'waived'])).toMatchObject({ label: '1 of 3 approved', done: false }); });
 });
@@ -39,7 +44,7 @@ describe('what is still needed, and who it is asked of', () => {
   it('a rejected document that is sent again and approved leaves the list', () => {
     const jordan = find(); jordan.fact_find_applicants[0].document_requests!.find(row => row.fact_find_item === 'payslip_recent')!.status = 'uploaded'; expect(needed(undefined, jordan).some(doc => doc.name === 'Most recent payslip' && doc.owner === 'sample-a11')).toBe(false); expect(sectionOf('awaiting_check')).toBe('awaiting_check'); expect(sectionOf('not_uploaded')).toBe('still_to_upload'); expect(sectionOf('checked')).toBe('approved'); expect(sectionOf('reupload')).toBe('rejected');
   });
-  it('makes one group, and so one email, per person; a shared document goes to the main applicant', () => {
-    const shared = needed([{ ...deal.documents[2], status: 'rejected' }]); const groups = requestGroups(people(), shared.filter(startsTicked)); expect(groups.map(group => [group.person.key, group.documents.map(doc => doc.name)])).toEqual([['sample-a11', ['Most recent payslip', 'Council rates notice']], ['sample-a12', ['Passport photo page']]]);
+  it('makes one group, and so one email, per person, a document that was shared included', () => {
+    const rows = needed([{ ...deal.documents[2], status: 'rejected' }]); const groups = requestGroups(people(), rows.filter(startsTicked)); expect(groups.map(group => [group.person.key, group.documents.map(doc => doc.name)])).toEqual([['sample-a11', ['Most recent payslip', 'Council rates notice']], ['sample-a12', ['Passport photo page']]]);
   });
 });

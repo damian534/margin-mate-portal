@@ -2,6 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { bankStatementsHref } from "../_shared/factFindDocuments.ts";
 import { loadChecklistDuplicates } from "../_shared/dealChecklist.ts";
+import { documentsOnLink } from "../_shared/documentRecipients.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -77,17 +78,20 @@ serve(async (req) => {
         .eq("lead_id", tokenData.lead_id);
 
       // Get document requests
-      let docsQuery = supabase
+      const docsQuery = supabase
         .from("document_requests")
         .select("id, name, description, status, file_name, rejection_reason, section, applicant_id, is_mir, fact_find_item")
         .eq("lead_id", tokenData.lead_id)
         .not("requested_at", "is", null)
         .is("removed_at", null)
         .order("created_at", { ascending: true });
-      if (normalisedApplicantParam) {
-        docsQuery = docsQuery.eq("applicant_id", normalisedApplicantParam);
-      }
-      const { data: documents } = await docsQuery;
+      const [{ data: allDocuments, error: documentsError }, { data: dealPeople, error: peopleError }] = await Promise.all([
+        docsQuery,
+        supabase.from("lead_applicants").select("id, display_order").eq("lead_id", tokenData.lead_id).order("display_order"),
+      ]);
+      // Without both, whose documents these are is unknown, so nothing is shown rather than someone else's.
+      if (documentsError || peopleError) throw new Error("Your documents could not be loaded. Please try again.");
+      const documents = documentsOnLink(dealPeople ?? [], normalisedApplicantParam, allDocuments ?? []);
 
       // Fetch all uploaded files for these documents
       const docIds = (documents || []).map((d: { id: string }) => d.id);

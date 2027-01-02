@@ -103,7 +103,7 @@ export default function ClientPortal() {
     setLeadFirstName(nameParts[0] || '');
     setLeadLastName(nameParts.slice(1).join(' ') || '');
     const loadedDocuments = (data.documents || []) as DocumentRequest[];
-    setDocuments(applicantId ? loadedDocuments.filter(doc => doc.applicant_id === applicantId) : loadedDocuments);
+    setDocuments(loadedDocuments);
     setLoading(false);
   };
 
@@ -190,10 +190,10 @@ export default function ClientPortal() {
   if (!leadId) return null;
 
   const measure = brokerSummary(documents.map(doc => statusFromRequest({ status: doc.status, requested_at: 'sent' })));
-  const again = documents.filter(doc => doc.status === 'rejected'); const people = new Set(documents.map(doc => doc.applicant_id).filter(Boolean));
-  // Each person's link holds only their own documents. An older link for the whole deal also lists the ones asked of nobody in particular: those are Shared.
-  const shared = people.size ? documents.filter(doc => !doc.applicant_id && doc.status !== 'rejected') : []; const own = documents.filter(doc => doc.status !== 'rejected' && !shared.includes(doc));
-  const nextId = [...again, ...portalGroups(own).flatMap(group => group.items), ...shared].find(doc => doc.status === 'rejected' || doc.status === 'pending')?.id;
+  const again = documents.filter(doc => doc.status === 'rejected');
+  // The server lists only this person's own documents.
+  const own = documents.filter(doc => doc.status !== 'rejected');
+  const nextId = [...again, ...portalGroups(own).flatMap(group => group.items)].find(doc => doc.status === 'rejected' || doc.status === 'pending')?.id;
   const card = (doc: DocumentRequest) => {
     // Bank statements go through the brokerage's BankStatements link, with uploading kept as the fallback.
     const bankHref = isBankStatementRequest(doc) ? (bankLink ?? bankStatementsHref(extractFirstUrl(doc.description))) : null;
@@ -279,9 +279,8 @@ export default function ClientPortal() {
       {demo && <p className="border-l-2 border-warning pl-3 text-sm text-muted-foreground">Sample page. Nothing you choose here is uploaded or saved.</p>}
       <ClientProgress name={`Welcome, ${applicantName || leadName}`} docs={measure} business="Your broker" {...(documents.length ? {} : { title: 'Nothing to do yet.', hint: 'No documents have been requested yet.' })} />
       <ClientAttention count={again.length}>{again.map(card)}</ClientAttention>
-      {(['outstanding', 'approved'] as const).map(section => { const here = (doc: DocumentRequest) => (doc.status === 'approved') === (section === 'approved'); const mine = portalGroups(own.filter(here)); const both = shared.filter(here);
-        return (mine.length > 0 || both.length > 0) && <ClientSection key={section} section={section}>{mine.map(({ title, items }) => <div key={title} className="space-y-2"><p className="text-[13px] font-semibold text-muted-foreground">{title === 'Identity' ? 'Your ID' : title}</p>{items.map(card)}</div>)}
-          {both.length > 0 && <div className="space-y-2" data-testid="portal-shared"><p className="text-[13px] font-semibold text-muted-foreground">Shared</p>{both.map(card)}</div>}</ClientSection>; })}
+      {(['outstanding', 'approved'] as const).map(section => { const here = (doc: DocumentRequest) => (doc.status === 'approved') === (section === 'approved'); const mine = portalGroups(own.filter(here)); 
+        return mine.length > 0 && <ClientSection key={section} section={section}>{mine.map(({ title, items }) => <div key={title} className="space-y-2"><p className="text-[13px] font-semibold text-muted-foreground">{title === 'Identity' ? 'Your ID' : title}</p>{items.map(card)}</div>)}</ClientSection>; })}
       <p className="text-sm leading-6 text-muted-foreground">Your information is sent and stored securely. If you have any questions, please contact your broker.</p>
     </section>
   </main>;

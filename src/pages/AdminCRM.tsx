@@ -570,8 +570,8 @@ export default function AdminCRM() {
     for (const d of requests) {
       if (isDuplicate({ ...d, files: filesByRequest.get(d.id) })) continue;
       const entry = map.get(d.lead_id) || { statuses: [], files: [] };
-      // Fact-find items are counted from the fact find itself; here they only add their files.
-      if (!d.fact_find_applicant_id && !d.fact_find_item) entry.statuses.push(requestedStatus(d));
+      // Fact-find items are counted from the fact find itself, and lender requests on the MIR tab; here they only add their files.
+      if (!d.is_mir && !d.fact_find_applicant_id && !d.fact_find_item) entry.statuses.push(requestedStatus(d));
 
       const label = (d.name || 'Documents').replace(/[\\/:*?"<>|]/g, '-').trim() || 'Documents';
       const uploaded = filesByRequest.get(d.id) || [];

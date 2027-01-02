@@ -27,7 +27,15 @@ export function factFindRecipients(lead: DealLead, people: FactFindPerson[], dea
   }).map(person => ({ ...person, badEmail: person.email ? null : person.badEmail }));
 }
 export type DealDocument = { id: string; name: string; status: string; rejection_reason?: string | null; applicant_id?: string | null };
-/** The deal's own record for a fact find applicant, and the deal documents emailed to them: their own, and for the main applicant the shared ones too. */
+/**
+ * The deal documents one person's upload page lists: theirs alone. The main applicant also holds any saved against nobody on the
+ * deal (requested before every document had a person). A link that names nobody is the main applicant's.
+ */
+export function documentsOnLink<T extends { applicant_id?: string | null }>(deal: Pick<DealPerson, 'id' | 'display_order'>[], applicantId: string | null, docs: T[]): T[] {
+  const main = deal.find(row => (row.display_order ?? 0) === 0)?.id ?? null; const known = new Set(deal.map(row => row.id));
+  return applicantId && applicantId !== main ? docs.filter(doc => doc.applicant_id === applicantId) : docs.filter(doc => !doc.applicant_id || doc.applicant_id === main || !known.has(doc.applicant_id));
+}
+/** The deal's own record for a fact find applicant, and the deal documents emailed to them: their own, and for the main applicant those saved against nobody too. */
 export function dealDocumentsFor(person: FactFindPerson, deal: DealPerson[], docs: DealDocument[]): { dealApplicantId: string | null; documents: DealDocument[] } {
   const primary = person.display_order === 0; const row = primary ? deal.find(one => one.display_order === 0) : dealRecord(person, deal.filter(one => one.display_order !== 0));
   return { dealApplicantId: row?.id ?? null, documents: docs.filter(doc => (doc.status === 'pending' || doc.status === 'rejected') && (doc.applicant_id ? doc.applicant_id === row?.id : primary)) };

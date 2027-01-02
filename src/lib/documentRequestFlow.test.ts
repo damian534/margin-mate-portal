@@ -2,14 +2,14 @@
 import { describe, expect, it } from 'vitest';
 import { handleConnectEmail, type Deps, type EmailContext } from '../../supabase/functions/send-connect-email/handler';
 import { documentUpdates } from '../../supabase/functions/_shared/documentUpdates';
-import { SHARED, documentPeople } from './documentPeople';
+import { documentPeople } from './documentPeople';
 import { NO_PICK, addExtra, applyChecklist, draftEmail, draftRequest, pickCount, requestChoices, standardKey, type Picks } from './documentRequestFlow';
 import { sampleDealDocuments, sampleFactFinds } from './factFindSamples';
 
 const find = () => sampleFactFinds().find(row => row.id === 'sample-11')!; const J = 'sample-a11'; const R = 'sample-a12'; const MAIN = 'main-deal-row';
 const made = sampleDealDocuments('sample-lead-ob-11'); const deal = made.documents.map(doc => ({ ...doc, applicant_id: doc.applicant_id === 'contact-card-primary-applicant' ? MAIN : doc.applicant_id }));
 const people = (from = find()) => documentPeople(from.fact_find_applicants, [{ id: MAIN, name: 'Jordan Joint (Sample)', display_order: 0 }, ...made.applicants]);
-const docs = (owner: string) => deal.filter(doc => (owner === J ? MAIN : owner === R ? 'sample-deal-riley' : null) === doc.applicant_id);
+const docs = (owner: string) => deal.filter(doc => (owner === J ? MAIN : 'sample-deal-riley') === (doc.applicant_id ?? MAIN));
 const choices = (owner: string) => requestChoices(find(), find().fact_find_applicants.find(row => row.id === owner), docs(owner)); const one = (owner: string, key: string) => choices(owner).find(choice => choice.key === key)!;
 const draft = (picks: Picks, from = find()) => { let n = 0; return draftRequest({ find: from, people: people(from), picks, docs, newId: () => `id-${9 - n++}` }); };
 const PAYG = [{ section: 'Identity', name: 'Passport (current) or Birth Certificate' }, { section: 'Income', name: 'Most recent payslip' }, { section: 'Income', name: '2026 income statement' }, { section: 'Bank Statements', name: '3 months — savings account (must be dated within 30 days)', description: 'Use https://bankstatements.com.au' }];
@@ -18,6 +18,7 @@ describe('what can be asked for', () => {
   it('shows what was already requested, from either list, and never offers it again', () => {
     expect(one(J, 'payslip_recent')).toMatchObject({ status: 'reupload', open: false }); expect(one(J, 'bank_statements')).toMatchObject({ status: 'not_uploaded', open: false }); expect(one(J, 'bank_statements').requestedAt).toBeTruthy();
     expect(choices(R).find(choice => choice.name === 'Gift letter')).toMatchObject({ status: 'not_uploaded', open: false, group: 'Other' }); expect(one(R, 'bank_savings')).toMatchObject({ status: null, open: true, group: 'Bank statements' }); expect(one(R, 'contract_of_sale').group).toBe('Property');
+    expect(one(J, 'rates_notice')).toMatchObject({ status: 'awaiting_check', open: false }); // was shared, so not asked for twice
     expect(one(J, 'loan_statements').open).toBe(true); // “Car loan statement” is one loan, not all of them
     expect(pickCount(choices(J), { ...NO_PICK, items: ['payslip_recent', 'bank_savings'] })).toBe(1);
   });
@@ -33,17 +34,17 @@ describe('what can be asked for', () => {
   });
 });
 describe('one review, one email per person', () => {
-  const picks: Picks = { [J]: { items: ['bank_savings'], extras: [{ key: 'custom_giftgift', name: 'Gift letter', note: 'Signed by both parents', section: 'Additional' }], years: {} }, [SHARED]: { items: ['rental_ledger'], extras: [], years: {} } };
-  it('puts both of a person’s documents and the shared one in one group, changing nothing that is saved', () => {
+  const picks: Picks = { [J]: { items: ['bank_savings'], extras: [{ key: 'custom_giftgift', name: 'Gift letter', note: 'Signed by both parents', section: 'Additional' }], years: {} } };
+  it('puts all of a person’s documents in one group on their one link, changing nothing that is saved', () => {
     const before = find(); const text = JSON.stringify(before); const made = draft(picks, before); expect(JSON.stringify(before)).toBe(text);
-    expect(made.groups.map(group => [group.person.key, group.documents.map(doc => [doc.name, doc.status])])).toEqual([[J, [['Savings account statements — last 3 months', 'not_sent'], ['Gift letter', 'not_sent'], ['Rental ledger', 'not_sent']]]]);
-    expect(made.rows).toEqual([expect.objectContaining({ applicant_id: null, name: 'Rental ledger' })]);
+    expect(made.groups.map(group => [group.person.key, group.documents.map(doc => [doc.name, doc.status])])).toEqual([[J, [['Savings account statements — last 3 months', 'not_sent'], ['Gift letter', 'not_sent']]]]);
+    expect(made.rows).toEqual([]);
     // Once saved, everything asked for before is still there.
     const saved = made.after!.fact_find_applicants[0].doc_request!; expect(saved.items).toEqual(expect.arrayContaining([...(before.fact_find_applicants[0].doc_request!.items ?? []), 'bank_savings', 'custom_giftgift']));
   });
   it('the reviewed email is word for word the one the send function accepts after the save, and only then', async () => {
     const made = draft(picks); const group = made.groups[0]; const sender = { from: 'x', replyTo: null, brokerName: 'TEST Broker' }; const shown = draftEmail(made, group, sender, { firstName: 'Jordan', email: 'jordan@example.com', badEmail: null }); const sent: string[] = [];
-    expect(shown.body).toContain('• Savings account statements — last 3 months\n• Gift letter — Signed by both parents'); expect(shown.body).toContain('Please also upload:\n\n• Rental ledger');
+    expect(shown.body).toContain('• Savings account statements — last 3 months\n• Gift letter — Signed by both parents'); expect(shown.body.match(/\{\{(secure_link|upload_page)\}\}/g)).toEqual(['{{secure_link}}']); expect(shown.body).not.toContain('Please also upload'); // one upload button
     const FIND = '22222222-2222-4222-8222-222222222222';
     const world = (row: (typeof made.after & object)['fact_find_applicants'][number]) => ({ caller: async () => ({ id: 'u', signInEmail: 'b@example.com', email: 'b@example.com', name: 'TEST Broker', roles: ['broker'] }), mintLink: async () => ({ id: 'l', url: 'https://x.example/l', created: true }), dropLink: async () => undefined, uploadPage: async () => 'https://x.example/u', record: async () => true, send: async email => { sent.push(email.to); return { ok: true, id: '1' }; },
       context: async () => ({ leadId: FIND, factFindId: FIND, clientEmail: null, clientFirstName: null, link: null, recipients: [{ applicantId: J, name: 'Jordan', firstName: 'Jordan', primary: true, email: 'jordan@example.com', badEmail: null, lastEmailedAt: null, link: { factFindId: FIND, applicantId: J, expiresAt: null }, updates: documentUpdates(row, 'buying'), dealDocuments: made.rows.map(doc => ({ ...doc, status: 'pending' })) }] }) as EmailContext }) as Deps;

@@ -4,7 +4,6 @@ import { PHOTO_ID_LABEL, documentUpdates } from '../../supabase/functions/_share
 import { applicantDocuments, type FactFindApplicantRow } from './factFindBroker';
 import { brokerSummary, type BrokerStatus } from './brokerDocuments';
 
-export const SHARED = 'shared';
 export type DealPersonRow = { id: string; name: string; display_order: number };
 /** One person on the deal, joining their fact find place with their place on the deal's own document list. */
 export type DocumentPerson = { key: string; name: string; primary: boolean; applicant?: FactFindApplicantRow; /** Their id on the deal's own document list, when they are on it. */ dealId?: string };
@@ -21,8 +20,11 @@ export function documentPeople(applicants: FactFindApplicantRow[], deal: DealPer
   });
   return [...people, ...left.map(row => ({ key: row.id, name: row.name, primary: row.display_order === 0, dealId: row.id }))];
 }
-/** Shared means exactly this: the saved request names nobody on the deal. It is never worked out from a document's wording. */
-export const documentOwner = (people: DocumentPerson[], applicantId: string | null | undefined) => people.find(person => !!applicantId && person.dealId === applicantId)?.key ?? SHARED;
+const mainPerson = (people: DocumentPerson[]) => people.find(person => person.primary) ?? people[0];
+/** Every document belongs to a named person. One saved against nobody (requested as “Shared” before 2 Jan 2027) is the main applicant's; its saved row is left as it was. */
+export const documentOwner = (people: DocumentPerson[], applicantId: string | null | undefined) => people.find(person => !!applicantId && person.dealId === applicantId)?.key ?? mainPerson(people)?.key ?? '';
+/** What History says about documents that used to sit under Shared, so the move can be traced. */
+export const wasShared = (people: DocumentPerson[], docs: { id: string; name: string; applicant_id: string | null }[]) => docs.filter(doc => !doc.applicant_id).map(doc => ({ id: doc.id, text: `${doc.name} — was shared, now under ${mainPerson(people)?.name ?? 'the main applicant'}. Nothing else about it changed.` }));
 
 /** "2 of 5 approved". A document still waiting for a check never counts as checked. */
 export function checkedProgress(statuses: BrokerStatus[]) {
@@ -32,7 +34,7 @@ export function checkedProgress(statuses: BrokerStatus[]) {
 
 export type NeededDocument = {
   /** Unique across people and both lists, and different once its state changes, so a tick never carries over to a new situation. */ key: string;
-  /** Whose list it is on: a person, or SHARED. */ owner: string; source: 'fact_find' | 'deal'; id: string; /** The fact find items it stands for: photo ID is asked for once, whichever card is ticked. */ covers: string[];
+  /** Whose list it is on. */ owner: string; source: 'fact_find' | 'deal'; id: string; /** The fact find items it stands for: photo ID is asked for once, whichever card is ticked. */ covers: string[];
   name: string; status: 'rejected' | 'not_uploaded' | 'not_sent'; reason: string; /** Rejected, and the client has been emailed for a better copy since. */ asked: boolean; /** False when a request email cannot carry it. */ requestable: boolean;
 };
 export type NeededDealDocument = { id: string; name: string; status: string; rejection_reason?: string | null; applicant_id: string | null; requested_at?: string | null; reviewed_at?: string | null };
@@ -48,20 +50,19 @@ export function neededDocuments(people: DocumentPerson[], purpose: string | null
   const make = (row: Omit<NeededDocument, 'key'>): NeededDocument => ({ ...row, key: [row.owner, row.source, row.id, row.status, row.asked ? 'asked' : ''].join(':') });
   const own = deal.map(doc => make({ owner: documentOwner(people, doc.applicant_id), source: 'deal', id: doc.id, covers: [], name: doc.name, status: doc.status === 'rejected' ? 'rejected' : doc.requested_at ? 'not_uploaded' : 'not_sent', reason: doc.status === 'rejected' ? doc.rejection_reason ?? '' : '', asked: doc.status === 'rejected' && !!doc.requested_at && !!doc.reviewed_at && Date.parse(doc.requested_at) > Date.parse(doc.reviewed_at), requestable: true }));
   const rejectedFirst = (rows: NeededDocument[]) => [...rows.filter(row => row.status === 'rejected'), ...rows.filter(row => row.status !== 'rejected')];
-  return [...people.flatMap(person => {
+  return people.flatMap(person => {
     const { applicant } = person; const mine = own.filter(row => row.owner === person.key); if (!applicant) return rejectedFirst(mine);
     const reasonFor = (item: string) => applicant.document_requests?.find(row => row.fact_find_item === item && !row.removed_at)?.rejection_reason ?? '';
     const listed = documentUpdates(applicant, purpose, true).lines.map(line => make({ owner: person.key, source: 'fact_find', id: line.key, covers: line.name === PHOTO_ID_LABEL ? [line.key, 'photo_id', 'licence_front', 'licence_back', 'passport'] : [line.key], name: line.name, status: line.kind === 'reupload' ? 'rejected' : 'not_uploaded', reason: line.kind === 'reupload' ? reasonFor(line.key) : '', asked: line.kind === 'reupload' && !!applicant.doc_updates?.[line.key]?.sent_at, requestable: true }));
     // Only asked for “if it applies”, so no request email lists it: shown, and never tickable.
     const optional = (applicantDocuments(applicant, purpose)?.lines ?? []).filter(line => line.state === 'flagged' && line.item.optional).map(line => make({ owner: person.key, source: 'fact_find', id: line.item.key, covers: [line.item.key], name: line.item.name, status: 'rejected', reason: reasonFor(line.item.key), asked: false, requestable: false }));
     return rejectedFirst([...listed, ...optional, ...mine]);
-  }), ...rejectedFirst(own.filter(row => row.owner === SHARED))];
+  });
 }
 /** Ticked to begin with: every rejected document the client has not already been asked to send again. */
 export const startsTicked = (doc: NeededDocument) => doc.requestable && doc.status === 'rejected' && !doc.asked;
 export type RequestGroup = { person: DocumentPerson; documents: NeededDocument[] };
-/** Who a selection is emailed to: one group, and so one email, per person. A shared document goes to the main applicant, as every document request on the deal does. */
+/** Who a selection is emailed to: one group, and so one email, per person. */
 export function requestGroups(people: DocumentPerson[], docs: NeededDocument[]): RequestGroup[] {
-  const main = people.find(person => person.primary)?.key ?? people[0]?.key;
-  return people.map(person => ({ person, documents: docs.filter(doc => doc.requestable && (doc.owner === SHARED ? main : doc.owner) === person.key) })).filter(group => group.documents.length > 0);
+  return people.map(person => ({ person, documents: docs.filter(doc => doc.requestable && doc.owner === person.key) })).filter(group => group.documents.length > 0);
 }
