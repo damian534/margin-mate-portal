@@ -18,12 +18,16 @@ const plain = (text?: string | null) => (text ?? '').replace(/\{\{|\}\}/g, '').r
 /** How an extra document reads in an email: its section, unless that is Additional, and its note. */
 export const extraLabel = (doc: { name: string; section: string; note?: string | null }) => `${doc.name}${doc.section === 'Additional' ? '' : ` (${doc.section})`}${doc.note ? ` — ${doc.note}` : ''}`;
 
+/** Waiting to be emailed already, so asking again would only repeat it. */
+export const isAsked = (entry?: UpdateEntry | null) => !!entry && !entry.sent_at;
 /**
  * Only what this applicant still has to do: never anything received, Checked OK, waived or removed. A declined document is
  * listed with its reason once staff have chosen to ask for it again; until then it is `held` and shown to staff only.
  */
-export function documentUpdates(person: UpdatePerson, purpose?: string | null): DocumentUpdates {
-  const entries = (person.doc_updates && typeof person.doc_updates === 'object' ? person.doc_updates : {}) as UpdateEntries;
+export function documentUpdates(person: UpdatePerson, purpose?: string | null, askDeclined = false): DocumentUpdates {
+  const entries = { ...(person.doc_updates && typeof person.doc_updates === 'object' ? person.doc_updates : {}) } as UpdateEntries;
+  // Previewing “Re-request all declined”: reads as it will once every declined document has been asked for again. Saves nothing.
+  if (askDeclined) for (const row of person.document_requests ?? []) if (row.fact_find_item && row.status === 'rejected' && !row.removed_at && !isAsked(entries[row.fact_find_item])) entries[row.fact_find_item] = { at: new Date().toISOString(), reupload: true };
   const uploads = (person.document_requests ?? []).filter(row => !row.removed_at).map(row => ({ item: row.fact_find_item ?? null, status: row.status, rejection_reason: row.rejection_reason, external: row.file_name === BANKSTATEMENTS_RECEIVED, files: row.document_request_files ?? [] })) as DocUpload[];
   const waived = (person.doc_waived ?? {}) as Record<string, unknown>;
   const items = (checklistFor({ purpose, idType: person.doc_id_type, answers: person.answers as never, mode: person.signed_at ? person.doc_mode : 'manual', request: person.doc_request, uploads }) ?? [])

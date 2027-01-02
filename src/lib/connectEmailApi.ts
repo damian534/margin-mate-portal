@@ -41,8 +41,8 @@ export async function sendJointRequest(to: ConnectEmailTarget, email: { subject:
 
 /** One applicant's update email exactly as the server would send it now. */
 export type UpdatePreview = { from: string; replyTo: string | null; to: string | null; badEmail: string | null; subject: string; body: string; /** Declined documents left out because nobody has chosen to ask for them again. */ held: string[] };
-export async function previewUpdates(factFindId: string, applicantId: string): Promise<UpdatePreview> {
-  const data = await call({ action: 'update_preview', fact_find_id: factFindId, applicant_id: applicantId });
+export async function previewUpdates(factFindId: string, applicantId: string, askDeclined = false): Promise<UpdatePreview> {
+  const data = await call({ action: 'update_preview', fact_find_id: factFindId, applicant_id: applicantId, ...(askDeclined ? { ask_declined: true } : {}) });
   return { from: String(data.from ?? ''), replyTo: (data.reply_to as string | null) ?? null, to: (data.to as string | null) ?? null, badEmail: (data.bad_email as string | null) ?? null, subject: String(data.subject ?? ''), body: String(data.body ?? ''), held: (data.held as string[] | undefined) ?? [] };
 }
 /** Sends that one email to that one applicant; refused if it is no longer what was previewed. */

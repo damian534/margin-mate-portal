@@ -25,7 +25,7 @@ export type EmailContext = {
 };
 /** `expiresAt` is null when the applicant holds no active link: one is then created with the usual expiry. */
 export type PersonalLink = { factFindId: string; applicantId: string; expiresAt: string | null };
-export type DealApplicant = Recipient & { link: PersonalLink; /** When a document request last went to them. */ lastEmailedAt: string | null; /** What they still owe, and what they have not been told yet. */ updates?: DocumentUpdates };
+export type DealApplicant = Recipient & { link: PersonalLink; /** When a document request last went to them. */ lastEmailedAt: string | null; /** What they still owe, and what they have not been told yet. */ updates?: DocumentUpdates; /** The same, as it will read once every declined document is asked for again. Previews only. */ updatesAskingDeclined?: DocumentUpdates };
 /** What happened to one applicant's email. `unknown` means no answer came back: confirming the same attempt again is safe. */
 export type RecipientResult = { applicant_id: string; name: string; to: string; status: 'sent' | 'failed' | 'unknown'; logged?: boolean; error?: string };
 export type Outgoing = { from: string; replyTo: string | null; to: string; subject: string; html: string; text: string; idempotencyKey: string };
@@ -165,7 +165,7 @@ async function sendToEach(input: Record<string, unknown>, { attemptId, everyone,
  */
 async function updateOne(input: Record<string, unknown>, world: World): Promise<Reply> {
   const { context, caller, sender } = world;
-  const person = (context.recipients ?? []).find(one => one.applicantId === input.applicant_id); const updates = person?.updates;
+  const person = (context.recipients ?? []).find(one => one.applicantId === input.applicant_id); const updates = input.action === 'update_preview' && input.ask_declined === true ? person?.updatesAskingDeclined : person?.updates;
   if (!person || !updates) return reply(400, { error: 'This applicant is no longer on the deal’s fact find. Refresh the page. Nothing was sent.', sent: false });
   const subject = DOCUMENT_REQUEST_SUBJECT; const body = documentRequestBody({ firstName: person.firstName, items: updates.lines.map(line => line.label), brokerName: caller.name });
   if (input.action === 'update_preview') return reply(200, { ok: true, from: sender.from, reply_to: sender.replyTo, applicant_id: person.applicantId, name: person.name, to: person.email, bad_email: person.badEmail, subject, body, summary: updatesSummary(updates), held: updates.held.map(item => item.name), link_active: !!person.link.expiresAt, last_emailed_at: person.lastEmailedAt });

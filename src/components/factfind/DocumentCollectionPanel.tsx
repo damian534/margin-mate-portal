@@ -6,11 +6,14 @@ import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { DeclineDialog, DocumentCard, DocumentGroup, DocumentProgress, RemoveDialog, RemovedRequests } from '@/components/documents/DocumentCard';
-import { BROKER_STATUS_LABEL, PORTAL_SECTIONS, portalGroups, statusFromRequest } from '@/lib/brokerDocuments';
+import { DeclineDialog, DocumentCard, RemoveDialog } from '@/components/documents/DocumentCard';
+import { DocumentsView, type DealDocuments } from '@/components/documents/DocumentsView';
+import { SHARED } from '@/lib/documentPeople';
+import { sampleDealDocuments } from '@/lib/factFindSamples';
+import { BROKER_STATUS_LABEL, PORTAL_SECTIONS, statusFromRequest } from '@/lib/brokerDocuments';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
-import { Plus, Upload, CheckCircle2, Trash2, UserPlus, Users, Sparkles, Send, Mail, AlertTriangle, FileDown } from 'lucide-react';
+import { Plus, Upload, CheckCircle2, Trash2, UserPlus, Send, Mail, AlertTriangle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { z } from 'zod';
 import { RequestMirDialog } from './RequestMirDialog';
@@ -75,7 +78,8 @@ interface DocumentCollectionPanelProps {
   primaryApplicantName?: string;
   primaryApplicantEmail?: string | null;
   primaryApplicantPhone?: string | null;
-  actionsSlot?: React.ReactNode;
+  /** Lays the documents out. Without it, the panel shows its own list in the same layout. */
+  children?: (deal: DealDocuments) => React.ReactNode;
   /** Co-applicant contact linked on the deal card. When provided, applicant #2 is auto-synced to mirror this contact. */
   coApplicantContact?: { id: string; first_name: string; last_name: string; email?: string | null; phone?: string | null } | null;
   /** Called when a second applicant is added inside the documents panel. Should create a contact and link it to the lead, returning the new contact id. */
@@ -121,7 +125,7 @@ const applicantSchema = z.object({
   phone: z.string().trim().min(8, 'Mobile is required').max(20, 'Mobile is too long').regex(/^[+\d\s()-]+$/, 'Please enter a valid mobile'),
 });
 
-export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, isPreviewMode, primaryApplicantName, primaryApplicantEmail, primaryApplicantPhone, actionsSlot, coApplicantContact, onCoApplicantAdded, onCoApplicantRemoved }: DocumentCollectionPanelProps) {
+export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, isPreviewMode, primaryApplicantName, primaryApplicantEmail, primaryApplicantPhone, children, coApplicantContact, onCoApplicantAdded, onCoApplicantRemoved }: DocumentCollectionPanelProps) {
   const queryClient = useQueryClient();
   const [documents, setDocuments] = useState<DocumentRequest[]>([]);
   /** Fact-find checklist items: shown in the checklist above, kept here only so Download all still includes their files. */
@@ -135,7 +139,8 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
   const [applicants, setApplicants] = useState<Applicant[]>([]);
   const [templates, setTemplates] = useState<Template[]>(FALLBACK_TEMPLATES);
   const [isLoading, setIsLoading] = useState(true);
-  const [activeApplicantId, setActiveApplicantId] = useState<string>('all');
+  /** Who the add tools are for: one applicant, or shared (nobody in particular). */
+  const [activeApplicantId, setActiveApplicantId] = useState<string>(SHARED);
   const [showAddApplicant, setShowAddApplicant] = useState(false);
   const [newApplicantFirstName, setNewApplicantFirstName] = useState('');
   const [newApplicantLastName, setNewApplicantLastName] = useState('');
@@ -230,7 +235,9 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
       setApplicants([
         { id: PRIMARY_APPLICANT_FALLBACK_ID, lead_id: leadId, name: primaryName, employment_type: 'PAYG', display_order: 0, email: primaryEmail, phone: primaryPhone },
       ]);
-      setDocuments([]);
+      const made = sampleDealDocuments(leadId);
+      if (made.applicants.length) setApplicants(current => [...current, ...made.applicants]);
+      setDocuments(made.documents);
       setActiveApplicantId(PRIMARY_APPLICANT_FALLBACK_ID);
       setIsLoading(false);
       return;
@@ -271,7 +278,7 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
     }
     setApplicants(appList);
     if (appList.length > 0) {
-      setActiveApplicantId(current => appList.some(app => app.id === current) ? current : appList[0].id);
+      setActiveApplicantId(current => current === SHARED || appList.some(app => app.id === current) ? current : appList[0].id);
     }
     // Fetch all uploaded files for these document requests
     // Fact-find checklist items are listed, with their files, in the requested-documents checklist above this panel;
@@ -417,7 +424,7 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
     }
     setApplicants(prev => prev.filter(a => a.id !== id));
     setDocuments(prev => prev.filter(d => d.applicant_id !== id));
-    if (activeApplicantId === id) setActiveApplicantId('all');
+    if (activeApplicantId === id) setActiveApplicantId(SHARED);
     // Sync to deal card: if removing applicant 2, also unlink the co-applicant contact from the lead.
     if (applicant?.display_order === 1 && onCoApplicantRemoved) {
       try { await onCoApplicantRemoved(); } catch (e) { console.warn('Co-applicant unlink failed', e); }
@@ -733,19 +740,10 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
   const hiddenIds = new Set(showDuplicates ? [] : duplicateDocs.map(d => d.id));
   const listedDocs = documents.filter(d => !hiddenIds.has(d.id));
 
-  // Filter docs by active applicant tab
-  const visibleDocs = activeApplicantId === 'all'
-    ? listedDocs
-    : activeApplicantId === 'unassigned'
-      ? listedDocs.filter(d => !d.applicant_id)
-      : listedDocs.filter(d => d.applicant_id === activeApplicantId);
-
-  const targetApplicantId = activeApplicantId === 'all' || activeApplicantId === 'unassigned' ? null : activeApplicantId;
+  const targetApplicantId = activeApplicantId === SHARED ? null : activeApplicantId;
 
   // A document the client is asked for through the fact-find checklist is counted there, not twice.
   const counted = (d: DocumentRequest) => !askedThroughChecklist(d, !!checklistItemFor(d));
-  // The same groups, in the same order, as the client's upload page.
-  const groups = portalGroups(visibleDocs);
   // Duplicates of a fact-find checklist item are never sent, shown or not: the client is asked for those through the checklist.
   const toSend = requestsToSend(documents, d => !!checklistItemFor(d));
   // All outstanding docs (never-requested + previously-requested-but-still-pending/rejected). Approved/uploaded are excluded.
@@ -762,13 +760,15 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
       return { id, name: applicant?.name || primaryName, email: isValidEmail(applicant?.email) ? applicant!.email!.trim() : primary && isValidEmail(primaryEmail) ? primaryEmail : null, count: own.length, docIds: own.map(d => d.id), payload: { lead_id: leadId, app_url: 'https://connect.margin.com.au', applicant_id: isPrimaryFallback(id) ? null : id, ...payload(own) } };
     });
   };
-  const openRequest = () => {
-    const copies = copiesFor(allOutstandingDocs, docs => {
-      // Rejected documents go in their own "action required" section with reasons.
-      const waiting = docs.filter(d => d.status !== 'rejected'); const sections = [...new Set(waiting.map(d => d.section || 'Other'))];
-      return { mode: 'documents', document_names: waiting.map(d => d.name), document_groups: sections.map(section => ({ section, names: waiting.filter(d => (d.section || 'Other') === section).map(d => d.name) })), rejected_documents: docs.filter(d => d.status === 'rejected').map(d => ({ name: d.name, reason: d.rejection_reason || '', section: d.section || 'Other' })) };
-    });
-    setSending({ title: `Send the document request for ${primaryName}?`, sender: 'send-fact-find', copies, warnings: applicants.filter(a => !copies.some(copy => copy.id === a.id)).map(a => `Nothing is outstanding for ${a.name} in this list, so they will not be emailed.`) });
+  /** Each person's own email content: what is waiting, then what was sent back with the reason. */
+  const requestCopies = (list: DocumentRequest[]) => copiesFor(list, docs => {
+    // Rejected documents go in their own "action required" section with reasons.
+    const waiting = docs.filter(d => d.status !== 'rejected'); const sections = [...new Set(waiting.map(d => d.section || 'Other'))];
+    return { mode: 'documents', document_names: waiting.map(d => d.name), document_groups: sections.map(section => ({ section, names: waiting.filter(d => (d.section || 'Other') === section).map(d => d.name) })), rejected_documents: docs.filter(d => d.status === 'rejected').map(d => ({ name: d.name, reason: d.rejection_reason || '', section: d.section || 'Other' })) };
+  });
+  const openRequest = (only?: DocumentRequest[]) => {
+    const copies = requestCopies(only ?? allOutstandingDocs);
+    setSending({ title: only ? `Ask again for “${only[0].name}”?` : `Send the document request for ${primaryName}?`, sender: 'send-fact-find', copies, warnings: only ? [] : applicants.filter(a => !copies.some(copy => copy.id === a.id)).map(a => `Nothing is outstanding for ${a.name} in this list, so they will not be emailed.`) });
   };
   const openMirResend = async (batchId: string, docs: DocumentRequest[]) => {
     if (isPreviewMode) { toast.success('Resent MIR (preview)'); return; }
@@ -785,6 +785,7 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
     const mir = sending?.sender === 'send-mir-request'; const nowIso = new Date().toISOString();
     // With no address saved the request is still marked, as before, so the document shows on a link staff share themselves.
     // An unconfirmed email may have arrived, so its documents must be there when the client opens the link.
+    if (isPreviewMode) { setDocuments(prev => prev.map(d => sentNow.some(copy => copy.docIds.includes(d.id)) ? { ...d, requested_at: nowIso } : d)); return; }
     const reached = [...sentNow, ...copies.filter(copy => results[copy.id]?.status === 'unknown')];
     const marked = reached.length ? [...reached, ...copies.filter(copy => !copy.email)].flatMap(copy => copy.docIds) : [];
     if (marked.length) {
@@ -797,87 +798,161 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
     await refreshAll();
   };
 
-  return (
-    <div className="space-y-4">
-      {/* What this is, and the request actions */}
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="min-w-0">
-          <p className="text-sm font-semibold">What the client sees — broker view</p>
-          <p className="text-xs text-muted-foreground">The same list, order and instructions as their upload page.</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 text-xs gap-1.5"
-            onClick={downloadAllAsZip}
-            disabled={isZipping || uploadedFileCount === 0}
-            title="Download every uploaded document as a ZIP"
-          >
-            <FileDown className="w-3.5 h-3.5" /> {isZipping ? 'Preparing…' : `Download all (${uploadedFileCount})`}
-          </Button>
+  // Sample mode has no saved rows to count, so the header's figure is given this list's own.
+  const sampleStatuses = isPreviewMode ? JSON.stringify(listedDocs.filter(counted).map(requestedStatus)) : '';
+  useEffect(() => { if (sampleStatuses) queryClient.setQueryData([DEAL_DOC_STATUSES, leadId], JSON.parse(sampleStatuses)); }, [sampleStatuses, leadId, queryClient]);
 
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 text-xs gap-1.5 border-amber-300 text-amber-800 hover:bg-amber-50"
-            onClick={() => setMirOpen(true)}
-          >
-            <AlertTriangle className="w-3.5 h-3.5" /> Request MIR
-          </Button>
-          {allOutstandingDocs.length > 0 ? (
-            <Button size="sm" className="h-8 text-xs gap-1.5 bg-foreground text-background hover:bg-foreground/90" data-testid="request-documents-send" onClick={openRequest}>
-              <Send className="w-3.5 h-3.5" /> {`Request Documents (${allOutstandingDocs.length})`}
-            </Button>
-          ) : (
-            <Button size="sm" className="h-8 text-xs gap-1.5" disabled>
-              <Send className="w-3.5 h-3.5" /> Request Documents
-            </Button>
+  const documentCard = (doc: DocumentRequest) => {
+        const files = filesOf(doc); const status = statusFromRequest(doc);
+        // Marked complete by the client through a link: something has arrived, but no file is held here.
+        const marked = !files.length && !!doc.file_name && doc.status !== 'pending';
+        const provided = files.length > 0 || marked;
+        const quiet = 'h-11 sm:h-9 gap-1.5 text-muted-foreground';
+        return <DocumentCard key={doc.id} testId={`deal-doc-${doc.id}`} name={doc.name} description={doc.description} 
+          status={status} unsent={!doc.requested_at} requestedAt={doc.mir_requested_at || doc.requested_at} uploadedAt={provided ? doc.uploaded_at : null} files={files} reason={doc.rejection_reason} sample={isPreviewMode}
+          busy={busyDoc === doc.id} disabled={!!busyDoc}
+          badges={<>
+            {isBankStatementRequest(doc) && <BankStatementsChip />}
+            {doc.is_mir && <Badge variant="outline" className="text-[11px] gap-1 bg-warning/10 border-warning/40"><AlertTriangle className="w-3 h-3" /> MIR</Badge>}
+            {checklistItemFor(doc) && <Badge variant="outline" data-testid="also-on-checklist" className="text-[11px] text-muted-foreground">{doc.requested_at && askedThroughChecklist(doc, true) ? 'Asked for through their fact find link — not chased here' : 'Also on their fact find list'}</Badge>}
+          </>}
+          note={marked ? <p className="text-sm text-muted-foreground">{doc.file_name} — no file is held in Connect.</p> : undefined}
+          onDeleteFile={doc.files?.length ? file => void deleteUploadedFile(doc.id, file as DocumentRequestFile) : undefined}
+          onApprove={provided && status !== 'checked' ? () => void updateStatus(doc.id, 'approved') : undefined}
+          onDecline={provided && status !== 'reupload' ? () => setDeclining(doc) : undefined}
+          onRemove={() => setRemoving(doc)}
+          more={<>
+            {status === 'reupload' && toSend.all.some(d => d.id === doc.id) && <Button variant="outline" size="sm" className="h-11 sm:h-9 gap-1.5" disabled={!!busyDoc} aria-label={`Re-request ${doc.name}`} onClick={() => openRequest([doc])}><Send className="w-4 h-4" />Re-request this one</Button>}
+            {doc.status !== 'approved' && <>
+              <input type="file" multiple className="hidden" aria-label={`Upload ${doc.name}`} ref={el => { fileInputRefs.current[doc.id] = el; }}
+                onChange={e => { const fs = e.target.files; if (fs && fs.length > 0) void handleFileUpload(doc.id, fs); e.target.value = ''; }} />
+              <Button variant="outline" size="sm" className="h-11 sm:h-9 gap-1.5" onClick={() => fileInputRefs.current[doc.id]?.click()}><Upload className="w-4 h-4" />{provided ? 'Add file' : 'Upload'}</Button>
+              {!provided && <Button variant="ghost" size="sm" className={quiet} disabled={!!busyDoc} title="You already have it another way" onClick={() => void updateStatus(doc.id, 'approved')}><CheckCircle2 className="w-4 h-4" />Mark provided</Button>}
+            </>}
+            {doc.status === 'approved' && !doc.file_path && <Button variant="ghost" size="sm" className={quiet} disabled={!!busyDoc} onClick={() => void updateStatus(doc.id, 'pending')}>Undo</Button>}
+            <Button variant="ghost" size="sm" className={quiet} aria-expanded={editingDoc === doc.id} onClick={() => setEditingDoc(current => current === doc.id ? '' : doc.id)}>{editingDoc === doc.id ? 'Done' : 'Edit wording'}</Button>
+          </>}>
+          {editingDoc === doc.id && <div className="grid gap-2 rounded-lg bg-muted/50 p-3">
+            <Input value={doc.name} onChange={e => updateDocumentName(doc.id, e.target.value)} onBlur={() => saveDocumentName(doc.id)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} disabled={savingDocId === doc.id} aria-label="Document name" />
+            <Input value={doc.description ?? ''} onChange={e => updateDocumentDescription(doc.id, e.target.value)} onBlur={() => saveDocumentDescription(doc.id)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} placeholder="Note or instructions" aria-label="Note or instructions, shown to the client" />
+            <p className="text-xs text-muted-foreground">The client sees both of these on their upload page.</p>
+          </div>}
+        </DocumentCard>;
+  };
+  const targetName = targetApplicantId ? applicants.find(a => a.id === targetApplicantId)?.name ?? 'this applicant' : 'everyone (shared)';
+  const removable = applicants.find(a => a.id === targetApplicantId && a.display_order !== 0);
+  const tools = (
+    <div className="space-y-5" data-testid="deal-document-tools">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0 space-y-1"><h3 className="text-xl font-semibold">Ask for other documents</h3><p className="text-sm text-muted-foreground">These go through the client’s upload page. They see them only once you send the request.</p></div>
+        {allOutstandingDocs.length > 0 && <Button variant="outline" className="h-11 sm:h-10 gap-2" data-testid="request-documents-send" onClick={() => openRequest()}><Send className="w-4 h-4" />{`Request Documents (${allOutstandingDocs.length})`}</Button>}
+      </div>
+      {allOutstandingDocs.length > 0 && <p className="text-sm text-muted-foreground" data-testid="ready-to-request">{allOutstandingDocs.length} document{allOutstandingDocs.length === 1 ? '' : 's'} ready to request{toSend.again.length > 0 && ` (${toSend.again.length} asked for before and still outstanding)`}</p>}
+      <div className="flex flex-wrap items-center gap-3">
+        <label htmlFor="documents-for" className="text-sm font-medium">Who are they for?</label>
+        <Select value={activeApplicantId} onValueChange={setActiveApplicantId}>
+          <SelectTrigger id="documents-for" className="h-11 sm:h-10 w-full sm:w-72 bg-card"><SelectValue /></SelectTrigger>
+          <SelectContent>{applicants.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}<SelectItem value={SHARED}>Shared — not for one person</SelectItem></SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-2">
+        <p className="text-sm font-medium">Add a whole checklist for {targetName}</p>
+        <div className="flex flex-wrap gap-2">{templates.map(t => <Button key={t.id} variant="outline" size="sm" className="h-11 sm:h-9" onClick={() => chooseTemplate(t, targetApplicantId)}>+ {t.name}</Button>)}
+          {templates.length === 0 && <span className="text-sm text-muted-foreground">No templates yet — add some in Settings → Document Templates.</span>}</div>
+      </div>
+      <div className="space-y-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="w-full text-sm font-medium">Or add one document under</span>
+            {PORTAL_SECTIONS.map(section => (
+              <Button key={section} variant="outline" size="sm" className="h-11 sm:h-9 gap-1" onClick={() => {
+                // Bank Statements starts with the broker's saved BankStatements link, or one already used on this deal.
+                const existing = documents.map(d => (d.description || '').match(/(https?:\/\/[^\s]*bankstatements\.com\.au[^\s]*)/i)?.[1]).find(Boolean);
+                setNewDocDescription(section !== 'Bank Statements' ? '' : brokerBankUrl ? `Use ${brokerBankUrl}` : existing ?? '');
+                setAddingTo({ section, applicantId: targetApplicantId });
+              }}><Plus className="w-3 h-3" /> {section}</Button>
+            ))}
+          </div>
+          {addingTo && addingTo.applicantId === targetApplicantId && (
+            <div className="bg-muted/50 rounded-lg p-3 space-y-2">
+              <p className="text-xs font-medium">New document in {addingTo.section}</p>
+              <Input placeholder="Document name" value={newDocName} onChange={e => setNewDocName(e.target.value)} className="h-9 text-sm" autoFocus />
+              <Input placeholder="Instructions for the client (optional)" value={newDocDescription} onChange={e => setNewDocDescription(e.target.value)} className="h-9 text-sm" />
+              <div className="flex gap-2">
+                <Button size="sm" className="h-8 text-xs" onClick={addDocumentRequest} disabled={!newDocName.trim()}>Add</Button>
+                <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => { setAddingTo(null); setNewDocName(''); setNewDocDescription(''); }}>Cancel</Button>
+              </div>
+            </div>
           )}
-        </div>
       </div>
-
-      <RequestMirDialog
-        open={mirOpen}
-        onOpenChange={setMirOpen}
-        leadId={leadId}
-        applicants={applicants}
-        isPreviewMode={isPreviewMode}
-        onSent={() => refreshAll()}
-      />
-
-      {/* Applicant tabs */}
-      <div className="flex items-center gap-2 flex-wrap border-b pb-2">
-        <button
-          onClick={() => setActiveApplicantId('all')}
-          className={cn("text-xs px-3 py-1.5 rounded-md flex items-center gap-1.5", activeApplicantId === 'all' ? 'bg-primary text-primary-foreground' : 'bg-muted hover:bg-muted/70')}
-        >
-          <Users className="w-3 h-3" /> All ({listedDocs.length})
-        </button>
-        {applicants.map(a => (
-          <button
-            key={a.id}
-            onClick={() => setActiveApplicantId(a.id)}
-            className={cn("text-xs px-3 py-1.5 rounded-md flex items-center gap-1.5 group", activeApplicantId === a.id ? 'bg-primary text-primary-foreground' : 'bg-muted hover:bg-muted/70')}
-          >
-            {a.name}
-            {a.employment_type && <span className="opacity-70">· {a.employment_type}</span>}
-            <span className="opacity-70">({listedDocs.filter(d => d.applicant_id === a.id).length})</span>
-            {a.display_order !== 0 && (
-              <Trash2
-                className="w-3 h-3 ml-1 opacity-0 group-hover:opacity-70 hover:!opacity-100"
-                onClick={(e) => { e.stopPropagation(); removeApplicant(a.id); }}
-              />
-            )}
-          </button>
-        ))}
-        {applicants.length >= 1 && (
-          <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => setShowAddApplicant(!showAddApplicant)}>
-            <UserPlus className="w-3 h-3" /> {applicants.length === 1 ? 'Add second applicant' : 'Add applicant'}
-          </Button>
-        )}
+      {(() => {
+        const mirDocs = documents.filter(d => d.is_mir && d.mir_batch_id);
+        if (mirDocs.length === 0) return null;
+        const batches = new Map<string, DocumentRequest[]>();
+        mirDocs.forEach(d => {
+          const id = d.mir_batch_id!;
+          batches.set(id, [...(batches.get(id) || []), d]);
+        });
+        const ordered = Array.from(batches.entries()).sort((a, b) => {
+          const ta = a[1][0].mir_requested_at || a[1][0].requested_at || '';
+          const tb = b[1][0].mir_requested_at || b[1][0].requested_at || '';
+          return tb.localeCompare(ta);
+        });
+        return (
+          <div className="rounded-xl border border-warning/40 bg-warning/5 overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-2.5 border-b border-warning/40">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-warning" />
+                <h4 className="text-sm font-semibold text-foreground">MIR Requests</h4>
+                <span className="text-xs text-muted-foreground">{mirDocs.length} document{mirDocs.length === 1 ? '' : 's'} across {ordered.length} request{ordered.length === 1 ? '' : 's'}</span>
+              </div>
+            </div>
+            <div className="divide-y divide-warning/30">
+              {ordered.map(([batchId, docs]) => {
+                const ts = docs[0].mir_requested_at || docs[0].requested_at;
+                const collected = docs.filter(d => d.status === 'uploaded' || d.status === 'approved').length;
+                return (
+                  <div key={batchId} className="px-4 py-3">
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <p className="text-xs font-medium text-foreground">
+                        Sent {ts ? new Date(ts).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] text-muted-foreground">{collected} of {docs.length} uploaded, {docs.filter(d => d.status === 'approved').length} checked</span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 text-[11px] gap-1 text-foreground hover:bg-warning/15 px-2"
+                          onClick={() => void openMirResend(batchId, docs)}
+                          disabled={resendingBatchId === batchId}
+                        >
+                          <Mail className="w-3 h-3" /> {resendingBatchId === batchId ? 'Sending…' : 'Resend'}
+                        </Button>
+                      </div>
+                    </div>
+                    <ul className="space-y-0.5">
+                      {docs.map(d => {
+                        
+                        return (
+                          <li key={d.id} className="flex items-center gap-2 text-xs text-foreground/80">
+                            <span className={cn("inline-flex items-center justify-center w-1.5 h-1.5 rounded-full", d.status === 'approved' ? 'bg-success' : d.status === 'uploaded' ? 'bg-warning' : 'bg-muted-foreground')} />
+                            <span className="flex-1 truncate">{d.name}</span>
+                            <span className="text-[10px] text-muted-foreground">{BROKER_STATUS_LABEL[statusFromRequest(d)]}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+      <div className="flex flex-wrap gap-2 border-t border-border pt-4">
+        <Button variant="ghost" size="sm" className="h-11 sm:h-9 gap-1.5 text-muted-foreground" onClick={() => setMirOpen(true)}><AlertTriangle className="w-4 h-4" />Request MIR</Button>
+        <Button variant="ghost" size="sm" className="h-11 sm:h-9 gap-1.5 text-muted-foreground" onClick={() => setShowAddApplicant(!showAddApplicant)}><UserPlus className="w-4 h-4" />{applicants.length === 1 ? 'Add second applicant' : 'Add applicant'}</Button>
+        {removable && <Button variant="ghost" size="sm" className="h-11 sm:h-9 gap-1.5 text-muted-foreground" onClick={() => void removeApplicant(removable.id)}><Trash2 className="w-4 h-4" />Remove {removable.name} from this list</Button>}
       </div>
-
       {showAddApplicant && (
         <div className="bg-muted/50 rounded-lg p-3 space-y-2">
           <p className="text-xs font-medium">Add applicant {applicants.length + 1}</p>
@@ -907,214 +982,24 @@ export function DocumentCollectionPanel({ active = true, checklistKeys, leadId, 
           </div>
         </div>
       )}
+    </div>
+  );
+  const deal: DealDocuments = {
+    loading: isLoading, applicants, docs: listedDocs, card: id => { const doc = documents.find(d => d.id === id); return doc ? documentCard(doc) : null; },
+    statuses: docs => docs.filter(d => counted(d as DocumentRequest)).map(requestedStatus), removed: removedDocuments.map(d => ({ id: d.id, name: d.name, applicant_id: d.applicant_id, removedAt: d.removed_at, files: filesOf(d) })),
+    declined: toSend.all.filter(d => d.status === 'rejected'), copies: ids => requestCopies(toSend.all.filter(d => ids.includes(d.id))), afterSend,
+    ready: { count: toSend.fresh.length, open: () => openRequest() }, download: { count: uploadedFileCount, busy: isZipping, run: () => void downloadAllAsZip() }, aim: id => setActiveApplicantId(id === SHARED || applicants.some(a => a.id === id) ? id : PRIMARY_APPLICANT_FALLBACK_ID === applicants[0]?.id ? PRIMARY_APPLICANT_FALLBACK_ID : applicants[0]?.id ?? SHARED), tools,
+    duplicates: duplicateDocs.length > 0 ? <p className="text-sm text-muted-foreground" data-testid="checklist-duplicates">
+      {duplicateDocs.length} {duplicateDocs.length === 1 ? 'item here is' : 'items here are'} already on the fact-find checklist above, so {duplicateDocs.length === 1 ? 'it is' : 'they are'} {showDuplicates ? 'shown as well' : 'hidden here and not requested twice'}.{' '}
+      <button type="button" className="underline underline-offset-2 text-foreground" onClick={() => setShowDuplicates(v => !v)}>{showDuplicates ? 'Hide' : 'Show'}</button></p> : null,
+  };
 
-      {!isLoading && applicants.length === 0 && documents.length === 0 && (
-        <div className="text-center py-6 border border-dashed rounded-lg">
-          <Users className="w-8 h-8 mx-auto text-muted-foreground mb-2" />
-          <p className="text-sm text-muted-foreground mb-3">Add an applicant, or pick a checklist above to get started</p>
-          <Button size="sm" onClick={() => setShowAddApplicant(true)}><UserPlus className="w-3 h-3 mr-1" /> Add First Applicant</Button>
-        </div>
-      )}
-
-      {/* MIR Requests summary — grouped by batch, shown above regular sections */}
-      {(() => {
-        const mirDocs = visibleDocs.filter(d => d.is_mir && d.mir_batch_id);
-        if (mirDocs.length === 0) return null;
-        const batches = new Map<string, DocumentRequest[]>();
-        mirDocs.forEach(d => {
-          const id = d.mir_batch_id!;
-          batches.set(id, [...(batches.get(id) || []), d]);
-        });
-        const ordered = Array.from(batches.entries()).sort((a, b) => {
-          const ta = a[1][0].mir_requested_at || a[1][0].requested_at || '';
-          const tb = b[1][0].mir_requested_at || b[1][0].requested_at || '';
-          return tb.localeCompare(ta);
-        });
-        return (
-          <div className="rounded-xl border border-amber-200 bg-amber-50/40 shadow-sm overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-2.5 bg-amber-100/60 border-b border-amber-200">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-700" />
-                <h4 className="text-sm font-semibold text-amber-900">MIR Requests</h4>
-                <span className="text-xs text-amber-800">{mirDocs.length} document{mirDocs.length === 1 ? '' : 's'} across {ordered.length} request{ordered.length === 1 ? '' : 's'}</span>
-              </div>
-              <Button size="sm" variant="ghost" className="h-7 text-xs gap-1 text-amber-900 hover:bg-amber-100" onClick={() => setMirOpen(true)}>
-                <Plus className="w-3 h-3" /> New MIR
-              </Button>
-            </div>
-            <div className="divide-y divide-amber-100">
-              {ordered.map(([batchId, docs]) => {
-                const ts = docs[0].mir_requested_at || docs[0].requested_at;
-                const collected = docs.filter(d => d.status === 'uploaded' || d.status === 'approved').length;
-                return (
-                  <div key={batchId} className="px-4 py-3">
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <p className="text-xs font-medium text-amber-900">
-                        Sent {ts ? new Date(ts).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}
-                      </p>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] text-amber-800">{collected} of {docs.length} uploaded, {docs.filter(d => d.status === 'approved').length} checked</span>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-6 text-[11px] gap-1 text-amber-900 hover:bg-amber-100 px-2"
-                          onClick={() => void openMirResend(batchId, docs)}
-                          disabled={resendingBatchId === batchId}
-                        >
-                          <Mail className="w-3 h-3" /> {resendingBatchId === batchId ? 'Sending…' : 'Resend'}
-                        </Button>
-                      </div>
-                    </div>
-                    <ul className="space-y-0.5">
-                      {docs.map(d => {
-                        
-                        return (
-                          <li key={d.id} className="flex items-center gap-2 text-xs text-foreground/80">
-                            <span className={cn("inline-flex items-center justify-center w-1.5 h-1.5 rounded-full", d.status === 'approved' ? 'bg-emerald-500' : d.status === 'uploaded' ? 'bg-blue-500' : 'bg-slate-400')} />
-                            <span className="flex-1 truncate">{d.name}</span>
-                            <span className="text-[10px] text-muted-foreground">{BROKER_STATUS_LABEL[statusFromRequest(d)]}</span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })()}
-
-      {duplicateDocs.length > 0 && (
-        <p className="text-xs text-muted-foreground rounded-lg border border-dashed border-border px-3 py-2" data-testid="checklist-duplicates">
-          {duplicateDocs.length} {duplicateDocs.length === 1 ? 'item here is' : 'items here are'} already on the fact-find checklist above, so {duplicateDocs.length === 1 ? 'it is' : 'they are'} {showDuplicates ? 'shown below as well' : 'hidden here and not requested twice'}.{' '}
-          <button type="button" className="underline underline-offset-2 text-foreground" onClick={() => setShowDuplicates(v => !v)}>{showDuplicates ? 'Hide' : 'Show'}</button>
-        </p>
-      )}
-
-      {visibleDocs.length > 0 && <DocumentProgress statuses={visibleDocs.filter(counted).map(requestedStatus)} />}
-
-      <div className="space-y-6" data-testid="deal-request-groups">
-        {groups.map(group => (
-          <DocumentGroup key={group.title} title={group.title} statuses={group.items.filter(counted).map(requestedStatus)}>
-            {group.items.map(doc => {
-              const files = filesOf(doc); const status = statusFromRequest(doc);
-              // Marked complete by the client through a link: something has arrived, but no file is held here.
-              const marked = !files.length && !!doc.file_name && doc.status !== 'pending';
-              const provided = files.length > 0 || marked;
-              const quiet = 'h-11 sm:h-9 gap-1.5 text-muted-foreground';
-              return <DocumentCard key={doc.id} testId={`deal-doc-${doc.id}`} name={doc.name} description={doc.description} who={applicants.find(a => a.id === doc.applicant_id)?.name}
-                status={status} unsent={!doc.requested_at} requestedAt={doc.mir_requested_at || doc.requested_at} uploadedAt={provided ? doc.uploaded_at : null} files={files} reason={doc.rejection_reason} sample={isPreviewMode}
-                busy={busyDoc === doc.id} disabled={!!busyDoc}
-                badges={<>
-                  {isBankStatementRequest(doc) && <BankStatementsChip />}
-                  {doc.is_mir && <Badge variant="outline" className="text-[11px] gap-1 bg-warning/10 border-warning/40"><AlertTriangle className="w-3 h-3" /> MIR</Badge>}
-                  {checklistItemFor(doc) && <Badge variant="outline" data-testid="also-on-checklist" className="text-[11px] text-muted-foreground">{doc.requested_at && askedThroughChecklist(doc, true) ? 'Asked for on the checklist above — not chased here' : 'Also on checklist above'}</Badge>}
-                </>}
-                note={marked ? <p className="text-sm text-muted-foreground">{doc.file_name} — no file is held in Connect.</p> : undefined}
-                onDeleteFile={doc.files?.length ? file => void deleteUploadedFile(doc.id, file as DocumentRequestFile) : undefined}
-                onApprove={provided && status !== 'checked' ? () => void updateStatus(doc.id, 'approved') : undefined}
-                onDecline={provided && status !== 'reupload' ? () => setDeclining(doc) : undefined}
-                onRemove={() => setRemoving(doc)}
-                more={<>
-                  {doc.status !== 'approved' && <>
-                    <input type="file" multiple className="hidden" aria-label={`Upload ${doc.name}`} ref={el => { fileInputRefs.current[doc.id] = el; }}
-                      onChange={e => { const fs = e.target.files; if (fs && fs.length > 0) void handleFileUpload(doc.id, fs); e.target.value = ''; }} />
-                    <Button variant="outline" size="sm" className="h-11 sm:h-9 gap-1.5" onClick={() => fileInputRefs.current[doc.id]?.click()}><Upload className="w-4 h-4" />{provided ? 'Add file' : 'Upload'}</Button>
-                    {!provided && <Button variant="ghost" size="sm" className={quiet} disabled={!!busyDoc} title="You already have it another way" onClick={() => void updateStatus(doc.id, 'approved')}><CheckCircle2 className="w-4 h-4" />Mark provided</Button>}
-                  </>}
-                  {doc.status === 'approved' && !doc.file_path && <Button variant="ghost" size="sm" className={quiet} disabled={!!busyDoc} onClick={() => void updateStatus(doc.id, 'pending')}>Undo</Button>}
-                  <Button variant="ghost" size="sm" className={quiet} aria-expanded={editingDoc === doc.id} onClick={() => setEditingDoc(current => current === doc.id ? '' : doc.id)}>{editingDoc === doc.id ? 'Done' : 'Edit wording'}</Button>
-                </>}>
-                {editingDoc === doc.id && <div className="grid gap-2 rounded-lg bg-muted/50 p-3">
-                  <Input value={doc.name} onChange={e => updateDocumentName(doc.id, e.target.value)} onBlur={() => saveDocumentName(doc.id)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} disabled={savingDocId === doc.id} aria-label="Document name" />
-                  <Input value={doc.description ?? ''} onChange={e => updateDocumentDescription(doc.id, e.target.value)} onBlur={() => saveDocumentDescription(doc.id)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} placeholder="Note or instructions" aria-label="Note or instructions, shown to the client" />
-                  <p className="text-xs text-muted-foreground">The client sees both of these on their upload page.</p>
-                </div>}
-              </DocumentCard>;
-            })}
-          </DocumentGroup>
-        ))}
-        {!isLoading && visibleDocs.length === 0 && <p className="text-sm text-muted-foreground">No documents here yet. Add a checklist or a single document below.</p>}
-      </div>
-
-      <RemovedRequests sample={isPreviewMode} rows={removedDocuments.filter(d => activeApplicantId === 'all' || d.applicant_id === targetApplicantId).map(d => ({ id: d.id, name: d.name, who: applicants.find(a => a.id === d.applicant_id)?.name, removedAt: d.removed_at, files: filesOf(d) }))} />
-
-      {activeApplicantId !== 'all' && (
-        <div className="space-y-2">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs text-muted-foreground">Add one document to:</span>
-            {PORTAL_SECTIONS.map(section => (
-              <Button key={section} variant="outline" size="sm" className="h-8 text-xs gap-1" onClick={() => {
-                // Bank Statements starts with the broker's saved BankStatements link, or one already used on this deal.
-                const existing = documents.map(d => (d.description || '').match(/(https?:\/\/[^\s]*bankstatements\.com\.au[^\s]*)/i)?.[1]).find(Boolean);
-                setNewDocDescription(section !== 'Bank Statements' ? '' : brokerBankUrl ? `Use ${brokerBankUrl}` : existing ?? '');
-                setAddingTo({ section, applicantId: targetApplicantId });
-              }}><Plus className="w-3 h-3" /> {section}</Button>
-            ))}
-          </div>
-          {addingTo && addingTo.applicantId === targetApplicantId && (
-            <div className="bg-muted/50 rounded-lg p-3 space-y-2">
-              <p className="text-xs font-medium">New document in {addingTo.section}</p>
-              <Input placeholder="Document name" value={newDocName} onChange={e => setNewDocName(e.target.value)} className="h-9 text-sm" autoFocus />
-              <Input placeholder="Instructions for the client (optional)" value={newDocDescription} onChange={e => setNewDocDescription(e.target.value)} className="h-9 text-sm" />
-              <div className="flex gap-2">
-                <Button size="sm" className="h-8 text-xs" onClick={addDocumentRequest} disabled={!newDocName.trim()}>Add</Button>
-                <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => { setAddingTo(null); setNewDocName(''); setNewDocDescription(''); }}>Cancel</Button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Templates quick-add — moved to bottom for less clutter */}
-      <div className="flex items-center gap-2 flex-wrap bg-muted/30 rounded-lg p-2.5">
-        <span className="text-xs text-muted-foreground flex items-center gap-1">
-          <Sparkles className="w-3 h-3" /> Add checklist
-          {activeApplicantId !== 'all' && activeApplicantId !== 'unassigned'
-            ? ` for ${applicants.find(a => a.id === activeApplicantId)?.name || 'applicant'}:`
-            : ' (unassigned):'}
-        </span>
-        {templates.map(t => (
-          <Button key={t.id} variant="outline" size="sm" className="h-7 text-xs" onClick={() => chooseTemplate(t, targetApplicantId)}>
-            + {t.name}
-          </Button>
-        ))}
-        {templates.length === 0 && (
-          <span className="text-xs text-muted-foreground italic">No templates yet — add some in Settings → Document Templates.</span>
-        )}
-      </div>
-
-      <div className="space-y-2 rounded-lg border border-primary/20 bg-primary/5 p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-xs">
-            <p className="font-medium">
-              {allOutstandingDocs.length > 0
-                ? <span data-testid="ready-to-request">{allOutstandingDocs.length} document{allOutstandingDocs.length === 1 ? '' : 's'} ready to request{toSend.again.length > 0 && ` (${toSend.again.length} asked for before and still outstanding)`}</span>
-                : documents.length === 0
-                  ? 'Add a checklist, then request documents from the client'
-                  : 'All documents have been requested from the client'}
-            </p>
-            <p className="text-muted-foreground">Documents are only visible to the client once you click Request.</p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {allOutstandingDocs.length > 0 ? (
-              <Button size="sm" className="h-8 text-xs gap-1.5" data-testid="request-documents-send" onClick={openRequest}>
-                <Send className="w-3.5 h-3.5" /> {`Request Documents (${allOutstandingDocs.length})`}
-              </Button>
-            ) : (
-              <Button size="sm" className="h-8 text-xs gap-1.5" disabled>
-                <Send className="w-3.5 h-3.5" /> Request Documents
-              </Button>
-            )}
-          </div>
-        </div>
-        {actionsSlot}
-      </div>
+  return <>
+    {children ? children(deal) : <DocumentsView find={null} sample={isPreviewMode} overall={null} deal={deal} />}
+      <RequestMirDialog open={mirOpen} onOpenChange={setMirOpen} leadId={leadId} applicants={applicants} isPreviewMode={isPreviewMode} onSent={() => refreshAll()} />
       <DocumentSendDialog send={sending} sample={isPreviewMode} onClose={() => setSending(null)} onResult={afterSend} />
       <DeclineDialog name={declining?.name ?? null} onCancel={() => setDeclining(null)} onConfirm={reason => { const doc = declining; setDeclining(null); if (doc) void updateStatus(doc.id, 'rejected', reason); }} />
       <RemoveDialog target={removing ? { name: removing.name, who: applicants.find(a => a.id === removing.applicant_id)?.name, files: filesOf(removing).length } : null} busy={!!busyDoc} onCancel={() => setRemoving(null)} onConfirm={() => { if (removing) void removeDocumentRequest(removing); }} />
       <TemplateYearDialog open={!!yearCheck} templateName={yearCheck?.template.name ?? ''} clientName={primaryName} items={yearCheck?.template.items ?? []} onCancel={() => setYearCheck(null)} onConfirm={years => void confirmYears(years)} />
-    </div>
-  );
+  </>;
 }

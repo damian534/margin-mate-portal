@@ -46,7 +46,7 @@ describe('what one applicant is told', () => {
 function world(answer?: () => SendOutcome | undefined, signInEmail = 'broker@example.com') {
   const people: Record<string, UpdatePerson> = { [ONE]: { signed_at: AT, doc_mode: 'manual', doc_request: { items: ['medicare', 'contract_of_sale'] }, doc_updates: { contract_of_sale: { at: AT } }, document_requests: [row('medicare', 'rejected', 'Blurry')] }, [TWO]: sam() };
   const sent = new Map<string, Outgoing>(); const records: EmailRecord[] = []; const dropped: string[] = [];
-  const person = (id: string, name: string, email: string, primary: boolean) => ({ applicantId: id, name, firstName: name.split(' ')[0], primary, email, badEmail: null, lastEmailedAt: null, link: { factFindId: FIND, applicantId: id, expiresAt: null }, updates: documentUpdates(people[id], 'buying') });
+  const person = (id: string, name: string, email: string, primary: boolean) => ({ applicantId: id, name, firstName: name.split(' ')[0], primary, email, badEmail: null, lastEmailedAt: null, link: { factFindId: FIND, applicantId: id, expiresAt: null }, updates: documentUpdates(people[id], 'buying'), updatesAskingDeclined: documentUpdates(people[id], 'buying', true) });
   const deps: Deps = {
     caller: async () => ({ id: 'u', signInEmail, email: 'broker@example.com', name: 'TEST Broker', roles: ['broker_staff'] }),
     context: async (): Promise<EmailContext> => ({ leadId: LEAD, factFindId: FIND, clientEmail: 'alex@example.com', clientFirstName: 'Alex', link: null, recipients: [person(ONE, 'Alex Dummy', 'alex@example.com', true), person(TWO, 'Sam Dummy', 'sam@example.com', false)] }),
@@ -59,6 +59,12 @@ function world(answer?: () => SendOutcome | undefined, signInEmail = 'broker@exa
   return { call, people, sent, records, dropped, deps };
 }
 describe('Send updates to one applicant', () => {
+  it('re-request preview adds every declined document without saving it, and that exact email sends once it is asked for', async () => {
+    const w = world(); const ask = { applicant_id: ONE }; expect((await w.call('update_preview', ask)).body.body).not.toContain('Blurry');
+    const preview = (await w.call('update_preview', { ...ask, ask_declined: true })).body; expect(preview.body).toContain('needs re-upload: Blurry'); expect(preview.held).toEqual([]); expect(w.people[ONE].doc_updates).toEqual({ contract_of_sale: { at: AT } }); expect(w.sent.size).toBe(0);
+    expect((await w.call('update_send', { ...ask, to: preview.to, body: preview.body, ask_declined: true })).status).toBe(409); // not asked for yet, so refused
+    (w.people[ONE].doc_updates as Record<string, unknown>).medicare = { at: AT, reupload: true }; expect((await w.call('update_send', { ...ask, to: preview.to, body: preview.body })).status).toBe(200); expect([...w.sent.values()].map(email => email.to)).toEqual(['alex@example.com']);
+  });
   it('three declines and one extra document are one email, to that applicant only, and then nothing is pending', async () => {
     const w = world(); const preview = (await w.call('update_preview')).body; expect(w.sent.size).toBe(0);
     expect(preview).toMatchObject({ name: 'Sam Dummy', to: 'sam@example.com', subject: 'Documents needed for your application — Margin Connect' });

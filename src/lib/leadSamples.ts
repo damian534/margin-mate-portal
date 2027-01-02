@@ -38,7 +38,7 @@ export function sampleLeadTasks(now = Date.now()) {
 /** The made-up deal a sample fact find belongs to on the Onboarding board. */
 export const sampleOnboardingDealId = (factFindId: string) => `sample-lead-ob-${factFindId.replace('sample-', '')}`;
 /**
- * Made-up Onboarding deals for sample mode: six carry the sample fact finds (one per journey stage, plus two awaiting
+ * Made-up Onboarding deals for sample mode: seven carry the sample fact finds (one per journey stage, plus two awaiting
  * review) and four have no fact find, so every merged column has a card to look at and move.
  */
 export function sampleOnboardingLeads(now = Date.now()) {
@@ -52,6 +52,7 @@ export function sampleOnboardingLeads(now = Date.now()) {
     deal(4, 'Dana', 'Example', 'pending_documents', 1_250_000, 3), deal(5, 'Eli', 'Mock', 'pending_documents', 540_000, 2),
     deal(7, 'Harper', 'NoFactFind', 'pending_documents', 700_000, 8), deal(8, 'Indi', 'Extras', 'pending_additional_docs', 830_000, 4),
     deal(9, 'Jules', 'Handover', 'sent_for_onboarding', 415_000, 2), deal(10, 'Kai', 'Starter', 'onboarding', null, 1),
+    deal(11, 'Jordan', 'Joint', 'pending_documents', 780_000, 2),
   ];
 }
 

@@ -1,16 +1,15 @@
 import { useState, useEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { Toaster as Sonner } from '@/components/ui/sonner';
-import {
-  FileText, Upload, CheckCircle2, Clock, XCircle, Shield, ExternalLink
-} from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { FileText, Upload, CheckCircle2, Shield, ExternalLink, Loader2 } from 'lucide-react';
+import { Tick } from '@/components/documents/DocumentCard';
+import { ClientAttention, ClientPill, ClientProgress, type ClientStatus } from '@/components/documents/ClientDocuments';
+import { samplePortal } from '@/lib/factFindSamples';
 import { extractFirstUrl } from '@/lib/extractUrl';
-import { portalGroups } from '@/lib/brokerDocuments';
+import { brokerSummary, portalGroups, statusFromRequest } from '@/lib/brokerDocuments';
 import { BANKSTATEMENTS_BUTTON, bankStatementsHref, isBankStatementRequest } from '../../supabase/functions/_shared/factFindDocuments';
 
 // Render text with URLs (and bare domains like bankstatements.com.au) as clickable links
@@ -52,16 +51,12 @@ interface DocumentRequest {
   files?: { id: string; file_name: string; uploaded_at: string }[];
 }
 
-const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.ReactNode }> = {
-  pending: { label: 'Required', color: 'bg-amber-100 text-amber-700', icon: <Clock className="w-3 h-3" /> },
-  uploaded: { label: 'Uploaded', color: 'bg-blue-100 text-blue-700', icon: <CheckCircle2 className="w-3 h-3" /> },
-  approved: { label: 'Approved', color: 'bg-green-100 text-green-700', icon: <CheckCircle2 className="w-3 h-3" /> },
-  rejected: { label: 'Resubmit', color: 'bg-red-100 text-red-700', icon: <XCircle className="w-3 h-3" /> },
-};
+const STATUS: Record<string, ClientStatus> = { pending: 'todo', uploaded: 'uploaded', approved: 'checked', rejected: 'again' };
 
 export default function ClientPortal() {
   const { token } = useParams<{ token: string }>();
-  const [loading, setLoading] = useState(true);
+  const demo = token === 'preview';
+  const [loading, setLoading] = useState(true); const [sending, setSending] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [leadName, setLeadName] = useState('');
   const [applicantName, setApplicantName] = useState<string | null>(null);
@@ -87,22 +82,22 @@ export default function ClientPortal() {
     const urlParams = new URLSearchParams(window.location.search);
     const applicantId = urlParams.get('applicant');
     const apiUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/client-portal?token=${encodeURIComponent(token)}${applicantId ? `&applicant=${encodeURIComponent(applicantId)}` : ''}`;
-    const res = await fetch(apiUrl);
+    const res = demo ? null : await fetch(apiUrl);
 
-    if (!res.ok) {
+    if (res && !res.ok) {
       const errData = await res.json().catch(() => ({}));
       setError(errData.error || 'This link is invalid or has expired.');
       setLoading(false);
       return;
     }
 
-    const data = await res.json();
+    const data = res ? await res.json() : samplePortal();
     setLeadId(data.lead_id);
     setLeadName(data.lead_name);
     setApplicantName(data.applicant_name || null);
-    setLeadEmail(data.lead_email || '');
+    setLeadEmail(('lead_email' in data && data.lead_email) || '');
     setBankLink(bankStatementsHref(data.bank_link));
-    setLeadPhone(data.lead_phone || '');
+    setLeadPhone(('lead_phone' in data && data.lead_phone) || '');
     // Split lead_name into first/last
     const nameParts = (data.lead_name || '').split(' ');
     setLeadFirstName(nameParts[0] || '');
@@ -117,18 +112,18 @@ export default function ClientPortal() {
     const list = Array.from(files);
     if (list.length === 0) return;
 
-    let successCount = 0;
+    setSending(docId); let successCount = 0;
     const newFileEntries: { id: string; file_name: string; uploaded_at: string }[] = [];
     for (const file of list) {
+      if (demo) { successCount++; newFileEntries.push({ id: crypto.randomUUID(), file_name: file.name, uploaded_at: new Date().toISOString() }); continue; }
       const formData = new FormData();
       formData.append('file', file);
       formData.append('token', token!);
       formData.append('document_id', docId);
 
-      const res = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/client-portal-upload`,
-        { method: 'POST', body: formData }
-      );
+      // A dropped connection is said plainly and never leaves the buttons locked.
+      const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/client-portal-upload`, { method: 'POST', body: formData }).catch(() => null);
+      if (!res) { toast.error(`We couldn’t upload “${file.name}”. Please check your connection and try again.`); continue; }
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
@@ -139,6 +134,7 @@ export default function ClientPortal() {
       newFileEntries.push({ id: crypto.randomUUID(), file_name: file.name, uploaded_at: new Date().toISOString() });
     }
 
+    setSending('');
     if (successCount > 0) {
       toast.success(successCount === 1 ? 'File uploaded' : `${successCount} files uploaded`);
       setDocuments(prev => prev.map(d => d.id === docId
@@ -193,156 +189,99 @@ export default function ClientPortal() {
 
   if (!leadId) return null;
 
-  return (
-      <div className="min-h-screen bg-background font-[Poppins,sans-serif]">
-        <Sonner />
-        <div className="max-w-2xl mx-auto p-4 py-8 space-y-6">
-          <div className="text-center space-y-2">
-            <h1 className="text-2xl font-semibold">Welcome, {applicantName || leadName}</h1>
-            <p className="text-sm text-muted-foreground">Please upload the requested documents below.</p>
+  const measure = brokerSummary(documents.map(doc => statusFromRequest({ status: doc.status, requested_at: 'sent' })));
+  const again = documents.filter(doc => doc.status === 'rejected'); const people = new Set(documents.map(doc => doc.applicant_id).filter(Boolean));
+  // Each person's link holds only their own documents. An older link for the whole deal also lists the ones asked of nobody in particular: those are Shared.
+  const shared = people.size ? documents.filter(doc => !doc.applicant_id && doc.status !== 'rejected') : []; const own = documents.filter(doc => doc.status !== 'rejected' && !shared.includes(doc));
+  const nextId = [...again, ...portalGroups(own).flatMap(group => group.items), ...shared].find(doc => doc.status === 'rejected' || doc.status === 'pending')?.id;
+  const card = (doc: DocumentRequest) => {
+    // Bank statements go through the brokerage's BankStatements link, with uploading kept as the fallback.
+    const bankHref = isBankStatementRequest(doc) ? (bankLink ?? bankStatementsHref(extractFirstUrl(doc.description))) : null;
+    const uploadOpen = !bankHref || !!uploadShown[doc.id] || doc.status === 'rejected' || (doc.files?.length ?? 0) > 0;
+    const next = doc.id === nextId; const status = STATUS[doc.status] ?? 'todo'; const files = doc.files?.length ? doc.files : doc.file_name ? [{ id: doc.id, file_name: doc.file_name, uploaded_at: '' }] : [];
+    return <div key={doc.id} className="docs-card rounded-xl border border-border bg-card p-5 space-y-4" data-testid={`portal-doc-${doc.id}`}>
+      <div className="space-y-2"><div className="flex items-start justify-between gap-3"><h3 className="min-w-0 text-lg font-semibold leading-6 break-words">{doc.name}</h3>{status === 'checked' && <Tick label="Checked" />}</div><ClientPill status={status} />
+        {doc.description && <p className="text-[15px] leading-6 text-muted-foreground whitespace-pre-wrap break-words">{linkify(doc.description)}</p>}</div>
+      {doc.status === 'rejected' && <p className="rounded-lg bg-destructive/5 p-4 text-[15px] leading-6 font-medium text-destructive" data-testid="portal-reason">Please send this again{doc.rejection_reason ? `: ${doc.rejection_reason}` : '.'}</p>}
+      {files.length > 0 && <ul className="space-y-2">{files.map(f => <li key={f.id} className="flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 text-sm"><FileText className="w-4 h-4 shrink-0 text-muted-foreground" /><span className="truncate">{f.file_name}</span></li>)}</ul>}
+      {doc.status !== 'approved' && <>
+        {bankHref && (
+          <div className="space-y-2" data-testid="portal-bank-link">
+            <Button asChild variant={next ? 'default' : 'outline'} className="w-full min-h-12 h-auto py-3 text-base gap-2 whitespace-normal text-center">
+              <a href={bankHref} target="_blank" rel="noopener noreferrer">
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                {BANKSTATEMENTS_BUTTON}
+              </a>
+            </Button>
+            <p className="text-sm text-muted-foreground leading-6">Use this secure link so we get the right statements first time. You’ll sign in to your bank on BankStatements’ secure site and pick the accounts — your statements come straight to us. Once you’ve sent them, we’ll mark this received when they arrive.</p>
+            {!uploadOpen && <button type="button" className="min-h-11 text-sm text-muted-foreground underline underline-offset-4" onClick={() => setUploadShown(prev => ({ ...prev, [doc.id]: true }))}>or upload a PDF instead</button>}
           </div>
-
-          {documents.length === 0 ? (
-            <Card>
-              <CardContent className="py-8 text-center">
-                <FileText className="w-10 h-10 text-muted-foreground mx-auto mb-3" />
-                <p className="text-muted-foreground">No documents have been requested yet.</p>
-              </CardContent>
-            </Card>
-          ) : (
-            (() => {
-              return (
-                <div className="space-y-6">
-                  {portalGroups(documents).map(({ title: section, items }) => (
-                    <div key={section} className="space-y-3">
-                      <h2 className="text-sm font-semibold uppercase tracking-wider text-primary px-1">{section}</h2>
-                      <div className="space-y-3">
-                        {items.map(doc => {
-                const statusCfg = STATUS_CONFIG[doc.status] || STATUS_CONFIG.pending;
-                // Bank statements go through the brokerage's BankStatements link, with uploading kept as the fallback.
-                const bankHref = isBankStatementRequest(doc) ? (bankLink ?? bankStatementsHref(extractFirstUrl(doc.description))) : null;
-                const uploadOpen = !bankHref || !!uploadShown[doc.id] || doc.status === 'rejected' || (doc.files?.length ?? 0) > 0;
-                return (
-                  <Card key={doc.id}>
-                    <CardContent className="p-4 space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-start gap-2">
-                          <FileText className="w-4 h-4 text-muted-foreground mt-0.5 shrink-0" />
-                          <div>
-                            <p className="text-sm font-medium">{doc.name}</p>
-                            {doc.description && <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words">{linkify(doc.description)}</p>}
-                          </div>
-                        </div>
-                        <Badge variant="outline" className={cn("shrink-0 text-[10px] gap-1", statusCfg.color)}>
-                          {statusCfg.icon} {statusCfg.label}
-                        </Badge>
-                      </div>
-
-                      {(doc.files && doc.files.length > 0) ? (
-                        <div className="space-y-1">
-                          {doc.files.map(f => (
-                            <p key={f.id} className="text-xs text-muted-foreground bg-muted/50 rounded p-2 flex items-center gap-1.5">
-                              <FileText className="w-3 h-3 shrink-0" /> <span className="truncate">{f.file_name}</span>
-                            </p>
-                          ))}
-                        </div>
-                      ) : doc.file_name ? (
-                        <p className="text-xs text-muted-foreground bg-muted/50 rounded p-2 flex items-center gap-1.5">
-                          <FileText className="w-3 h-3" /> {doc.file_name}
-                        </p>
-                      ) : null}
-
-                      {doc.status === 'rejected' && doc.rejection_reason && (
-                        <p className="text-xs text-destructive bg-destructive/10 rounded p-2">
-                          Please resubmit: {doc.rejection_reason}
-                        </p>
-                      )}
-
-                      {(doc.status === 'pending' || doc.status === 'rejected' || doc.status === 'uploaded') && (
-                        <>
-                          {bankHref && (
-                            <div className="space-y-2" data-testid="portal-bank-link">
-                              <Button asChild className="w-full min-h-11 h-auto py-2.5 gap-1.5 rounded-full whitespace-normal text-center">
-                                <a href={bankHref} target="_blank" rel="noopener noreferrer">
-                                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                                  {BANKSTATEMENTS_BUTTON}
-                                </a>
-                              </Button>
-                              <p className="text-xs text-muted-foreground leading-5">Use this secure link so we get the right statements first time. You’ll sign in to your bank on BankStatements’ secure site and pick the accounts — your statements come straight to us. Once you’ve sent them, we’ll mark this received when they arrive.</p>
-                              {!uploadOpen && <button type="button" className="min-h-11 text-xs text-muted-foreground underline underline-offset-4" onClick={() => setUploadShown(prev => ({ ...prev, [doc.id]: true }))}>or upload a PDF instead</button>}
-                            </div>
-                          )}
-                          {(() => {
-                            const linkHref = bankHref ? null : extractFirstUrl(doc.description);
-                            if (!linkHref) return null;
-                            const isBankStatements = /bankstatements/i.test(`${doc.name} ${doc.description ?? ''}`);
-                            return (
-                              <Button
-                                asChild
-                                size="sm"
-                                className="w-full gap-1.5 rounded-full"
-                              >
-                                <a href={linkHref} target="_blank" rel="noopener noreferrer">
-                                  <ExternalLink className="w-3.5 h-3.5" />
-                                  {isBankStatements ? 'Open bankstatements.com.au' : 'Open link'}
-                                </a>
-                              </Button>
-                            );
-                          })()}
-                          <input
-                            type="file"
-                            multiple
-                            className="hidden"
-                            ref={(el) => { fileInputRefs.current[doc.id] = el; }}
-                            onChange={(e) => {
-                              const files = e.target.files;
-                              if (files && files.length > 0) handleFileUpload(doc.id, files);
-                              e.target.value = '';
-                            }}
-                          />
-                          {uploadOpen && <Button
-                            variant="outline"
-                            size="sm"
-                            className="w-full gap-1.5 rounded-full"
-                            onClick={() => fileInputRefs.current[doc.id]?.click()}
-                          >
-                            <Upload className="w-3.5 h-3.5" />
-                            {doc.status === 'rejected'
-                              ? 'Upload Again'
-                              : (doc.files && doc.files.length > 0) || doc.file_name
-                                ? 'Add Another File'
-                                : 'Upload File(s)'}
-                          </Button>}
-                          {/(bankstatements\.com\.au|bankstatements)/i.test(`${doc.name} ${doc.description ?? ''}`) && (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="w-full gap-1.5 rounded-full"
-                              disabled={!!marking[doc.id]}
-                              onClick={() => handleMarkComplete(doc.id)}
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              {marking[doc.id] ? 'Saving…' : "I've completed this via the link"}
-                            </Button>
-                          )}
-                        </>
-                      )}
-                    </CardContent>
-                  </Card>
-                );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              );
-            })()
-          )}
-
-          <p className="text-xs text-center text-muted-foreground pt-4">
-            Your information is securely transmitted and stored. If you have any questions, please contact your broker.
-          </p>
-        </div>
-      </div>
-    );
+        )}
+        {(() => {
+          const linkHref = bankHref ? null : extractFirstUrl(doc.description);
+          if (!linkHref) return null;
+          const isBankStatements = /bankstatements/i.test(`${doc.name} ${doc.description ?? ''}`);
+          return (
+            <Button
+              asChild
+              variant="outline"
+              className="w-full h-12 text-base gap-2"
+            >
+              <a href={linkHref} target="_blank" rel="noopener noreferrer">
+                <ExternalLink className="w-3.5 h-3.5" />
+                {isBankStatements ? 'Open bankstatements.com.au' : 'Open link'}
+              </a>
+            </Button>
+          );
+        })()}
+        <input
+          type="file"
+          multiple
+          className="hidden"
+          aria-label={`Upload ${doc.name}`}
+          ref={(el) => { fileInputRefs.current[doc.id] = el; }}
+          onChange={(e) => {
+            const files = e.target.files;
+            if (files && files.length > 0) handleFileUpload(doc.id, files);
+            e.target.value = '';
+          }}
+        />
+        {uploadOpen && <Button
+          variant={next && !bankHref ? 'default' : 'outline'}
+          className="w-full h-12 text-base gap-2"
+          disabled={!!sending}
+          onClick={() => fileInputRefs.current[doc.id]?.click()}
+        >
+          {sending === doc.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+          {sending === doc.id ? 'Uploading…' : doc.status === 'rejected'
+            ? 'Upload again'
+            : (doc.files && doc.files.length > 0) || doc.file_name
+              ? 'Add another file'
+              : 'Upload'}
+        </Button>}
+        {/(bankstatements\.com\.au|bankstatements)/i.test(`${doc.name} ${doc.description ?? ''}`) && (
+          <Button
+            variant="secondary"
+            className="w-full h-12 text-base gap-2"
+            disabled={!!marking[doc.id]}
+            onClick={() => handleMarkComplete(doc.id)}
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            {marking[doc.id] ? 'Saving…' : "I've completed this via the link"}
+          </Button>
+        )}
+      </>}
+    </div>;
+  };
+  return <main className="ff-paper min-h-dvh font-[Poppins,sans-serif] pb-16">
+    <Sonner />
+    <section className="docs-calm mx-auto max-w-xl space-y-10 px-5 pt-8">
+      {demo && <p className="border-l-2 border-warning pl-3 text-sm text-muted-foreground">Sample page. Nothing you choose here is uploaded or saved.</p>}
+      <ClientProgress name={`Welcome, ${applicantName || leadName}`} docs={measure} business="Your broker" {...(documents.length ? {} : { title: 'Nothing to do yet.', hint: 'No documents have been requested yet.' })} />
+      <ClientAttention count={again.length}>{again.map(card)}</ClientAttention>
+      {portalGroups(own).map(({ title, items }) => <div key={title} className="space-y-4"><h2 className="text-xl font-semibold">{title === 'Identity' ? 'Your ID' : title}</h2>{items.map(card)}</div>)}
+      {shared.length > 0 && <div className="space-y-4" data-testid="portal-shared"><h2 className="text-xl font-semibold">Shared</h2>{shared.map(card)}</div>}
+      <p className="text-sm leading-6 text-muted-foreground">Your information is sent and stored securely. If you have any questions, please contact your broker.</p>
+    </section>
+  </main>;
 }

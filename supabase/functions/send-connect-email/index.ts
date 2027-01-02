@@ -82,7 +82,7 @@ Deno.serve(async req => {
             // deno-lint-ignore no-explicit-any
             const links = new Set((row.fact_find_links ?? []).map((link: any) => link.id));
             const last = sentLog.filter(entry => entry.link_id ? links.has(entry.link_id) : sameAddress(entry.to, person.email)).map(entry => String(entry.at)).sort().at(-1) ?? null;
-            return { ...person, link: { factFindId: find.id, applicantId: person.applicantId, expiresAt: expiry(row) }, lastEmailedAt: last, updates: documentUpdates(row, find.doc_purpose) };
+            return { ...person, link: { factFindId: find.id, applicantId: person.applicantId, expiresAt: expiry(row) }, lastEmailedAt: last, updates: documentUpdates(row, find.doc_purpose), updatesAskingDeclined: documentUpdates(row, find.doc_purpose, true) };
           }) : [],
           notOnFactFind: find ? notOnFactFind(lead, people, dealRead.data ?? [], contact ? { name: `${contact.first_name ?? ''} ${contact.last_name ?? ''}`.trim(), email: contact.email } : null) : [],
         };

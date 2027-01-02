@@ -1,6 +1,6 @@
 // Made-up fact finds for sample (preview) mode: one per journey stage, plus a completed pair awaiting review so the
 // Request documents flow can be tried. Nothing here is ever saved or sent.
-import { documentChecklist } from '../../supabase/functions/_shared/factFindDocuments';
+import { documentChecklist, type DocState } from '../../supabase/functions/_shared/factFindDocuments';
 import type { FactFindApplicantRow, FactFindRow } from './factFindBroker';
 
 const iso = (now: number, daysAgo: number) => new Date(now - daysAgo * 86_400_000).toISOString();
@@ -41,5 +41,38 @@ export function sampleFactFinds(now = Date.now()): FactFindRow[] {
         person('sample-a6', names[5], now, { ...signed(names[5], now), signed_at: iso(now, 1), doc_mode: 'manual', answers: POSITION_ANSWERS, document_requests: [{ id: 'sample-a6-doc-0', name: 'Passport photo page', fact_find_item: 'passport', status: 'uploaded', document_request_files: [{ id: 'sample-a6-file-0', file_name: 'passport.jpg', uploaded_at: iso(now, 1) }] }] }),
         person('sample-a7', names[6], now, { ...signed(names[6], now), signed_at: iso(now, 1), display_order: 1, doc_mode: 'manual', doc_id_type: 'licence', answers: { dependants: 2, dependant_ages: [4, 9], jobs: [{ id: 'sample-job-2', type: 'self_employed', structure: 'sole_trader', bas_registered: 'yes', employer: 'Sample Trading', role: 'Owner' }] } as never }),
       ] },
+    // A couple part-way through their documents, one of Jordan's and one of Riley's sent back. Their deal also has its own requests (sampleDealDocuments).
+    jointSample(now),
   ];
 }
+const JORDAN = 'Jordan Joint (Sample)'; const RILEY = 'Riley Joint (Sample)';
+function jointSample(now: number): FactFindRow {
+  const doc = (who: string, key: string, name: string, status: string, reason?: string) => ({ id: `${who}-${key}`, name, fact_find_item: key, status, rejection_reason: reason ?? null, reviewed_at: status === 'uploaded' ? null : iso(now, 1), uploaded_at: iso(now, 2), document_request_files: [{ id: `${who}-${key}-file`, file_name: `${key.replace(/_/g, '-')}.pdf`, uploaded_at: iso(now, 2) }] });
+  const asked = { doc_mode: 'manual', doc_request: { requested_at: iso(now, 2.5), items: ['photo_id', 'medicare', 'payslip_recent', 'payslip_previous', 'bank_statements'], custom: [] } };
+  return { ...row('sample-11', JORDAN, now, person('sample-a11', JORDAN, now), { doc_purpose: 'buying', next_steps: ticks(now, 'review', 'mycrm_pack', 'credit_check', 'send_request'), stage: 'documents_requested', stage_basis: 'documents_requested', stage_set_at: iso(now, 2), stage_history: [{ at: iso(now, 2), by_name: 'Sample Broker', from: 'fact_find_completed', to: 'documents_requested' }] }),
+    fact_find_applicants: [
+      person('sample-a11', JORDAN, now, { ...signed(JORDAN, now), ...asked, email: 'sample.ob11@example.com', document_requests: [doc('sample-a11', 'passport', 'Passport photo page', 'approved'), doc('sample-a11', 'medicare', 'Medicare card', 'approved'), doc('sample-a11', 'payslip_recent', 'Most recent payslip', 'rejected', 'The year-to-date figure is cut off. Please send the whole page.'), doc('sample-a11', 'payslip_previous', 'Previous payslip', 'uploaded')] }),
+      person('sample-a12', RILEY, now, { ...signed(RILEY, now), ...asked, display_order: 1, email: 'riley.sample@example.com', document_requests: [doc('sample-a12', 'passport', 'Passport photo page', 'rejected', 'The photo is blurry and we can’t read the number. Please take it again in good light.'), doc('sample-a12', 'medicare', 'Medicare card', 'approved')] }),
+    ] };
+}
+/** The made-up documents requested on the joint sample deal itself: one of Jordan's sent back, one of Riley's to come and one shared. */
+export function sampleDealDocuments(leadId: string, now = Date.now()) {
+  if (leadId !== 'sample-lead-ob-11') return { applicants: [], documents: [] };
+  const doc = (id: string, applicant_id: string | null, section: string, name: string, description: string, status: string, reason: string | null = null) => { const held = status !== 'pending';
+    return { id: `sample-deal-${id}`, lead_id: leadId, name, description, status, file_path: held ? `sample/${id}.pdf` : null, file_name: held ? `${id}.pdf` : null, file_size: null, uploaded_at: held ? iso(now, 1) : null, rejection_reason: reason, created_at: iso(now, 2), applicant_id, section, requested_at: iso(now, 2), files: held ? [{ id: `sample-deal-${id}-file`, document_request_id: `sample-deal-${id}`, file_path: `sample/${id}.pdf`, file_name: `${id}.pdf`, file_size: null, uploaded_at: iso(now, 1) }] : [] }; };
+  return { applicants: [{ id: 'sample-deal-riley', lead_id: leadId, name: RILEY, employment_type: 'PAYG', display_order: 1, email: 'riley.sample@example.com', phone: null }],
+    documents: [doc('car-loan-statement', 'contact-card-primary-applicant', 'Additional', 'Car loan statement', 'Your latest statement, showing what you still owe.', 'rejected', 'This one is from 2025. Please send your latest statement.'), doc('gift-letter', 'sample-deal-riley', 'Additional', 'Gift letter', 'A short signed letter from the person giving you the money.', 'pending'), doc('rates-notice', null, 'Other', 'Council rates notice', 'The latest notice for your current home.', 'uploaded')] };
+}
+/** The client test preview's made-up list part-way through: one checked, one waiting for a check and two sent back. */
+export const SAMPLE_ANSWERS = { first_name: 'Jordan', last_name: 'Sample', jobs: [{ id: 'sample-job', type: 'full_time', employer: 'Sample Employer Pty Ltd', role: 'Sample role' }] } as never;
+export function sampleSentBack(now = Date.now()): DocState {
+  const doc = (item: string, status: string, rejection_reason: string | null = null) => ({ item, status, rejection_reason, files: [{ id: `sample-${item}`, file_name: `${item.replace(/_/g, '-')}.pdf`, uploaded_at: iso(now, 1), test: true }] });
+  return { purpose: null, id_type: 'passport', mode: 'manual', request: { items: ['photo_id', 'medicare', 'payslip_recent', 'payslip_previous', 'bank_statements', 'noa'], custom: [] }, uploads: [doc('passport', 'rejected', 'The photo is blurry and we can’t read the number. Please take it again in good light.'), doc('medicare', 'approved'), doc('payslip_recent', 'rejected', 'The year-to-date figure is cut off. Please send the whole page.'), doc('payslip_previous', 'uploaded')] } as DocState;
+}
+/** /client-portal/preview: the upload page with made-up documents. Nothing is loaded, uploaded or saved. */
+export const samplePortal = () => ({ lead_id: 'sample', lead_name: 'Jordan Sample', applicant_name: 'Jordan Sample', bank_link: null, documents: [
+  { id: 'p1', name: 'Car loan statement', description: 'Your latest statement, showing what you still owe.', status: 'rejected', file_name: 'car-loan.pdf', rejection_reason: 'This one is from 2025. Please send your latest statement.', section: 'Additional', files: [{ id: 'f1', file_name: 'car-loan.pdf', uploaded_at: new Date().toISOString() }] },
+  { id: 'p2', name: 'Most recent payslip', description: 'The full page, including the year-to-date figures.', status: 'approved', file_name: 'payslip.pdf', rejection_reason: null, section: 'Income', files: [{ id: 'f2', file_name: 'payslip.pdf', uploaded_at: new Date().toISOString() }] },
+  { id: 'p3', name: 'Previous payslip', description: null, status: 'uploaded', file_name: 'payslip-2.pdf', rejection_reason: null, section: 'Income', files: [{ id: 'f3', file_name: 'payslip-2.pdf', uploaded_at: new Date().toISOString() }] },
+  { id: 'p4', name: 'Gift letter', description: 'A short signed letter from the person giving you the money.', status: 'pending', file_name: null, rejection_reason: null, section: 'Additional', files: [] },
+] });

@@ -84,7 +84,7 @@ const received = { id: 'r1', name: 'Everyday account statements — last 3 month
 describe('requested-documents checklist (Fact Finds page and deal Documents tab share it)', () => {
   it('lists the whole checklist ID first with a state per item, the count and the BankStatements chip on bank items only', () => {
     render(<BrokerDocuments applicant={applicant([{ fact_find_item: 'medicare', status: 'approved', document_request_files: [{ id: 'f', file_name: 'm.jpg', uploaded_at: '2026-12-10T03:00:00Z' }] }])} find={{ doc_purpose: 'refinancing' } as FactFindRow} />);
-    const groups = within(screen.getByTestId('document-checklist')).getAllByRole('heading', { level: 3 }).map(h => h.textContent);
+    const groups = within(screen.getByTestId('document-checklist')).getAllByRole('heading', { level: 4 }).map(h => h.textContent);
     expect(groups[0]).toBe('Identity'); expect(groups).toContain('Bank Statements');
     expect(screen.getByTestId('documents-count').textContent).toBe(`Documents ${Math.round(100 / list.filter(i => !i.optional).length)}% uploaded · 1 of ${list.filter(i => !i.optional).length} uploaded, 1 checked`);
     expect(screen.getByTestId('id-received')).toHaveAttribute('data-received', 'false');
@@ -130,7 +130,7 @@ describe('deal Documents tab', () => {
     await within(section).findByTestId('document-checklist');
     const total = list.filter(i => !i.optional).length;
     expect(within(section).getByTestId('deal-documents-summary').textContent).toContain(`1 of ${total} uploaded, 0 checked`);
-    expect(within(section).getByTestId('documents-count').textContent).toBe(`Documents ${Math.round(100 / total)}% uploaded · 1 of ${total} uploaded, 0 checked`);
+    expect(within(section).getByTestId('person-progress').textContent).toBe(`0 of ${total} checked OK · 1 awaiting check`);
     expect(within(section).getByTestId('id-received')).toBeInTheDocument();
     expect(within(within(section).getByTestId('broker-doc-bank_statements')).getByTestId('doc-state')).toHaveAttribute('data-state', 'received');
     expect(within(section).getAllByTestId('bank-chip').length).toBe(4);
@@ -198,15 +198,15 @@ describe('client upload page (deal document requests)', () => {
     const links = screen.getAllByRole('link', { name: BANKSTATEMENTS_BUTTON });
     expect(links.length).toBe(1);
     expect(links[0]).toHaveAttribute('href', LINK); expect(links[0]).toHaveAttribute('target', '_blank'); expect(links[0]).toHaveAttribute('rel', 'noopener noreferrer');
-    expect(screen.getAllByRole('button', { name: 'Upload File(s)' }).length).toBe(1);
+    expect(screen.getAllByRole('button', { name: 'Upload' }).length).toBe(1);
     expect(document.body.textContent).not.toMatch(/password/i);
     fireEvent.click(screen.getByRole('button', { name: 'or upload a PDF instead' }));
-    expect(screen.getAllByRole('button', { name: 'Upload File(s)' }).length).toBe(2);
+    expect(screen.getAllByRole('button', { name: 'Upload' }).length).toBe(2);
   });
   it('falls back to a plain upload when the brokerage has no valid link', async () => {
     await portal([doc({ id: 'b', name: 'Savings statements', section: 'Bank Statements' })], 'http://example.com/x');
     expect(screen.queryByRole('link', { name: BANKSTATEMENTS_BUTTON })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Upload File(s)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Upload' })).toBeInTheDocument();
   });
 });
 
@@ -249,7 +249,7 @@ describe('flagging a checklist item', () => {
   it('gives the client the BankStatements button and the upload back on a flagged bank item', () => {
     card(bank('bank_savings'), { upload: { item: 'bank_savings', status: 'rejected', rejection_reason: 'Pages missing', files: [{ id: 'f', file_name: 's.pdf' }] } });
     const item = screen.getByTestId('doc-item-bank_savings');
-    expect(item).toHaveAttribute('data-attention', 'true'); expect(within(item).getByLabelText('Needs attention')).toBeInTheDocument();
+    expect(item).toHaveAttribute('data-attention', 'true'); expect(within(item).getByText('Needs another go')).toBeInTheDocument();
     expect(within(item).getByTestId('doc-flagged').textContent).toBe('Please send this again: Pages missing');
     expect(within(item).getByRole('link', { name: BANKSTATEMENTS_BUTTON })).toHaveAttribute('href', LINK);
     expect(within(item).getByRole('button', { name: 'Add another file' })).toBeInTheDocument();

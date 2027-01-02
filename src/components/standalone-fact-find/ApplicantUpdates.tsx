@@ -17,7 +17,7 @@ import type { FactFindApplicantRow, FactFindRow } from '@/lib/factFindBroker';
 import { saveRequest } from './FactFindRequest';
 import { toast } from 'sonner';
 
-type Sample = (change: (find: FactFindRow) => FactFindRow) => void;
+export type Sample = (change: (find: FactFindRow) => FactFindRow) => void;
 const patch = (find: FactFindRow, id: string, doc_updates: FactFindApplicantRow['doc_updates']): FactFindRow => ({ ...find, fact_find_applicants: find.fact_find_applicants.map(person => person.id === id ? { ...person, doc_updates } : person) });
 
 /** Adds a declined document to one applicant's pending updates, or takes it off. Never emails anyone. */
@@ -26,6 +26,13 @@ export async function askReupload(applicant: FactFindApplicantRow, item: string,
   const { error } = await supabase.rpc('fact_find_ask_reupload', { _applicant_id: applicant.id, _item: item, _on: on });
   if (error) throw new Error(error.code === '42501' ? 'You don’t have access to change documents on this fact find.' : error.code === '22023' ? error.message : 'Could not update the pending list. Please try again.');
 }
+/** Sample mode: the email as it would read, built on screen by the same rules as the server. */
+export function sampleUpdatePreview(find: FactFindRow, applicant: FactFindApplicantRow, askDeclined = false): UpdatePreview {
+  const details = sampleComposer(find); const person = details.recipients.find(row => row.applicantId === applicant.id); const updates = documentUpdates(applicant, find.doc_purpose, askDeclined);
+  return { from: 'Sample Broker <notifications@margin.com.au>', replyTo: null, to: person?.email ?? 'sample.client@example.com', badEmail: null, subject: DOCUMENT_REQUEST_SUBJECT, held: updates.held.map(item => item.name), body: documentRequestBody({ firstName: person?.firstName, items: updates.lines.map(line => line.label), brokerName: details.brokerName }) };
+}
+/** Sample mode: marks everything waiting as emailed, on screen only. */
+export const sampleUpdatesSent = (latest: FactFindRow, applicantId: string) => { const person = latest.fact_find_applicants.find(row => row.id === applicantId)!; return patch(latest, applicantId, Object.fromEntries(Object.entries(person.doc_updates ?? {}).map(([key, entry]) => [key, { ...entry, sent_at: entry.sent_at ?? new Date().toISOString() }]))); };
 /** Adds one document to one applicant's request and saves it straight away. Everyone else's request is left alone. */
 async function addDocument(find: FactFindRow, applicant: FactFindApplicantRow, entry: { name: string; section: string; note: string }, onSample?: Sample) {
   let current = applicant;
@@ -52,12 +59,12 @@ export function ApplicantUpdates({ find, applicant, adding, onAdding, onChanged,
   const updates = documentUpdates(applicant, find.doc_purpose); const pending = updates.lines.filter(line => line.pending); const first = firstNameOf(applicant.name);
   const refresh = async () => { await onChanged?.(); window.dispatchEvent(new Event(FACT_FIND_CHANGED)); };
   const ask = async (key: string, on: boolean) => { setBusy(key); try { await askReupload(applicant, key, on, onSample); await refresh(); } catch (e) { toast.error((e as Error).message); } finally { setBusy(''); } };
-  return <div className={`rounded-xl border p-4 space-y-3 ${pending.length ? 'border-primary/50 bg-primary/5' : 'border-border bg-muted/40'}`} data-testid="applicant-updates" data-applicant={applicant.name} data-pending={pending.length}>
+  return <div className={pending.length ? 'rounded-xl bg-muted/70 p-5 space-y-3' : 'space-y-3'} data-testid="applicant-updates" data-applicant={applicant.name} data-pending={pending.length}>
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="min-w-0"><p className="text-sm font-semibold">Updates for {applicant.name}</p><p className="text-sm text-muted-foreground" role="status" data-testid="updates-summary">{updatesSummary(updates) || 'Nothing waiting to be sent.'}</p></div>
+      <div className="min-w-0">{pending.length > 0 && <p className="text-sm font-semibold">Updates for {applicant.name}</p>}<p className="text-sm text-muted-foreground" role="status" data-testid="updates-summary">{updatesSummary(updates) || 'Nothing waiting to be sent.'}</p></div>
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" className="h-11 sm:h-10 gap-2" aria-label={`Request more documents from ${applicant.name}`} data-testid="request-more" onClick={() => onAdding('Additional')}><ListPlus className="h-4 w-4" />Request more documents</Button>
-        <Button className="h-auto min-h-11 sm:min-h-10 gap-2 whitespace-normal" disabled={!hasUpdates(updates)} data-testid="send-updates" onClick={() => setSending(true)}><Send className="h-4 w-4 shrink-0" />Send updates to {applicant.name}</Button>
+        <Button variant="ghost" className="h-11 sm:h-10 gap-2" aria-label={`Request more documents from ${applicant.name}`} data-testid="request-more" onClick={() => onAdding('Additional')}><ListPlus className="h-4 w-4" />Request more documents</Button>
+        {hasUpdates(updates) && <Button variant="outline" className="h-auto min-h-11 sm:min-h-10 gap-2 whitespace-normal bg-card" data-testid="send-updates" onClick={() => setSending(true)}><Send className="h-4 w-4 shrink-0" />Send updates to {applicant.name}</Button>}
       </div>
     </div>
     {pending.length > 0 && <ul className="space-y-1 text-sm" data-testid="pending-updates">{pending.map(line => <li key={line.key} className="flex items-center gap-2"><span className="min-w-0 break-words">• {line.label}</span>
@@ -100,17 +107,14 @@ function SendUpdates({ open, find, applicant, onClose, onSent, onSample }: { ope
   const [shown, setShown] = useState<UpdatePreview | null>(null); const [problem, setProblem] = useState(''); const [sending, setSending] = useState(false); const sample = !!onSample;
   useEffect(() => {
     if (!open) return; let live = true; setShown(null); setProblem('');
-    if (sample) {
-      const details = sampleComposer(find); const person = details.recipients.find(row => row.applicantId === applicant.id); const updates = documentUpdates(applicant, find.doc_purpose);
-      setShown({ from: 'Sample Broker <notifications@margin.com.au>', replyTo: null, to: person?.email ?? 'sample.client@example.com', badEmail: null, subject: DOCUMENT_REQUEST_SUBJECT, held: updates.held.map(item => item.name), body: documentRequestBody({ firstName: person?.firstName, items: updates.lines.map(line => line.label), brokerName: details.brokerName }) });
-    } else previewUpdates(find.id, applicant.id).then(preview => { if (live) setShown(preview); }).catch(e => { if (live) setProblem((e as Error).message); });
+    if (sample) setShown(sampleUpdatePreview(find, applicant)); else previewUpdates(find.id, applicant.id).then(preview => { if (live) setShown(preview); }).catch(e => { if (live) setProblem((e as Error).message); });
     return () => { live = false; };
   }, [open, applicant.id, sample]); // eslint-disable-line react-hooks/exhaustive-deps
   const send = async () => {
     if (!shown?.to || sending) return; setSending(true); setProblem('');
     try {
       if (onSample) {
-        onSample(latest => { const person = latest.fact_find_applicants.find(row => row.id === applicant.id)!; return patch(latest, applicant.id, Object.fromEntries(Object.entries(person.doc_updates ?? {}).map(([key, entry]) => [key, { ...entry, sent_at: entry.sent_at ?? new Date().toISOString() }]))); });
+        onSample(latest => sampleUpdatesSent(latest, applicant.id));
         toast.success(`Sample mode — no email was sent to ${applicant.name}`);
       } else {
         const { logged } = await sendUpdates(find.id, applicant.id, { to: shown.to, body: shown.body });

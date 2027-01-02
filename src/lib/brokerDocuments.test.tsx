@@ -47,16 +47,16 @@ function Broker({ start, seen }: { start: FactFindRow; seen: (find: FactFindRow)
 describe('broker view of the client’s document page', () => {
   it('lists the same groups, documents, order and instructions as the client page', () => {
     const find = dummy(); clientPage(find);
-    const client = screen.getAllByTestId('doc-group').map(group => [group.dataset.group, within(group).getAllByRole('heading', { level: 3 }).map(h => [h.textContent, h.nextElementSibling?.textContent])]);
+    const client = screen.getAllByTestId('doc-group').map(group => [group.dataset.group, within(group).getAllByRole('heading', { level: 3 }).map(h => [h.textContent, h.parentElement!.parentElement!.querySelector('p')?.textContent])]);
     cleanup(); render(<BrokerDocuments find={find} applicant={find.fact_find_applicants[0]} />);
-    const broker = screen.getAllByTestId('broker-doc-group').map(group => [group.dataset.group, within(group).getAllByRole('heading', { level: 4 }).map(h => [h.textContent, h.parentElement!.nextElementSibling?.textContent])]);
+    const broker = screen.getAllByTestId('broker-doc-group').map(group => [group.dataset.group, within(group).getAllByRole('heading', { level: 5 }).map(h => [h.textContent, h.parentElement!.nextElementSibling?.textContent])]);
     expect(broker).toEqual(client); expect(broker.length).toBeGreaterThan(1);
     expect(screen.getByTestId('documents-count').textContent).toBe('Documents 50% uploaded · 2 of 4 uploaded, 0 checked');
   });
   it('offers only Remove (never Approve or Decline) while nothing is uploaded', () => {
     render(<BrokerDocuments find={dummy()} applicant={dummy().fact_find_applicants[0]} />);
     const row = within(screen.getByTestId('broker-doc-income_statement'));
-    expect(row.getByText('Not yet uploaded')).toBeTruthy(); expect(row.queryByRole('button', { name: 'Approve' })).toBeNull(); expect(row.queryByRole('button', { name: 'Decline' })).toBeNull(); expect(row.getByRole('button', { name: 'Remove' })).toBeTruthy();
+    expect(row.getByText('Not uploaded')).toBeTruthy(); expect(row.queryByRole('button', { name: 'Approve' })).toBeNull(); expect(row.queryByRole('button', { name: 'Decline' })).toBeNull(); expect(row.getByRole('button', { name: 'Remove' })).toBeTruthy();
   });
   it('approve, decline with a reason and remove update the broker list and what the client reads, keeping every file and sending nothing', async () => {
     let now = dummy(); render(<Broker start={now} seen={find => { now = find; }} />);
@@ -65,7 +65,7 @@ describe('broker view of the client’s document page', () => {
     expect(row('medicare').getByText('Checked OK')).toBeTruthy(); expect(screen.getByTestId('documents-count').textContent).toContain('2 of 4 uploaded, 1 checked');
     fireEvent.click(row('payslip_recent').getByRole('button', { name: 'Decline' }));
     fireEvent.change(screen.getByLabelText('Reason the client will see'), { target: { value: 'Page 2 is missing' } }); fireEvent.click(screen.getByRole('button', { name: 'Decline document' }));
-    expect(row('payslip_recent').getByText('Needs re-upload')).toBeTruthy(); expect(row('payslip_recent').getByText('Declined: Page 2 is missing')).toBeTruthy(); expect(row('payslip_recent').getByText(/payslip_recent\.pdf/)).toBeTruthy();
+    expect(row('payslip_recent').getByText('Declined — needs re-upload')).toBeTruthy(); expect(row('payslip_recent').getByText('Declined: Page 2 is missing')).toBeTruthy(); expect(row('payslip_recent').getByText(/payslip_recent\.pdf/)).toBeTruthy();
     expect(screen.getByTestId('documents-count').textContent).toBe('Documents 25% uploaded · 1 of 4 uploaded, 1 checked');
     const before = now; fireEvent.click(row('medicare').getByRole('button', { name: 'Remove' }));
     expect(screen.getByTestId('remove-dialog').textContent).toContain('Remove “Medicare card” for Frankie Review (Sample)?');

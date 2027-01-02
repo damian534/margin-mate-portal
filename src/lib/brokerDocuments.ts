@@ -5,7 +5,7 @@ import { BANKSTATEMENTS_RECEIVED, PHOTO_ID, hasRequest, isBankStatementItem, isM
 import { type DocLine, type FactFindApplicantRow, type FactFindFileRow, type FactFindRequestRow, type FactFindRow } from './factFindBroker';
 
 export type BrokerStatus = 'not_sent' | 'not_uploaded' | 'awaiting_check' | 'checked' | 'reupload' | 'waived';
-export const BROKER_STATUS_LABEL: Record<BrokerStatus, string> = { not_sent: 'Not sent to client yet', not_uploaded: 'Not yet uploaded', awaiting_check: 'Uploaded — awaiting check', checked: 'Checked OK', reupload: 'Needs re-upload', waived: 'Waived' };
+export const BROKER_STATUS_LABEL: Record<BrokerStatus, string> = { not_sent: 'Not sent to client yet', not_uploaded: 'Not uploaded', awaiting_check: 'Uploaded — awaiting check', checked: 'Checked OK', reupload: 'Declined — needs re-upload', waived: 'Waived' };
 const FROM_STATE: Record<DocStateKey, BrokerStatus> = { needed: 'not_uploaded', requested: 'not_uploaded', received: 'awaiting_check', checked: 'checked', flagged: 'reupload', waived: 'waived' };
 export const statusFromState = (state: DocStateKey) => FROM_STATE[state];
 /** The same words for a deal document request, from its saved status. */

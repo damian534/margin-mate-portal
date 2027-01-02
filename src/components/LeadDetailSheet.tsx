@@ -2473,30 +2473,8 @@ export function LeadDetailSheet({
           {/* Documents: one tab for both sources. Kept in place once opened, so a half-made request survives a tab change. */}
           {isOpenTab('documents') && (
           <div hidden={activeTab !== 'documents'}>
-          <div className="ff-paper !bg-transparent space-y-5" data-testid="deal-documents-tab" key={lead.id}>
-            <h2 className="text-xl font-semibold">Documents</h2>
-            <DealDocumentChecklist leadId={lead.id} isPreviewMode={isPreviewMode} file={factFindFile} requestSignal={requestSignal} requestProposal={requestProposal} onOpenFactFind={() => onTabChange('fact_find')} onChecklist={setChecklistKeys} onSaved={refreshLead} />
-            <section aria-label="Other documents on this deal" data-testid="deal-documents" className="ff-card p-5 space-y-4">
-              <div className="space-y-1"><h3 className="flex items-center gap-2 text-base font-semibold"><FileText className="h-4 w-4 text-primary" />Other documents on this deal</h3><p className="text-xs text-muted-foreground">Requested through the client’s document upload page, with their files, checklists and request tools.</p></div>
-              <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2 ">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium">Automatic reminder emails</p>
-                    <p className="text-xs text-muted-foreground">
-                      Sends a nudge to the client (and co-applicants) on day 2, 4, 7, 11, 16, 22, and 30 while documents are still outstanding. Stops automatically when all docs are uploaded or the deal closes.
-                    </p>
-                  </div>
-                  <Switch
-                    checked={!lead.doc_reminders_paused}
-                    onCheckedChange={async (checked) => {
-                      const paused = !checked;
-                      onLeadChange?.({ ...lead, doc_reminders_paused: paused });
-                      if (isPreviewMode) { toast.success(paused ? 'Reminders paused (preview)' : 'Reminders enabled (preview)'); return; }
-                      const { error } = await supabase.from('leads').update({ doc_reminders_paused: paused } as any).eq('id', lead.id);
-                      if (error) { toast.error('Failed to update reminders'); onLeadChange?.({ ...lead, doc_reminders_paused: !paused }); }
-                      else toast.success(paused ? 'Reminders paused' : 'Reminders enabled');
-                    }}
-                  />
-                </div>
+          <div className="ff-paper !bg-transparent space-y-4 [--docs-top:2.75rem]" data-testid="deal-documents-tab" key={lead.id}>
+            <h2 className="sr-only">Documents</h2>
               <DocumentCollectionPanel
                 checklistKeys={checklistKeys}
                 leadId={lead.id}
@@ -2530,8 +2508,29 @@ export function LeadDetailSheet({
                   await supabase.from('leads').update({ co_applicant_contact_id: null } as any).eq('id', lead.id);
                   onLeadChange?.({ ...lead, co_applicant_contact_id: null });
                 }}
-              />
-            </section>
+              >
+                {deal => <DealDocumentChecklist leadId={lead.id} isPreviewMode={isPreviewMode} file={factFindFile} requestSignal={requestSignal} requestProposal={requestProposal} onOpenFactFind={() => onTabChange('fact_find')} onChecklist={setChecklistKeys} onSaved={refreshLead} deal={deal} extra={
+              <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2 ">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">Automatic reminder emails</p>
+                    <p className="text-xs text-muted-foreground">
+                      Sends a nudge to the client (and co-applicants) on day 2, 4, 7, 11, 16, 22, and 30 while documents are still outstanding. Stops automatically when all docs are uploaded or the deal closes.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={!lead.doc_reminders_paused}
+                    onCheckedChange={async (checked) => {
+                      const paused = !checked;
+                      onLeadChange?.({ ...lead, doc_reminders_paused: paused });
+                      if (isPreviewMode) { toast.success(paused ? 'Reminders paused (preview)' : 'Reminders enabled (preview)'); return; }
+                      const { error } = await supabase.from('leads').update({ doc_reminders_paused: paused } as any).eq('id', lead.id);
+                      if (error) { toast.error('Failed to update reminders'); onLeadChange?.({ ...lead, doc_reminders_paused: !paused }); }
+                      else toast.success(paused ? 'Reminders paused' : 'Reminders enabled');
+                    }}
+                  />
+                </div>
+                } />}
+              </DocumentCollectionPanel>
           </div>
           </div>
           )}

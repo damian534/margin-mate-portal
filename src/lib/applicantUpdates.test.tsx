@@ -43,7 +43,7 @@ describe('one applicant’s own document actions', () => {
   });
   it('shows what is waiting, and the one send names and reaches only that applicant', async () => {
     const find = joint(); const gia = find.fact_find_applicants[1]; gia.doc_updates = { medicare: { at: '2027-01-02T00:00:00Z' } }; show(find);
-    expect(within(screen.getByTestId(A)).getByTestId('send-updates')).toBeDisabled(); expect(within(screen.getByTestId(B)).getByTestId('updates-summary').textContent).toBe('1 new document — not sent yet');
+    expect(within(screen.getByTestId(A)).queryByTestId('send-updates')).toBeNull(); expect(within(screen.getByTestId(B)).getByTestId('updates-summary').textContent).toBe('1 new document — not sent yet');
     mocks.invoke.mockResolvedValue({ data: { ok: true, from: 'TEST Broker', to: 'gia@example.com', subject: 'Docs', body: 'Hi Gia,\n\n• Medicare card\n\n{{secure_link}}', held: [], logged: true }, error: null });
     fireEvent.click(within(screen.getByTestId(B)).getByTestId('send-updates')); const dialog = await screen.findByTestId('send-updates-dialog'); expect(within(dialog).getByRole('heading').textContent).toBe('Send updates to Gia Review (Sample)');
     expect((await within(dialog).findByTestId('updates-to')).textContent).toContain('gia@example.com'); expect(mocks.invoke.mock.calls.map(call => call[1].body.action)).toEqual(['update_preview']);

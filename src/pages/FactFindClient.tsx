@@ -10,6 +10,7 @@ import { CONSENT_VERSION, consentIntro, consentText } from '../../supabase/funct
 import { LAST_STEP, STEP_TITLES, firstIncompleteStep, partnerFields, stepIssues, sydneyToday } from '../../supabase/functions/_shared/factFindAnswers';
 import { AboutStep, AddressStep, CheckRow, DependantsStep, EmploymentStep, InvalidFields, PositionStep, ReviewStep } from '@/components/standalone-fact-find/FactFindSteps';
 import { Pipeline } from '@/components/standalone-fact-find/FactFindLook';
+import { SAMPLE_ANSWERS, sampleSentBack } from '@/lib/factFindSamples';
 import { EMPTY_DOCS, FactFindDocuments } from '@/components/standalone-fact-find/FactFindDocuments';
 import { JointStep, PartnerFlag, SharedPosition, TeamStatus } from '@/components/standalone-fact-find/FactFindJoint';
 import type { DocState } from '../../supabase/functions/_shared/factFindDocuments';
@@ -72,6 +73,8 @@ export default function FactFindClient() {
       try {
         let loaded: FactFindAnswers; let savedStep: number; let agreed: boolean; let people: FactFindTeam;
         if (demo) {
+          // /fact-find/preview#documents opens straight on a made-up document list with two sent back.
+          if (!asPartner && window.location.hash === '#documents' && !read(KEY)?.signed) merge(KEY, { answers: SAMPLE_ANSWERS, step: LAST_STEP, signed: { name: null, at: new Date().toISOString() }, documents: sampleSentBack() });
           const draft = read(KEY);
           if (asPartner && !draft) throw new Error('Open the main test link first and add a co-applicant there.');
           if (!active) return;
